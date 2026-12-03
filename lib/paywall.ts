@@ -3,7 +3,9 @@ import type {
   PurchasesPackage,
 } from "react-native-purchases";
 
+import type { QuotaFeature, TierSummary } from "@/api/types";
 import type { PaywallVariant } from "@/components/paywall";
+import { formatStorageMB } from "@/lib/entitlementHelpers";
 
 export const PAYWALL_VARIANTS: readonly PaywallVariant[] = [
   "editorial",
@@ -29,25 +31,172 @@ export function parseVariant(raw: unknown): PaywallVariant {
 
 export type BillingPeriod = "year" | "month";
 
-export interface SubscriptionChoice {
+/** One plan the paywall offers, as the store prices it. */
+export interface PlanOption {
   pkg: PurchasesPackage;
   period: BillingPeriod;
+  /** Localized store price, e.g. "$29.99". */
+  priceString: string;
+  /** Annual only: the localized monthly equivalent, e.g. "$2.49". */
+  perMonthString: string | null;
 }
 
 /**
- * Pick the Individual package the paywall sells from an RC offering.
+ * List the Individual plans an RC offering sells, annual first.
  *
- * - Annual is the plan for new buyers, so it wins when the offering has one.
- * - Monthly is a fallback, so the paywall keeps working while an offering
- *   (or a placement-targeted one) still carries only the monthly package.
+ * - Annual is the main offer; monthly is shown as the smaller choice.
+ * - Either may be missing (an offering mid-setup), so callers get 0–2 plans.
  *
  * @param offering the RC offering resolved for this placement, or null
- * @returns the package and its billing period, or null when neither exists
+ * @returns plans in display order
  */
-export function pickSubscriptionPackage(
+export function listPlanOptions(
   offering: PurchasesOffering | null | undefined,
-): SubscriptionChoice | null {
-  if (offering?.annual) return { pkg: offering.annual, period: "year" };
-  if (offering?.monthly) return { pkg: offering.monthly, period: "month" };
-  return null;
+): PlanOption[] {
+  const plans: PlanOption[] = [];
+  if (offering?.annual) {
+    plans.push({
+      pkg: offering.annual,
+      period: "year",
+      priceString: offering.annual.product.priceString,
+      perMonthString: offering.annual.product.pricePerMonthString ?? null,
+    });
+  }
+  if (offering?.monthly) {
+    plans.push({
+      pkg: offering.monthly,
+      period: "month",
+      priceString: offering.monthly.product.priceString,
+      perMonthString: null,
+    });
+  }
+  return plans;
+}
+
+/**
+ * Whole-percent saving of the annual plan over twelve monthly payments.
+ *
+ * Rounds down so the paywall never overstates it ($29.99 vs $2.99 → 16).
+ *
+ * @param plans the offering's plans, from listPlanOptions
+ * @returns the saving, or null without both plans or when under 1%
+ */
+export function annualSavingsPercent(plans: PlanOption[]): number | null {
+  const annual = plans.find((p) => p.period === "year");
+  const monthly = plans.find((p) => p.period === "month");
+  if (!annual || !monthly) return null;
+  const yearOfMonthly = monthly.pkg.product.price * 12;
+  if (!(yearOfMonthly > 0)) return null;
+  const percent = Math.floor(
+    (1 - annual.pkg.product.price / yearOfMonthly) * 100,
+  );
+  return percent >= 1 ? percent : null;
+}
+
+/**
+ * Paywall wording the RC dashboard can override per offering, through the
+ * offering's metadata. Anything missing keeps the variant's built-in copy.
+ *
+ * Metadata keys: `eyebrow`, `headline`, `headline_emphasis` (the italic tail
+ * of the headline), `subhead`, `price_note` (a line above the plans, e.g.
+ * "Lock in $29.99 for as long as you stay subscribed").
+ */
+export interface PaywallCopy {
+  eyebrow?: string;
+  headline?: string;
+  headlineEmphasis?: string;
+  subhead?: string;
+  priceNote?: string;
+}
+
+/** Longest metadata string the paywall will show; longer values are ignored. */
+const MAX_COPY_LENGTH = 240;
+
+/**
+ * Read the wording overrides from an offering's metadata.
+ * Ignores non-strings, blanks and over-long values rather than showing them.
+ * @param metadata `offering.metadata`, which the dashboard edits freely
+ */
+export function parsePaywallCopy(metadata: unknown): PaywallCopy {
+  if (!metadata || typeof metadata !== "object") return {};
+  const read = (key: string): string | undefined => {
+    if (!Object.prototype.hasOwnProperty.call(metadata, key)) return undefined;
+    const value = (metadata as Record<string, unknown>)[key];
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    return trimmed && trimmed.length <= MAX_COPY_LENGTH ? trimmed : undefined;
+  };
+  const copy: PaywallCopy = {
+    eyebrow: read("eyebrow"),
+    headline: read("headline"),
+    headlineEmphasis: read("headline_emphasis"),
+    subhead: read("subhead"),
+    priceNote: read("price_note"),
+  };
+  return Object.fromEntries(
+    Object.entries(copy).filter(([, v]) => v !== undefined),
+  ) as PaywallCopy;
+}
+
+/**
+ * Free and Individual limits to show while GET /entitlements/tiers loads, or
+ * if it fails. Keep in step with the API's TIER_CONFIG.
+ */
+export const FALLBACK_TIERS: TierSummary[] = [
+  {
+    tier: "free",
+    name: "Free",
+    pillars: ["important_info", "wishes", "messages", "family_access"],
+    quotas: {
+      entries: 5,
+      wishes: 3,
+      legacy_messages: 2,
+      trusted_contacts: 1,
+      family_profiles: 0,
+      storage_mb: 500,
+    },
+  },
+  {
+    tier: "individual",
+    name: "Individual",
+    pillars: ["important_info", "wishes", "messages", "family_access"],
+    quotas: {
+      entries: -1,
+      wishes: -1,
+      legacy_messages: -1,
+      trusted_contacts: 3,
+      family_profiles: 0,
+      storage_mb: 10240,
+    },
+  },
+];
+
+/** Free and Individual limits, the two columns every paywall compares. */
+export interface PlanLimits {
+  free: Record<QuotaFeature, number>;
+  individual: Record<QuotaFeature, number>;
+}
+
+/**
+ * Pick the Free and Individual quotas out of the API's tier list.
+ * Falls back per tier, so a partial answer still renders sensible numbers.
+ * @param tiers GET /entitlements/tiers, or undefined while loading
+ */
+export function planLimitsFrom(tiers: TierSummary[] | undefined): PlanLimits {
+  const quotasOf = (tier: "free" | "individual") =>
+    tiers?.find((t) => t.tier === tier)?.quotas ??
+    FALLBACK_TIERS.find((t) => t.tier === tier)!.quotas;
+  return { free: quotasOf("free"), individual: quotasOf("individual") };
+}
+
+/**
+ * Show a quota as paywall copy.
+ * @param feature which quota; storage is MB, the rest are counts
+ * @param limit the quota, -1 for unlimited
+ * @returns e.g. "Unlimited", "3", "10 GB"
+ */
+export function formatLimit(feature: QuotaFeature, limit: number): string {
+  if (limit < 0) return "Unlimited";
+  if (feature === "storage_mb") return formatStorageMB(limit);
+  return String(limit);
 }

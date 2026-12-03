@@ -8,10 +8,17 @@ import {
 
 import { typography } from "@/constants/theme";
 
+import type { BillingPeriod, PlanOption } from "@/lib/paywall";
+
+import { PlanPicker } from "./PlanPicker";
 import { PAYWALL_COLORS } from "./tokens";
 
 interface PaywallFooterProps {
-  subscriptionLabel: string;
+  plans: PlanOption[];
+  selectedPeriod: BillingPeriod;
+  savingsPercent: number | null;
+  /** Optional line above the plans, from offering metadata. */
+  priceNote?: string;
   ctaCopy: string;
   disclosure: string;
   loading: boolean;
@@ -20,6 +27,7 @@ interface PaywallFooterProps {
   error: string | null;
   bottomInset: number;
   variant?: "standard" | "compact";
+  onSelectPlan: (period: BillingPeriod) => void;
   onPurchase: () => void;
   onRestore: () => void;
   onOpenTerms: () => void;
@@ -27,7 +35,10 @@ interface PaywallFooterProps {
 }
 
 export function PaywallFooter({
-  subscriptionLabel,
+  plans,
+  selectedPeriod,
+  savingsPercent,
+  priceNote,
   ctaCopy,
   disclosure,
   loading,
@@ -36,6 +47,7 @@ export function PaywallFooter({
   error,
   bottomInset,
   variant = "standard",
+  onSelectPlan,
   onPurchase,
   onRestore,
   onOpenTerms,
@@ -51,9 +63,15 @@ export function PaywallFooter({
         { paddingBottom: bottomInset + 28 },
       ]}
     >
-      {variant === "standard" ? (
-        <Text style={styles.subscriptionLabel}>{subscriptionLabel}</Text>
-      ) : null}
+      {priceNote ? <Text style={styles.priceNote}>{priceNote}</Text> : null}
+
+      <PlanPicker
+        plans={plans}
+        selectedPeriod={selectedPeriod}
+        savingsPercent={savingsPercent}
+        disabled={disabled}
+        onSelect={onSelectPlan}
+      />
 
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
@@ -71,9 +89,7 @@ export function PaywallFooter({
         {purchasing ? (
           <ActivityIndicator color={PAYWALL_COLORS.white} />
         ) : (
-          <Text style={styles.ctaLabel}>
-            {loading ? "Loading…" : ctaCopy}
-          </Text>
+          <Text style={styles.ctaLabel}>{loading ? "Loading…" : ctaCopy}</Text>
         )}
       </Pressable>
 
@@ -95,10 +111,7 @@ export function PaywallFooter({
           accessibilityRole="button"
         >
           <Text
-            style={[
-              styles.footerLink,
-              restoring && styles.footerLinkDisabled,
-            ]}
+            style={[styles.footerLink, restoring && styles.footerLinkDisabled]}
           >
             {restoring ? "Restoring…" : "Restore Purchases"}
           </Text>
@@ -111,19 +124,18 @@ export function PaywallFooter({
 const styles = StyleSheet.create({
   footer: {
     paddingHorizontal: 24,
-    paddingTop: 32,
+    paddingTop: 20,
     gap: 14,
   },
   footerCompact: {
-    paddingTop: 16,
+    paddingTop: 12,
   },
-  subscriptionLabel: {
+  priceNote: {
     fontFamily: typography.fontFamily.medium,
     fontSize: 13,
     lineHeight: 18,
-    color: PAYWALL_COLORS.textPrimary,
+    color: PAYWALL_COLORS.sageInk,
     textAlign: "center",
-    paddingBottom: 2,
   },
   cta: {
     height: 54,

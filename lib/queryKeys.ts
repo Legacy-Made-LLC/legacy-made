@@ -38,6 +38,9 @@ export const queryKeys = {
     // Entitlements for a specific plan (plan owner's entitlements)
     forPlan: (planId: string) => ['entitlements', 'plan', planId] as const,
   },
+  // Free/Individual limits for the paywall. Outside 'entitlements' so a
+  // purchase's entitlement invalidation doesn't refetch them.
+  tierSummaries: () => ['tier-summaries'] as const,
   wishes: {
     // All wishes for a plan
     all: (planId: string) => ['wishes', planId] as const,

@@ -1,8 +1,11 @@
-import { StyleSheet, Text, View } from "react-native";
-import Svg, { Path, Rect } from "react-native-svg";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
+import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { typography } from "@/constants/theme";
+
+import type { QuotaFeature } from "@/api/types";
+import { formatLimit } from "@/lib/paywall";
 
 import { PaywallChrome } from "./shared/PaywallChrome";
 import { PaywallFooter } from "./shared/PaywallFooter";
@@ -12,59 +15,54 @@ import type { PaywallVariantProps } from "./shared/types";
 interface Pillar {
   title: string;
   note: string;
-  locked: boolean;
+  /** The quota that limits this section on Free. */
+  feature: QuotaFeature;
 }
 
 const PILLARS: Pillar[] = [
   {
     title: "Important Information",
     note: "accounts, documents, contacts",
-    locked: false,
+    feature: "entries",
   },
   {
     title: "Wishes & Guidance",
     note: "preferences, directives",
-    locked: true,
+    feature: "wishes",
   },
   {
     title: "Legacy Messages",
     note: "letters, recordings, moments",
-    locked: true,
+    feature: "legacy_messages",
   },
   {
     title: "Trusted Contacts",
     note: "who can view your plan",
-    locked: true,
+    feature: "trusted_contacts",
   },
 ];
 
-const STATS: { value: string; label: string }[] = [
-  { value: "∞", label: "info, wishes, messages" },
-  { value: "500 MB", label: "secure storage" },
-  { value: "3", label: "trusted contacts" },
-];
-
-function LockIcon() {
-  return (
-    <Svg width={14} height={14} viewBox="0 0 14 14">
-      <Rect
-        x={2.5}
-        y={6}
-        width={9}
-        height={7}
-        rx={1.3}
-        stroke={PAYWALL_COLORS.textSecondary}
-        strokeWidth={1.3}
-        fill="none"
-      />
-      <Path
-        d="M4.5 6V4a2.5 2.5 0 115 0v2"
-        stroke={PAYWALL_COLORS.textSecondary}
-        strokeWidth={1.3}
-        fill="none"
-      />
-    </Svg>
-  );
+/** The stat strip under the sections, from the Individual limits. */
+function statsFor(
+  limits: PaywallVariantProps["limits"],
+): { value: string; label: string }[] {
+  const pro = limits.individual;
+  const unlimitedAll =
+    pro.entries < 0 && pro.wishes < 0 && pro.legacy_messages < 0;
+  return [
+    {
+      value: unlimitedAll ? "\u221e" : formatLimit("entries", pro.entries),
+      label: "info, wishes, messages",
+    },
+    {
+      value: formatLimit("storage_mb", pro.storage_mb),
+      label: "secure storage",
+    },
+    {
+      value: formatLimit("trusted_contacts", pro.trusted_contacts),
+      label: "trusted contacts",
+    },
+  ];
 }
 
 function CheckIcon() {
@@ -84,74 +82,76 @@ function CheckIcon() {
 
 export function PaywallPillars(props: PaywallVariantProps) {
   const insets = useSafeAreaInsets();
+  const { copy, limits } = props;
+  const stats = statsFor(limits);
+  const hasCustomHeadline = copy.headline !== undefined;
 
   return (
     <View style={[styles.sheet, { paddingTop: insets.top }]}>
       <PaywallChrome onDismiss={props.onDismiss} />
 
-      <View style={styles.hero}>
-        <Text style={styles.eyebrow}>3 of 4 pillars are locked</Text>
-        <Text style={styles.headline}>
-          Open every{" "}
-          <Text style={styles.headlineItalic}>door</Text> you&rsquo;ve started.
-        </Text>
-      </View>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+        <View style={styles.hero}>
+          <Text style={styles.eyebrow}>
+            {copy.eyebrow ?? "Every section, without limits"}
+          </Text>
+          <Text style={styles.headline}>
+            {hasCustomHeadline ? copy.headline : "Finish every"}
+            {hasCustomHeadline && !copy.headlineEmphasis ? null : " "}
+            <Text style={styles.headlineItalic}>
+              {hasCustomHeadline ? copy.headlineEmphasis : "section"}
+            </Text>
+            {hasCustomHeadline ? null : " you\u2019ve started."}
+          </Text>
+          {copy.subhead ? (
+            <Text style={styles.subhead}>{copy.subhead}</Text>
+          ) : null}
+        </View>
 
-      <View style={styles.pillars}>
-        {PILLARS.map((pillar) => (
-          <View
-            key={pillar.title}
-            style={[
-              styles.pillarRow,
-              pillar.locked ? styles.pillarRowLocked : styles.pillarRowOpen,
-            ]}
-          >
-            <View
-              style={[
-                styles.pillarIcon,
-                pillar.locked
-                  ? styles.pillarIconLocked
-                  : styles.pillarIconOpen,
-              ]}
-            >
-              {pillar.locked ? <LockIcon /> : <CheckIcon />}
+        <View style={styles.pillars}>
+          {PILLARS.map((pillar) => {
+            const free = limits.free[pillar.feature];
+            const individual = limits.individual[pillar.feature];
+            return (
+              <View
+                key={pillar.title}
+                style={[styles.pillarRow, styles.pillarRowOpen]}
+              >
+                <View style={[styles.pillarIcon, styles.pillarIconOpen]}>
+                  <CheckIcon />
+                </View>
+                <View style={styles.pillarText}>
+                  <Text style={styles.pillarTitle}>{pillar.title}</Text>
+                  <Text style={styles.pillarNote}>{pillar.note}</Text>
+                </View>
+                <View style={styles.pillarLimits}>
+                  <Text style={styles.pillarIndividual}>
+                    {formatLimit(pillar.feature, individual)}
+                  </Text>
+                  <Text style={styles.pillarFree}>
+                    Free: {formatLimit(pillar.feature, free)}
+                  </Text>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+
+        <View style={styles.statStrip}>
+          {stats.map((stat) => (
+            <View key={stat.label} style={styles.statCell}>
+              <Text style={styles.statValue}>{stat.value}</Text>
+              <Text style={styles.statLabel}>{stat.label}</Text>
             </View>
-            <View style={styles.pillarText}>
-              <Text style={styles.pillarTitle}>{pillar.title}</Text>
-              <Text style={styles.pillarNote}>{pillar.note}</Text>
-            </View>
-            {!pillar.locked ? (
-              <Text style={styles.pillarFreeTag}>Free</Text>
-            ) : null}
-          </View>
-        ))}
-      </View>
-
-      <View style={styles.statStrip}>
-        {STATS.map((stat) => (
-          <View key={stat.label} style={styles.statCell}>
-            <Text style={styles.statValue}>{stat.value}</Text>
-            <Text style={styles.statLabel}>{stat.label}</Text>
-          </View>
-        ))}
-      </View>
-
-      <View style={styles.spacer} />
+          ))}
+        </View>
+      </ScrollView>
 
       <PaywallFooter
-        subscriptionLabel={props.subscriptionLabel}
-        ctaCopy={props.ctaCopy}
-        disclosure={props.disclosure}
-        loading={props.loading}
-        purchasing={props.purchasing}
-        restoring={props.restoring}
-        error={props.error}
+        {...props}
+        priceNote={copy.priceNote}
         bottomInset={insets.bottom}
         variant="compact"
-        onPurchase={props.onPurchase}
-        onRestore={props.onRestore}
-        onOpenTerms={props.onOpenTerms}
-        onOpenPrivacy={props.onOpenPrivacy}
       />
     </View>
   );
@@ -205,10 +205,6 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
   },
-  pillarRowLocked: {
-    backgroundColor: PAYWALL_COLORS.surface,
-    borderColor: PAYWALL_COLORS.line,
-  },
   pillarRowOpen: {
     backgroundColor: PAYWALL_COLORS.sageTint,
     borderColor: "rgba(138,151,133,0.3)",
@@ -220,10 +216,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-  },
-  pillarIconLocked: {
-    backgroundColor: PAYWALL_COLORS.cream,
-    borderColor: PAYWALL_COLORS.line,
   },
   pillarIconOpen: {
     backgroundColor: PAYWALL_COLORS.sage,
@@ -247,12 +239,27 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     color: PAYWALL_COLORS.textTertiary,
   },
-  pillarFreeTag: {
-    fontFamily: typography.fontFamily.medium,
-    fontSize: 10,
-    letterSpacing: 1,
-    textTransform: "uppercase",
+  pillarLimits: {
+    alignItems: "flex-end",
+    gap: 1,
+  },
+  pillarIndividual: {
+    fontFamily: typography.fontFamily.semibold,
+    fontSize: 13,
+    lineHeight: 17,
     color: PAYWALL_COLORS.sageInk,
+  },
+  pillarFree: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: 11,
+    lineHeight: 14,
+    color: PAYWALL_COLORS.textTertiary,
+  },
+  subhead: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: 15,
+    lineHeight: 22,
+    color: PAYWALL_COLORS.textSecondary,
   },
   statStrip: {
     marginHorizontal: 20,
@@ -284,7 +291,10 @@ const styles = StyleSheet.create({
     textAlign: "center",
     letterSpacing: 0.2,
   },
-  spacer: {
+  scroll: {
     flex: 1,
+  },
+  content: {
+    paddingBottom: 8,
   },
 });

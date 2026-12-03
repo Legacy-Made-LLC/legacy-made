@@ -4,10 +4,15 @@ import type {
 } from "react-native-purchases";
 
 import {
+  annualSavingsPercent,
   DEFAULT_PAYWALL_VARIANT,
+  FALLBACK_TIERS,
+  formatLimit,
+  listPlanOptions,
   PAYWALL_VARIANTS,
+  parsePaywallCopy,
   parseVariant,
-  pickSubscriptionPackage,
+  planLimitsFrom,
 } from "./paywall";
 
 describe("parseVariant", () => {
@@ -40,29 +45,156 @@ describe("parseVariant", () => {
   });
 });
 
-describe("pickSubscriptionPackage", () => {
-  const annual = { identifier: "$rc_annual" } as PurchasesPackage;
-  const monthly = { identifier: "$rc_monthly" } as PurchasesPackage;
-  const offeringWith = (packages: Partial<PurchasesOffering>) =>
-    ({ annual: null, monthly: null, ...packages }) as PurchasesOffering;
+const pkg = (
+  identifier: string,
+  price: number,
+  priceString: string,
+  perMonth?: string,
+) =>
+  ({
+    identifier,
+    product: {
+      price,
+      priceString,
+      pricePerMonthString: perMonth ?? null,
+    },
+  }) as unknown as PurchasesPackage;
 
-  it("prefers the annual package when the offering has both", () => {
-    expect(pickSubscriptionPackage(offeringWith({ annual, monthly }))).toEqual({
+const annual = pkg("$rc_annual", 29.99, "$29.99", "$2.49");
+const monthly = pkg("$rc_monthly", 2.99, "$2.99");
+const offeringWith = (packages: Partial<PurchasesOffering>) =>
+  ({
+    annual: null,
+    monthly: null,
+    metadata: {},
+    ...packages,
+  }) as PurchasesOffering;
+
+describe("listPlanOptions", () => {
+  it("lists annual first, then monthly", () => {
+    const plans = listPlanOptions(offeringWith({ annual, monthly }));
+    expect(plans.map((p) => p.period)).toEqual(["year", "month"]);
+    expect(plans[0]).toMatchObject({
       pkg: annual,
-      period: "year",
+      priceString: "$29.99",
+      perMonthString: "$2.49",
+    });
+    expect(plans[1]).toMatchObject({ pkg: monthly, perMonthString: null });
+  });
+
+  it("keeps working with only one package", () => {
+    expect(
+      listPlanOptions(offeringWith({ monthly })).map((p) => p.period),
+    ).toEqual(["month"]);
+    expect(
+      listPlanOptions(offeringWith({ annual })).map((p) => p.period),
+    ).toEqual(["year"]);
+  });
+
+  it("returns nothing without an offering or packages", () => {
+    expect(listPlanOptions(null)).toEqual([]);
+    expect(listPlanOptions(undefined)).toEqual([]);
+    expect(listPlanOptions(offeringWith({}))).toEqual([]);
+  });
+});
+
+describe("annualSavingsPercent", () => {
+  it("rounds down: $29.99 a year vs $2.99 a month is 16%", () => {
+    expect(
+      annualSavingsPercent(listPlanOptions(offeringWith({ annual, monthly }))),
+    ).toBe(16);
+  });
+
+  it("is null without both plans", () => {
+    expect(
+      annualSavingsPercent(listPlanOptions(offeringWith({ annual }))),
+    ).toBeNull();
+  });
+
+  it("is null when annual saves nothing", () => {
+    const pricey = pkg("$rc_annual", 40, "$40.00");
+    expect(
+      annualSavingsPercent(
+        listPlanOptions(offeringWith({ annual: pricey, monthly })),
+      ),
+    ).toBeNull();
+  });
+
+  it("is null for a free monthly price instead of dividing by zero", () => {
+    const free = pkg("$rc_monthly", 0, "$0.00");
+    expect(
+      annualSavingsPercent(
+        listPlanOptions(offeringWith({ annual, monthly: free })),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("parsePaywallCopy", () => {
+  it("maps the dashboard keys to copy fields", () => {
+    expect(
+      parsePaywallCopy({
+        variant: "editorial",
+        eyebrow: " Legacy Made ",
+        headline: "Lock in today\u2019s price",
+        headline_emphasis: "for good.",
+        subhead: "Plan once.",
+        price_note: "Lock in $29.99 for as long as you stay subscribed",
+      }),
+    ).toEqual({
+      eyebrow: "Legacy Made",
+      headline: "Lock in today\u2019s price",
+      headlineEmphasis: "for good.",
+      subhead: "Plan once.",
+      priceNote: "Lock in $29.99 for as long as you stay subscribed",
     });
   });
 
-  it("falls back to monthly when the offering has no annual package", () => {
-    expect(pickSubscriptionPackage(offeringWith({ monthly }))).toEqual({
-      pkg: monthly,
-      period: "month",
-    });
+  it("ignores blanks, non-strings, over-long values and inherited names", () => {
+    expect(
+      parsePaywallCopy({
+        eyebrow: "   ",
+        headline: 42,
+        subhead: "x".repeat(241),
+      }),
+    ).toEqual({});
+    expect(parsePaywallCopy(Object.create({ headline: "inherited" }))).toEqual(
+      {},
+    );
   });
 
-  it("returns null when there is no offering or no usable package", () => {
-    expect(pickSubscriptionPackage(null)).toBeNull();
-    expect(pickSubscriptionPackage(undefined)).toBeNull();
-    expect(pickSubscriptionPackage(offeringWith({}))).toBeNull();
+  it("tolerates missing or malformed metadata", () => {
+    expect(parsePaywallCopy(undefined)).toEqual({});
+    expect(parsePaywallCopy(null)).toEqual({});
+    expect(parsePaywallCopy("headline")).toEqual({});
+  });
+});
+
+describe("planLimitsFrom", () => {
+  it("falls back to the bundled limits while loading", () => {
+    const limits = planLimitsFrom(undefined);
+    expect(limits.free).toEqual(FALLBACK_TIERS[0].quotas);
+    expect(limits.individual).toEqual(FALLBACK_TIERS[1].quotas);
+  });
+
+  it("prefers the API's numbers, falling back per tier", () => {
+    const apiIndividual = {
+      ...FALLBACK_TIERS[1],
+      quotas: { ...FALLBACK_TIERS[1].quotas, trusted_contacts: 5 },
+    };
+    const limits = planLimitsFrom([apiIndividual]);
+    expect(limits.individual.trusted_contacts).toBe(5);
+    expect(limits.free).toEqual(FALLBACK_TIERS[0].quotas);
+  });
+});
+
+describe("formatLimit", () => {
+  it.each([
+    ["entries", -1, "Unlimited"],
+    ["trusted_contacts", 3, "3"],
+    ["storage_mb", 500, "500 MB"],
+    ["storage_mb", 10240, "10 GB"],
+  ] as const)("formats %s %d as %s", (feature, limit, expected) => {
+    expect(formatLimit(feature, limit)).toBe(expected);
   });
 });

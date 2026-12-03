@@ -1,82 +1,74 @@
-import { StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { typography } from "@/constants/theme";
 
+import { comparisonRows } from "./shared/features";
 import { PaywallChrome } from "./shared/PaywallChrome";
 import { PaywallFooter } from "./shared/PaywallFooter";
 import { PAYWALL_COLORS } from "./shared/tokens";
 import type { PaywallVariantProps } from "./shared/types";
 
-const ROWS: { label: string; free: string; individual: string }[] = [
-  { label: "Important information items", free: "5", individual: "Unlimited" },
-  { label: "Wishes & Guidance", free: "—", individual: "Unlimited" },
-  { label: "Legacy Messages", free: "—", individual: "Unlimited" },
-  { label: "Trusted contacts", free: "—", individual: "3" },
-  { label: "Document & media storage", free: "—", individual: "500 MB" },
-];
-
 export function PaywallComparison(props: PaywallVariantProps) {
   const insets = useSafeAreaInsets();
+  const { copy } = props;
+  const rows = comparisonRows(props.limits);
+  const hasCustomHeadline = copy.headline !== undefined;
 
   return (
     <View style={[styles.sheet, { paddingTop: insets.top }]}>
       <PaywallChrome onDismiss={props.onDismiss} />
 
-      <View style={styles.hero}>
-        <Text style={styles.eyebrow}>You&rsquo;ve hit your free limit</Text>
-        <Text style={styles.headline}>
-          Room for everything{" "}
-          <Text style={styles.headlineItalic}>that matters.</Text>
-        </Text>
-      </View>
-
-      <View style={styles.card}>
-        <View style={styles.headerRow}>
-          <Text style={styles.headerLabel}>Feature</Text>
-          <Text style={styles.headerFree}>Free</Text>
-          <View style={styles.headerIndividual}>
-            <Text style={styles.headerIndividualLabel}>Individual</Text>
-          </View>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+        <View style={styles.hero}>
+          <Text style={styles.eyebrow}>
+            {copy.eyebrow ?? "Free and Individual"}
+          </Text>
+          <Text style={styles.headline}>
+            {hasCustomHeadline ? copy.headline : "Room for everything"}
+            {hasCustomHeadline && !copy.headlineEmphasis ? null : " "}
+            <Text style={styles.headlineItalic}>
+              {hasCustomHeadline ? copy.headlineEmphasis : "that matters."}
+            </Text>
+          </Text>
+          {copy.subhead ? (
+            <Text style={styles.subhead}>{copy.subhead}</Text>
+          ) : null}
         </View>
 
-        {ROWS.map((row, index) => (
-          <View
-            key={row.label}
-            style={[
-              styles.row,
-              index > 0 && styles.rowWithTopBorder,
-            ]}
-          >
-            <Text style={styles.rowLabel}>{row.label}</Text>
-            <Text style={styles.rowFree}>{row.free}</Text>
-            <View style={styles.rowIndividual}>
-              <Text style={styles.rowIndividualText}>{row.individual}</Text>
+        <View style={styles.card}>
+          <View style={styles.headerRow}>
+            <Text style={styles.headerLabel}>Feature</Text>
+            <Text style={styles.headerFree}>Free</Text>
+            <View style={styles.headerIndividual}>
+              <Text style={styles.headerIndividualLabel}>Individual</Text>
             </View>
           </View>
-        ))}
-      </View>
 
-      <Text style={styles.tagline}>
-        Keep your free plan · Upgrade any time
-      </Text>
+          {rows.map((row, index) => (
+            <View
+              key={row.label}
+              style={[styles.row, index > 0 && styles.rowWithTopBorder]}
+            >
+              <Text style={styles.rowLabel}>{row.label}</Text>
+              <Text style={styles.rowFree}>{row.free}</Text>
+              <View style={styles.rowIndividual}>
+                <Text style={styles.rowIndividualText}>{row.individual}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
 
-      <View style={styles.spacer} />
+        <Text style={styles.tagline}>
+          Keep your free plan · Upgrade any time
+        </Text>
+      </ScrollView>
 
       <PaywallFooter
-        subscriptionLabel={props.subscriptionLabel}
-        ctaCopy={props.ctaCopy}
-        disclosure={props.disclosure}
-        loading={props.loading}
-        purchasing={props.purchasing}
-        restoring={props.restoring}
-        error={props.error}
+        {...props}
+        priceNote={copy.priceNote}
         bottomInset={insets.bottom}
         variant="compact"
-        onPurchase={props.onPurchase}
-        onRestore={props.onRestore}
-        onOpenTerms={props.onOpenTerms}
-        onOpenPrivacy={props.onOpenPrivacy}
       />
     </View>
   );
@@ -208,7 +200,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: PAYWALL_COLORS.textTertiary,
   },
-  spacer: {
+  scroll: {
     flex: 1,
+  },
+  content: {
+    paddingBottom: 8,
+  },
+  subhead: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: 15,
+    lineHeight: 22,
+    color: PAYWALL_COLORS.textSecondary,
   },
 });

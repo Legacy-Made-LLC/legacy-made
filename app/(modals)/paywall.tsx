@@ -15,7 +15,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useState } from "react";
 import { Platform, View } from "react-native";
-import Purchases, { type PurchasesPackage } from "react-native-purchases";
+import Purchases from "react-native-purchases";
 
 import { useApi } from "@/api";
 import {
@@ -26,12 +26,18 @@ import {
   type PaywallVariantProps,
 } from "@/components/paywall";
 import { EXTERNAL_LINKS } from "@/constants/links";
+import { useTierSummariesQuery } from "@/hooks/queries/useTierSummariesQuery";
 import { logger } from "@/lib/logger";
 import {
+  annualSavingsPercent,
   type BillingPeriod,
   DEFAULT_PAYWALL_VARIANT,
+  listPlanOptions,
+  type PaywallCopy,
+  parsePaywallCopy,
   parseVariant,
-  pickSubscriptionPackage,
+  planLimitsFrom,
+  type PlanOption,
 } from "@/lib/paywall";
 import { queryKeys } from "@/lib/queryKeys";
 import { RC_ENTITLEMENT_INDIVIDUAL } from "@/providers/RevenueCatProvider";
@@ -56,8 +62,11 @@ export default function PaywallScreen() {
   const queryClient = useQueryClient();
   const { user } = useUser();
 
-  const [pkg, setPkg] = useState<PurchasesPackage | null>(null);
-  const [period, setPeriod] = useState<BillingPeriod>("year");
+  const tiersQuery = useTierSummariesQuery();
+
+  const [plans, setPlans] = useState<PlanOption[]>([]);
+  const [selectedPeriod, setSelectedPeriod] = useState<BillingPeriod>("year");
+  const [copy, setCopy] = useState<PaywallCopy>({});
   const [variant, setVariant] = useState<PaywallVariant>(
     DEFAULT_PAYWALL_VARIANT,
   );
@@ -83,15 +92,17 @@ export default function PaywallScreen() {
 
         if (cancelled) return;
 
-        const choice = pickSubscriptionPackage(offering);
-        if (!choice) {
+        const options = listPlanOptions(offering);
+        if (options.length === 0) {
           setError(
             "Subscriptions aren't available right now. Please try again later.",
           );
         } else {
-          setPkg(choice.pkg);
-          setPeriod(choice.period);
+          setPlans(options);
+          // Annual is listed first and is the preselected plan.
+          setSelectedPeriod(options[0].period);
           setVariant(parseVariant(offering?.metadata?.variant));
+          setCopy(parsePaywallCopy(offering?.metadata));
         }
       } catch (err) {
         logger.error("Paywall: getOffering failed", { err, placement });
@@ -120,6 +131,11 @@ export default function PaywallScreen() {
   const handleActivating = () => {
     router.replace("/paywall-activating");
   };
+
+  const selectedPlan =
+    plans.find((plan) => plan.period === selectedPeriod) ?? plans[0] ?? null;
+  const pkg = selectedPlan?.pkg ?? null;
+  const period = selectedPlan?.period ?? selectedPeriod;
 
   const handlePurchase = async () => {
     if (!pkg || purchasing) return;
@@ -240,14 +256,13 @@ export default function PaywallScreen() {
   // Price comes from RC's package (store-driven). While offerings are still
   // loading, show a price-free CTA so we never render the wrong currency
   // or an outdated anchor price before the store responds.
-  const priceString = pkg?.product?.priceString ?? null;
+  const priceString = selectedPlan?.priceString ?? null;
   const ctaCopy = priceString
     ? `Subscribe for ${priceString} / ${period}`
     : "Subscribe";
   const disclosure = priceString
     ? `Your subscription renews automatically at ${priceString} / ${period} unless canceled at least 24 hours before the period ends. ${MANAGE_INSTRUCTION}`
     : `Your subscription renews automatically each ${period} unless canceled at least 24 hours before the period ends. ${MANAGE_INSTRUCTION}`;
-  const subscriptionLabel = `Legacy Made Individual · ${period === "year" ? "annual" : "monthly"}`;
 
   const VariantComponent = VARIANTS[variant];
 
@@ -256,7 +271,15 @@ export default function PaywallScreen() {
   return (
     <View style={{ flex: 1 }}>
       <VariantComponent
-        subscriptionLabel={subscriptionLabel}
+        plans={plans}
+        selectedPeriod={period}
+        savingsPercent={annualSavingsPercent(plans)}
+        copy={copy}
+        limits={planLimitsFrom(tiersQuery.data)}
+        onSelectPlan={(next) => {
+          setError(null);
+          setSelectedPeriod(next);
+        }}
         ctaCopy={ctaCopy}
         disclosure={disclosure}
         loading={loadingOfferings}

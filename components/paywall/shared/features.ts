@@ -1,0 +1,59 @@
+import type { QuotaFeature } from "@/api/types";
+import { formatLimit, type PlanLimits } from "@/lib/paywall";
+
+/** Features every paywall compares, in display order, with their names. */
+const COMPARED: { feature: QuotaFeature; label: string }[] = [
+  { feature: "entries", label: "Important information items" },
+  { feature: "wishes", label: "Wishes & guidance pages" },
+  { feature: "legacy_messages", label: "Legacy messages" },
+  { feature: "trusted_contacts", label: "Trusted contacts" },
+  { feature: "storage_mb", label: "Document & media storage" },
+];
+
+export interface ComparisonRow {
+  label: string;
+  free: string;
+  individual: string;
+}
+
+/**
+ * Free vs Individual rows for the comparison table, from the API's limits.
+ * Rows where both plans match are dropped; they don't argue for upgrading.
+ */
+export function comparisonRows(limits: PlanLimits): ComparisonRow[] {
+  return COMPARED.filter(
+    ({ feature }) => limits.free[feature] !== limits.individual[feature],
+  ).map(({ feature, label }) => ({
+    label,
+    free: formatLimit(feature, limits.free[feature]),
+    individual: formatLimit(feature, limits.individual[feature]),
+  }));
+}
+
+/**
+ * "Unlimited legacy messages" / "Up to 3 trusted contacts" / "10 GB of …".
+ * @param noun plural noun for counts
+ */
+export function limitPhrase(
+  feature: QuotaFeature,
+  limit: number,
+  noun: string,
+): string {
+  if (feature === "storage_mb")
+    return `${formatLimit(feature, limit)} of ${noun}`;
+  if (limit < 0) return `Unlimited ${noun}`;
+  return `Up to ${limit} ${noun}`;
+}
+
+/**
+ * "Free includes 3." — the Free limit, said plainly, for feature notes.
+ * @returns null when Free has no limit for this feature
+ */
+export function freeIncludes(
+  feature: QuotaFeature,
+  limits: PlanLimits,
+): string | null {
+  const limit = limits.free[feature];
+  if (limit < 0) return null;
+  return `Free includes ${formatLimit(feature, limit)}.`;
+}

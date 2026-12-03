@@ -499,6 +499,7 @@ export type Pillar = "important_info" | "wishes" | "messages" | "family_access";
  */
 export type QuotaFeature =
   | "entries"
+  | "wishes"
   | "trusted_contacts"
   | "family_profiles"
   | "legacy_messages"
@@ -554,6 +555,17 @@ export interface EntitlementInfo {
     /** True when the user cancelled but retains access through currentPeriodEnd. */
     cancellationPending: boolean;
   };
+}
+
+/**
+ * Limits of one tier the paywall compares (GET /entitlements/tiers).
+ * Quotas use -1 for unlimited; storage_mb is binary MB.
+ */
+export interface TierSummary {
+  tier: SubscriptionTier;
+  name: string;
+  pillars: Pillar[];
+  quotas: Record<QuotaFeature, number>;
 }
 
 /**
