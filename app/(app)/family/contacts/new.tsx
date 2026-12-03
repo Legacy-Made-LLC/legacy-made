@@ -18,18 +18,21 @@ import { Button } from "@/components/ui/Button";
 import { KeyboardDoneButton } from "@/components/ui/KeyboardDoneButton";
 import { colors, spacing, typography } from "@/constants/theme";
 import { useNotificationPrompt } from "@/contexts/NotificationPromptContext";
+import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import { useCreateTrustedContact } from "@/hooks/queries";
 import { usePillarGuard } from "@/hooks/usePillarGuard";
 import { usePublicKeyLookup } from "@/hooks/usePublicKeyLookup";
 import { toast } from "@/hooks/useToast";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { wrapDEKForRecipient } from "@/lib/crypto/wrapDEKForRecipient";
+import { isQuotaExceededFor } from "@/lib/entitlementHelpers";
 import { logger } from "@/lib/logger";
 
 export default function NewTrustedContactScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const createMutation = useCreateTrustedContact();
+  const { showUpgradePrompt } = useUpgradePrompt();
   const { triggerPrompt } = useNotificationPrompt();
   const {
     isLoading: isLookingUp,
@@ -100,7 +103,12 @@ export default function NewTrustedContactScreen() {
         triggerPrompt(value.firstName.trim());
 
         router.back();
-      } catch {
+      } catch (err) {
+        // Every trusted-contact slot is in use (e.g. one opened elsewhere)
+        if (isQuotaExceededFor(err, "trusted_contacts")) {
+          showUpgradePrompt({ placement: "trusted_limit_reached" });
+          return;
+        }
         toast.error({
           title: "Couldn\u2019t send invitation",
           message: "Please check the details and try again.",

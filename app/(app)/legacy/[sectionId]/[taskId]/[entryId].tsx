@@ -23,7 +23,7 @@ import {
   type EntryCompletionStatus,
   type FileAttachment,
 } from "@/api/types";
-import { UpgradePrompt } from "@/components/entitlements";
+import { QuotaReachedNotice, UpgradePrompt } from "@/components/entitlements";
 import {
   getLegacyEntryFormComponent,
   type LegacyEntrySaveData,
@@ -34,6 +34,7 @@ import { SavedIndicator } from "@/components/ui/SavedIndicator";
 import { UndoButton } from "@/components/ui/UndoButton";
 import { useLegacyTask } from "@/constants/legacy";
 import { colors, spacing, typography } from "@/constants/theme";
+import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
 import {
   useCreateMessage,
@@ -138,6 +139,12 @@ export default function LegacyEntryScreen() {
 
   // Mutations
   const createMutation = useCreateMessage(task?.taskKey);
+  const {
+    canCreate,
+    getQuotaInfo,
+    isLoading: isLoadingEntitlements,
+  } = useEntitlements();
+  const messageLimit = getQuotaInfo("legacy_messages")?.limit ?? 0;
   const updateMutation = useUpdateMessage(task?.taskKey);
   const deleteMutation = useDeleteMessage(task?.taskKey);
 
@@ -669,6 +676,33 @@ export default function LegacyEntryScreen() {
     );
   }
 
+  // A new message at the limit (e.g. opened from a link or the home card):
+  // offer the upgrade before anything is typed. Skipped once created or while
+  // the create is in flight.
+  const isUnsavedNew = isNew && !hasCreatedRef.current && !autoSave.recordId;
+  if (isUnsavedNew && isLoadingEntitlements) {
+    return (
+      <View style={styles.loadingContainer}>
+        <Text style={styles.loadingText}>Loading...</Text>
+      </View>
+    );
+  }
+  if (
+    isUnsavedNew &&
+    !isReadOnly &&
+    !createMutation.isPending &&
+    !canCreate("legacy_messages")
+  ) {
+    return (
+      <QuotaReachedNotice
+        title={`Your free plan includes ${messageLimit} legacy ${messageLimit === 1 ? "message" : "messages"}`}
+        description="Upgrade to write as many as you like. The messages you've already written stay just as they are."
+        placement="messages_limit_reached"
+        accentColor={colors.featureLegacy}
+      />
+    );
+  }
+
   return (
     <>
       <FormComponent
@@ -718,10 +752,10 @@ export default function LegacyEntryScreen() {
         message={
           isViewingSharedPlan
             ? `This plan has reached its message limit. Contact ${sharedPlanInfo?.ownerFirstName ?? "the plan owner"} for more information.`
-            : "You've made great progress with your legacy messages. Upgrade your plan to add more."
+            : "You've used all the legacy messages on your plan. Upgrade to write more."
         }
         hideUpgradeAction={isViewingSharedPlan}
-        placement="pillar_locked_messages"
+        placement="messages_limit_reached"
       />
       <UpgradePrompt
         visible={showStorageUpgradePrompt}

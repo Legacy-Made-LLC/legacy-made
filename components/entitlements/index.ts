@@ -12,3 +12,4 @@ export { GlobalUpgradePrompt } from './GlobalUpgradePrompt';
 export { LockedFeatureOverlay } from './LockedFeatureOverlay';
 export { RestrictedAccessOverlay } from './RestrictedAccessOverlay';
 export { ViewOnlyBadge } from './ViewOnlyBadge';
+export { QuotaReachedNotice } from './QuotaReachedNotice';

@@ -19,7 +19,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { FileAttachment } from "@/api/types";
 import { apiFilesToAttachments } from "@/api/types";
-import { UpgradePrompt } from "@/components/entitlements";
+import { QuotaReachedNotice, UpgradePrompt } from "@/components/entitlements";
 import { KeyboardDoneButton } from "@/components/ui/KeyboardDoneButton";
 import { SavedIndicator } from "@/components/ui/SavedIndicator";
 import { TaskCompletionFooter } from "@/components/ui/TaskCompletionFooter";
@@ -34,6 +34,7 @@ import {
   useWishesSectionByTaskKey,
   useWishesTask,
 } from "@/constants/wishes";
+import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
 import { useCreateWish, useUpdateWish, useWishesQuery } from "@/hooks/queries";
 import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
@@ -131,6 +132,12 @@ export default function WishesTaskScreen() {
   // Mutations
   const createMutation = useCreateWish(task?.taskKey);
   const updateMutation = useUpdateWish(task?.taskKey);
+
+  const {
+    canCreate,
+    getQuotaInfo,
+    isLoading: isLoadingEntitlements,
+  } = useEntitlements();
 
   // Track if files were changed during this session (to invalidate cache on unmount)
   const filesChangedRef = useRef(false);
@@ -592,12 +599,33 @@ export default function WishesTaskScreen() {
     );
   }
 
-  // Show loading state while fetching
-  if (isLoading || !isFetched) {
+  // A new wish waits for entitlements, so the limit check below uses real counts
+  const isNewWish = !existingWish && !autoSave.recordId;
+  if (isLoading || !isFetched || (isNewWish && isLoadingEntitlements)) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="small" color={colors.featureWishes} />
       </View>
+    );
+  }
+
+  // At the wish limit: hold back new wishes before anything is typed. Wishes
+  // already saved stay editable. Skipped while a create is in flight so the
+  // page doesn't flip as the count catches up.
+  if (
+    isNewWish &&
+    !isReadOnly &&
+    !createMutation.isPending &&
+    !canCreate("wishes")
+  ) {
+    const limit = getQuotaInfo("wishes")?.limit ?? 0;
+    return (
+      <QuotaReachedNotice
+        title={`Your free plan includes ${limit} ${limit === 1 ? "wish" : "wishes"}`}
+        description="You've started all of them. Upgrade to fill in the rest of your wishes and guidance. Everything you've written stays just as it is."
+        placement="wishes_limit_reached"
+        accentColor={colors.featureWishes}
+      />
     );
   }
 
@@ -645,10 +673,10 @@ export default function WishesTaskScreen() {
         message={
           isViewingSharedPlan
             ? `This plan has reached its limit. Contact ${sharedPlanInfo?.ownerFirstName ?? "the plan owner"} for more information.`
-            : "You've made great progress sharing your wishes. Upgrade your plan to add more and unlock additional features."
+            : "You've used all the wishes on your plan. Upgrade to add more."
         }
         hideUpgradeAction={isViewingSharedPlan}
-        placement="pillar_locked_wishes"
+        placement="wishes_limit_reached"
       />
       <UpgradePrompt
         visible={showStorageUpgradePrompt}

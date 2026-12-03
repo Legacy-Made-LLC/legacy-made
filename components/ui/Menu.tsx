@@ -1,3 +1,4 @@
+import type { QuotaFeature } from "@/api/types";
 import { useApi } from "@/api/useApi";
 import { QuotaIndicator, TierBadge } from "@/components/entitlements";
 import { EXTERNAL_LINKS } from "@/constants/links";
@@ -11,6 +12,7 @@ import {
   resumePushRegistration,
 } from "@/hooks/usePushNotifications";
 import { logger } from "@/lib/logger";
+import { formatStorageMB } from "@/lib/quota";
 import { useRevenueCat } from "@/providers/RevenueCatProvider";
 import { useAuth, useUser } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
@@ -37,6 +39,15 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+/** Quotas listed under Subscription, in display order. */
+const ACCOUNT_QUOTA_ROWS: { feature: QuotaFeature; label: string }[] = [
+  { feature: "entries", label: "Information items" },
+  { feature: "wishes", label: "Wishes" },
+  { feature: "legacy_messages", label: "Legacy messages" },
+  { feature: "trusted_contacts", label: "Trusted contacts" },
+  { feature: "storage_mb", label: "Storage" },
+];
 
 const { width } = Dimensions.get("window");
 const MENU_WIDTH = width * 0.8;
@@ -165,7 +176,7 @@ function AccountView({
     isFree,
     cancellationPending,
     currentPeriodEnd,
-    getQuotaInfo,
+    getOwnQuotaInfo,
   } = useEntitlements();
   const { showUpgradePrompt } = useUpgradePrompt();
   const { presentCustomerCenter, isDisabled: rcDisabled } = useRevenueCat();
@@ -189,7 +200,12 @@ function AccountView({
     return () => clearTimeout(imageSuccessTimer.current);
   }, []);
 
-  const entriesQuota = getQuotaInfo("entries");
+  // Limited quotas on the viewer's own plan, so Free users can see their
+  // limits (unlimited ones are left out).
+  const limitedQuotas = ACCOUNT_QUOTA_ROWS.flatMap(({ feature, label }) => {
+    const quota = getOwnQuotaInfo(feature);
+    return quota && !quota.unlimited ? [{ quota, label }] : [];
+  });
 
   // Reset form when user changes or when entering edit mode
   useEffect(() => {
@@ -517,15 +533,21 @@ function AccountView({
                 </View>
               </>
             )}
-            {!isFree && entriesQuota && !entriesQuota.unlimited && (
-              <>
+            {limitedQuotas.map(({ quota, label }) => (
+              <React.Fragment key={quota.feature}>
                 <View style={styles.accountFieldDivider} />
                 <View style={styles.accountField}>
-                  <Text style={styles.fieldLabel}>Entries</Text>
-                  <QuotaIndicator quota={entriesQuota} />
+                  <Text style={styles.fieldLabel}>{label}</Text>
+                  {quota.feature === "storage_mb" ? (
+                    <Text style={styles.fieldValue}>
+                      {`${formatStorageMB(quota.current)} of ${formatStorageMB(quota.limit)}`}
+                    </Text>
+                  ) : (
+                    <QuotaIndicator quota={quota} label="" />
+                  )}
                 </View>
-              </>
-            )}
+              </React.Fragment>
+            ))}
             {!isFree && tier !== "lifetime" && !rcDisabled && (
               <>
                 <View style={styles.accountFieldDivider} />

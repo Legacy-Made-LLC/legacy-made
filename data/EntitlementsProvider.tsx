@@ -30,54 +30,14 @@ import {
   useEntitlementsQuery,
   usePlanEntitlementsQuery,
 } from "@/hooks/queries/useEntitlementsQuery";
-
-/**
- * Default entitlements for unauthenticated or loading states
- */
-const DEFAULT_ENTITLEMENTS: EntitlementInfo = {
-  tier: "free",
-  tierName: "Free",
-  tierDescription: "Get Oriented",
-  pillars: ["important_info"],
-  viewOnlyPillars: [],
-  quotas: [
-    {
-      feature: "entries",
-      displayName: "important information items",
-      limit: 5,
-      current: 0,
-      unlimited: false,
-    },
-    {
-      feature: "trusted_contacts",
-      displayName: "trusted contacts",
-      limit: 0,
-      current: 0,
-      unlimited: false,
-    },
-    {
-      feature: "family_profiles",
-      displayName: "family profiles",
-      limit: 0,
-      current: 0,
-      unlimited: false,
-    },
-    {
-      feature: "legacy_messages",
-      displayName: "legacy messages",
-      limit: 0,
-      current: 0,
-      unlimited: false,
-    },
-    {
-      feature: "storage_mb",
-      displayName: "MB storage",
-      limit: 0, // Free tier has no storage
-      current: 0,
-      unlimited: false,
-    },
-  ],
-};
+import {
+  DEFAULT_ENTITLEMENTS,
+  formatStorageUsage,
+  hasQuotaRoom,
+  hasStorageRoom,
+  isNearQuota,
+  remainingQuota,
+} from "@/lib/quota";
 
 interface EntitlementsContextType {
   /** Plan entitlements — used for all access checks (pillar locks, quotas) */
@@ -102,6 +62,11 @@ interface EntitlementsContextType {
   cancellationPending: boolean;
   /** ISO date when the current paid period ends (null for free/lifetime/never-paid) */
   currentPeriodEnd: string | null;
+  /**
+   * Quota info from the viewer's OWN subscription, for account displays.
+   * Unlike getQuotaInfo, it ignores the shared plan being viewed.
+   */
+  getOwnQuotaInfo: (feature: QuotaFeature) => QuotaInfo | undefined;
 
   // Access check methods (use plan entitlements)
   /** Check if a pillar can be edited (full access) */
@@ -126,7 +91,7 @@ interface EntitlementsContextType {
   isApproachingLimit: (feature: QuotaFeature) => boolean;
 
   // Storage-specific methods (use plan entitlements)
-  /** Check if user can upload files (has storage quota > 0) */
+  /** Check if the plan can take another upload (storage quota > 0 and not full) */
   canUpload: () => boolean;
   /** Get storage used in MB */
   getStorageUsedMB: () => number;
@@ -209,19 +174,14 @@ export function EntitlementsProvider({ children }: EntitlementsProviderProps) {
       return entitlements.quotas.find((q) => q.feature === feature);
     };
 
-    const canCreate = (feature: QuotaFeature): boolean => {
-      const quota = getQuotaInfo(feature);
-      if (!quota) return false;
-      if (quota.unlimited) return true;
-      return quota.current < quota.limit;
-    };
+    const getOwnQuotaInfo = (feature: QuotaFeature): QuotaInfo | undefined =>
+      ownEntitlements.quotas.find((q) => q.feature === feature);
 
-    const getRemainingQuota = (feature: QuotaFeature): number => {
-      const quota = getQuotaInfo(feature);
-      if (!quota) return 0;
-      if (quota.unlimited) return Infinity;
-      return Math.max(0, quota.limit - quota.current);
-    };
+    const canCreate = (feature: QuotaFeature): boolean =>
+      hasQuotaRoom(getQuotaInfo(feature));
+
+    const getRemainingQuota = (feature: QuotaFeature): number =>
+      remainingQuota(getQuotaInfo(feature));
 
     const getQuotaDisplay = (feature: QuotaFeature): string => {
       const quota = getQuotaInfo(feature);
@@ -230,31 +190,15 @@ export function EntitlementsProvider({ children }: EntitlementsProviderProps) {
       return `${quota.current} of ${quota.limit} ${quota.displayName}`;
     };
 
-    const isApproachingLimit = (feature: QuotaFeature): boolean => {
-      const quota = getQuotaInfo(feature);
-      if (!quota) return false;
-      // Unlimited has no limit to approach
-      if (quota.unlimited) return false;
-      // No limit set (0) is always at limit
-      if (quota.limit === 0) return true;
-      // Check if at 80% or more
-      return quota.current / quota.limit >= 0.8;
-    };
+    const isApproachingLimit = (feature: QuotaFeature): boolean =>
+      isNearQuota(getQuotaInfo(feature));
 
     // Storage-specific methods
     const getStorageQuota = (): QuotaInfo | undefined => {
       return getQuotaInfo("storage_mb");
     };
 
-    const canUpload = (): boolean => {
-      const quota = getStorageQuota();
-      if (!quota) return false;
-      if (quota.unlimited) return true;
-      // Can't upload if limit is 0 (free tier)
-      if (quota.limit === 0) return false;
-      // Can upload if not at limit
-      return quota.current < quota.limit;
-    };
+    const canUpload = (): boolean => hasStorageRoom(getStorageQuota());
 
     const getStorageUsedMB = (): number => {
       const quota = getStorageQuota();
@@ -275,22 +219,8 @@ export function EntitlementsProvider({ children }: EntitlementsProviderProps) {
       return Math.max(0, quota.limit - quota.current);
     };
 
-    const getStorageDisplay = (): string => {
-      const quota = getStorageQuota();
-      if (!quota) return "";
-      if (quota.unlimited) return "Unlimited storage";
-      if (quota.limit === 0) return "No storage included";
-
-      // Format storage values
-      const formatMB = (mb: number): string => {
-        if (mb >= 1000) {
-          return `${(mb / 1000).toFixed(1)} GB`;
-        }
-        return `${Math.round(mb)} MB`;
-      };
-
-      return `${formatMB(quota.current)} / ${formatMB(quota.limit)} used`;
-    };
+    const getStorageDisplay = (): string =>
+      formatStorageUsage(getStorageQuota());
 
     const isStorageFull = (): boolean => {
       const quota = getStorageQuota();
@@ -315,6 +245,7 @@ export function EntitlementsProvider({ children }: EntitlementsProviderProps) {
       isFree,
       cancellationPending,
       currentPeriodEnd,
+      getOwnQuotaInfo,
       canEditPillar,
       canViewPillar,
       isViewOnlyPillar,
