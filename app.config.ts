@@ -7,7 +7,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: IS_PROD ? "Legacy Made" : "Legacy Made (Dev)",
   slug: "legacy-made",
-  version: "1.3.3",
+  version: "1.4.0",
   orientation: "portrait",
   icon: "./assets/images/icon.png",
   scheme: "legacymade",
@@ -144,6 +144,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // app bundle — RC's server-side writes are protected separately.
     rcIosApiKey: process.env.EXPO_PUBLIC_RC_IOS_API_KEY,
     rcAndroidApiKey: process.env.EXPO_PUBLIC_RC_ANDROID_API_KEY,
+    // RevenueCat Test Store key, development variant only. Purchases go to
+    // RC's simulated store, so the paywall can be tested without App Store
+    // or Play sandbox accounts. Never included in production builds: the
+    // RC SDK deliberately crashes a release build that carries a test key.
+    rcTestStoreApiKey: IS_PROD
+      ? undefined
+      : process.env.EXPO_PUBLIC_RC_TEST_STORE_API_KEY,
     // RC entitlement identifier for the paid tier. Must match the
     // identifier configured in the RC dashboard exactly (case-sensitive).
     // Defaults to 'individual'; override if your RC entitlement uses a
@@ -151,8 +158,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     rcEntitlementIndividual:
       process.env.EXPO_PUBLIC_RC_ENTITLEMENT_INDIVIDUAL ?? "individual",
   },
+  // Fingerprint: the runtime changes whenever native code or config does, so
+  // an over-the-air update can only reach builds whose native side matches.
+  // (appVersion let a JS update reach a build with different native code.)
   runtimeVersion: {
-    policy: "appVersion",
+    policy: "fingerprint",
   },
   updates: {
     url: "https://u.expo.dev/65cd629d-438d-43f7-a917-46670f9f1b95",

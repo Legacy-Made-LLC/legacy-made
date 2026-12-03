@@ -38,6 +38,7 @@ import { OnboardingProvider } from "@/data/OnboardingContext";
 import { PlanProvider } from "@/data/PlanProvider";
 import { UpgradePromptProvider } from "@/data/UpgradePromptContext";
 import { CryptoProvider } from "@/lib/crypto/CryptoProvider";
+import { watchForUpdatesOnResume } from "@/lib/updatesOnResume";
 import { QueryProvider } from "@/providers/QueryProvider";
 import { RCEntitlementSync } from "@/providers/RCEntitlementSync";
 import { RevenueCatProvider } from "@/providers/RevenueCatProvider";
@@ -110,6 +111,9 @@ export default Sentry.wrap(function RootLayout() {
       SplashScreen.hideAsync();
     }
   }, [fontsLoaded]);
+
+  // Subscribes to AppState, an external system; no React state involved.
+  useEffect(() => watchForUpdatesOnResume(), []);
 
   if (!fontsLoaded) {
     return <Loader />;
