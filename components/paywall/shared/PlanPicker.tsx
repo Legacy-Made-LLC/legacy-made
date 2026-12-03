@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { typography } from "@/constants/theme";
 import type { BillingPeriod, PlanOption } from "@/lib/paywall";
 
-import { PAYWALL_COLORS } from "./tokens";
+import { FOOTER_MAX_FONT_SCALE, PAYWALL_COLORS } from "./tokens";
 
 interface PlanPickerProps {
   plans: PlanOption[];
@@ -31,7 +31,10 @@ export function PlanPicker({
   if (plans.length === 1) {
     const [plan] = plans;
     return (
-      <Text style={styles.singlePlan}>
+      <Text
+        maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+        style={styles.singlePlan}
+      >
         Legacy Made Individual · {plan.priceString} /{" "}
         {plan.period === "year" ? "year" : "month"}
       </Text>
@@ -39,54 +42,84 @@ export function PlanPicker({
   }
 
   return (
-    <View style={styles.row} accessibilityRole="radiogroup">
-      {plans.map((plan) => {
-        const selected = plan.period === selectedPeriod;
-        const isAnnual = plan.period === "year";
-        const detail = isAnnual
-          ? plan.perMonthString
-            ? `${plan.perMonthString} / month`
-            : "Billed once a year"
-          : "Billed monthly";
-        return (
-          <Pressable
-            key={plan.period}
-            onPress={() => onSelect(plan.period)}
-            disabled={disabled}
-            accessibilityRole="radio"
-            accessibilityState={{ selected, disabled }}
-            accessibilityLabel={`${isAnnual ? "Annual" : "Monthly"}, ${plan.priceString} per ${plan.period}${
-              isAnnual && savingsPercent
-                ? `, save ${savingsPercent} percent`
-                : ""
-            }`}
-            style={({ pressed }) => [
-              styles.tile,
-              selected ? styles.tileSelected : styles.tileIdle,
-              pressed && !selected && styles.tilePressed,
-            ]}
-          >
-            {isAnnual && savingsPercent ? (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>Save {savingsPercent}%</Text>
+    <View>
+      <Text
+        maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+        style={styles.planName}
+      >
+        Legacy Made Individual
+      </Text>
+      <View style={styles.row} accessibilityRole="radiogroup">
+        {plans.map((plan) => {
+          const selected = plan.period === selectedPeriod;
+          const isAnnual = plan.period === "year";
+          const detail = isAnnual
+            ? plan.perMonthString
+              ? `${plan.perMonthString} / month`
+              : "Billed once a year"
+            : "Billed monthly";
+          return (
+            <Pressable
+              key={plan.period}
+              onPress={() => onSelect(plan.period)}
+              disabled={disabled}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected, selected, disabled }}
+              accessibilityLabel={`${isAnnual ? "Annual" : "Monthly"}, ${plan.priceString} per ${plan.period}${
+                isAnnual && savingsPercent
+                  ? `, save ${savingsPercent} percent`
+                  : ""
+              }`}
+              style={({ pressed }) => [
+                styles.tile,
+                selected ? styles.tileSelected : styles.tileIdle,
+                pressed && !selected && styles.tilePressed,
+              ]}
+            >
+              {isAnnual && savingsPercent ? (
+                <View style={styles.badge}>
+                  <Text
+                    maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+                    style={styles.badgeText}
+                  >
+                    Save {savingsPercent}%
+                  </Text>
+                </View>
+              ) : null}
+              <View style={styles.tileHeader}>
+                <Text
+                  maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+                  style={[styles.period, selected && styles.periodSelected]}
+                >
+                  {isAnnual ? "Annual" : "Monthly"}
+                </Text>
+                <View style={[styles.radio, selected && styles.radioSelected]}>
+                  {selected ? <View style={styles.radioDot} /> : null}
+                </View>
               </View>
-            ) : null}
-            <View style={styles.tileHeader}>
-              <Text style={[styles.period, selected && styles.periodSelected]}>
-                {isAnnual ? "Annual" : "Monthly"}
+              <Text
+                maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+                style={styles.price}
+              >
+                {plan.priceString}
+                <Text
+                  maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+                  style={styles.per}
+                >
+                  {" "}
+                  / {plan.period}
+                </Text>
               </Text>
-              <View style={[styles.radio, selected && styles.radioSelected]}>
-                {selected ? <View style={styles.radioDot} /> : null}
-              </View>
-            </View>
-            <Text style={styles.price}>
-              {plan.priceString}
-              <Text style={styles.per}> / {plan.period}</Text>
-            </Text>
-            <Text style={styles.detail}>{detail}</Text>
-          </Pressable>
-        );
-      })}
+              <Text
+                maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+                style={styles.detail}
+              >
+                {detail}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -100,10 +133,17 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingBottom: 2,
   },
+  planName: {
+    fontFamily: typography.fontFamily.medium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: PAYWALL_COLORS.textSecondary,
+    textAlign: "center",
+  },
   row: {
     flexDirection: "row",
     gap: 10,
-    paddingTop: 10,
+    paddingTop: 14,
   },
   tile: {
     flex: 1,

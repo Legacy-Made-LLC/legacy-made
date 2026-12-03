@@ -85,10 +85,12 @@ export function annualSavingsPercent(plans: PlanOption[]): number | null {
   const annual = plans.find((p) => p.period === "year");
   const monthly = plans.find((p) => p.period === "month");
   if (!annual || !monthly) return null;
-  const yearOfMonthly = monthly.pkg.product.price * 12;
-  if (!(yearOfMonthly > 0)) return null;
+  // Whole cents, so float error can't shave a point off an exact saving
+  const annualCents = Math.round(annual.pkg.product.price * 100);
+  const yearOfMonthlyCents = Math.round(monthly.pkg.product.price * 100) * 12;
+  if (!(yearOfMonthlyCents > 0)) return null;
   const percent = Math.floor(
-    (1 - annual.pkg.product.price / yearOfMonthly) * 100,
+    ((yearOfMonthlyCents - annualCents) * 100) / yearOfMonthlyCents,
   );
   return percent >= 1 ? percent : null;
 }

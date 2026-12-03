@@ -78,9 +78,7 @@ interface UpdateWishData<T = Record<string, unknown>> {
 }
 
 /**
- * Helper to optimistically update the wishes quota count
- * Note: Currently wishes may share quota with entries or have separate quota.
- * This uses the "entries" quota for now until a separate wishes quota is defined.
+ * Optimistically adjust the wishes quota count.
  */
 function updateWishesQuota(
   entitlements: EntitlementInfo | undefined,
@@ -88,12 +86,10 @@ function updateWishesQuota(
 ): EntitlementInfo | undefined {
   if (!entitlements) return undefined;
 
-  // For now, wishes may share quota with entries
-  // Update this if a separate "wishes" quota feature is added
   return {
     ...entitlements,
     quotas: entitlements.quotas.map((quota) =>
-      quota.feature === "entries"
+      quota.feature === "wishes"
         ? { ...quota, current: Math.max(0, quota.current + delta) }
         : quota,
     ),

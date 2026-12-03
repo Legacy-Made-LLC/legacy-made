@@ -18,3 +18,9 @@ export const PAYWALL_COLORS = {
   white: "#FFFFFF",
   error: "#A63D40",
 } as const;
+
+/**
+ * Largest text scale in the paywall's fixed footer. It doesn't scroll, so
+ * uncapped accessibility sizes would push Restore and Terms off small screens.
+ */
+export const FOOTER_MAX_FONT_SCALE = 1.3;

@@ -11,7 +11,7 @@ import { typography } from "@/constants/theme";
 import type { BillingPeriod, PlanOption } from "@/lib/paywall";
 
 import { PlanPicker } from "./PlanPicker";
-import { PAYWALL_COLORS } from "./tokens";
+import { FOOTER_MAX_FONT_SCALE, PAYWALL_COLORS } from "./tokens";
 
 interface PaywallFooterProps {
   plans: PlanOption[];
@@ -63,7 +63,14 @@ export function PaywallFooter({
         { paddingBottom: bottomInset + 28 },
       ]}
     >
-      {priceNote ? <Text style={styles.priceNote}>{priceNote}</Text> : null}
+      {priceNote ? (
+        <Text
+          maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+          style={styles.priceNote}
+        >
+          {priceNote}
+        </Text>
+      ) : null}
 
       <PlanPicker
         plans={plans}
@@ -73,7 +80,14 @@ export function PaywallFooter({
         onSelect={onSelectPlan}
       />
 
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+      {error ? (
+        <Text
+          maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+          style={styles.errorText}
+        >
+          {error}
+        </Text>
+      ) : null}
 
       <Pressable
         onPress={onPurchase}
@@ -89,19 +103,39 @@ export function PaywallFooter({
         {purchasing ? (
           <ActivityIndicator color={PAYWALL_COLORS.white} />
         ) : (
-          <Text style={styles.ctaLabel}>{loading ? "Loading…" : ctaCopy}</Text>
+          <Text
+            maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+            style={styles.ctaLabel}
+          >
+            {loading ? "Loading…" : ctaCopy}
+          </Text>
         )}
       </Pressable>
 
-      <Text style={styles.disclosure}>{disclosure}</Text>
+      <Text
+        maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+        style={styles.disclosure}
+      >
+        {disclosure}
+      </Text>
 
       <View style={styles.footerLinks}>
         <Pressable onPress={onOpenTerms} hitSlop={6}>
-          <Text style={styles.footerLink}>Terms</Text>
+          <Text
+            maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+            style={styles.footerLink}
+          >
+            Terms
+          </Text>
         </Pressable>
         <View style={styles.footerDot} />
         <Pressable onPress={onOpenPrivacy} hitSlop={6}>
-          <Text style={styles.footerLink}>Privacy</Text>
+          <Text
+            maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
+            style={styles.footerLink}
+          >
+            Privacy
+          </Text>
         </Pressable>
         <View style={styles.footerDot} />
         <Pressable
@@ -111,6 +145,7 @@ export function PaywallFooter({
           accessibilityRole="button"
         >
           <Text
+            maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
             style={[styles.footerLink, restoring && styles.footerLinkDisabled]}
           >
             {restoring ? "Restoring…" : "Restore Purchases"}
@@ -138,7 +173,8 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   cta: {
-    height: 54,
+    minHeight: 54,
+    paddingVertical: 12,
     borderRadius: 27,
     backgroundColor: PAYWALL_COLORS.sage,
     alignItems: "center",

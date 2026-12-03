@@ -569,8 +569,10 @@ export default function LegacyTaskScreen() {
   };
 
   const handleAddPress = () => {
-    // At the message limit, offer the upgrade instead of an empty form
-    if (!canCreate("legacy_messages")) {
+    // At the message limit, offer the upgrade instead of an empty form.
+    // Someone on a shared plan can't upgrade it; the new-message page
+    // shows them the "plan is full" notice instead.
+    if (!canCreate("legacy_messages") && !isViewingSharedPlan) {
       openUpgradePrompt({ placement: "messages_limit_reached" });
       return;
     }

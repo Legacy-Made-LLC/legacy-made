@@ -105,6 +105,18 @@ describe("annualSavingsPercent", () => {
     ).toBe(16);
   });
 
+  it.each([
+    [48, 5],
+    [24, 2.5],
+    [4800, 500],
+  ])("reports an exact 20%% saving as 20, not 19 ($%s vs $%s)", (yearly, monthlyPrice) => {
+    const a = pkg("$rc_annual", yearly, `$${yearly}`);
+    const m = pkg("$rc_monthly", monthlyPrice, `$${monthlyPrice}`);
+    expect(
+      annualSavingsPercent(listPlanOptions(offeringWith({ annual: a, monthly: m }))),
+    ).toBe(20);
+  });
+
   it("is null without both plans", () => {
     expect(
       annualSavingsPercent(listPlanOptions(offeringWith({ annual }))),
