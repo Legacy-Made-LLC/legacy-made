@@ -24,6 +24,9 @@ interface QuotaDraftGuardOptions {
  * - `markBlocked` is called when the server refuses the create. It refreshes
  *   entitlements, and once the user upgrades the draft is saved again
  *   without them retyping it.
+ * - `isBlocked` / `blockedRef` say a refusal is unresolved. Pages hold back
+ *   create saves while it's set (each would just be refused again) and ask
+ *   before discarding the draft on leave.
  */
 export function useQuotaDraftGuard({
   isNew,
@@ -51,17 +54,29 @@ export function useQuotaDraftGuard({
     if (isNewOnOpen) refetchRef.current();
   }, [isNewOnOpen]);
 
+  // State for rendering; the ref for listeners and form subscriptions, which
+  // need the current value without re-subscribing.
   const [phase, setPhase] = useState<QuotaBlockPhase>("none");
+  const blockedRef = useRef(false);
   useEffect(() => {
     const next = nextQuotaBlock(phase, allowed);
     if (next.phase !== phase) setPhase(next.phase);
-    if (next.resave) resaveRef.current();
+    if (next.resave) {
+      blockedRef.current = false;
+      resaveRef.current();
+    }
   }, [phase, allowed]);
 
   const markBlocked = useCallback(() => {
+    blockedRef.current = true;
     setPhase("blocked");
     refetchRef.current();
   }, []);
 
-  return { draftStarted, markBlocked };
+  return {
+    draftStarted,
+    isBlocked: phase !== "none",
+    blockedRef,
+    markBlocked,
+  };
 }

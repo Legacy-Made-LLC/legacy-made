@@ -23,7 +23,11 @@ import {
   type EntryCompletionStatus,
   type FileAttachment,
 } from "@/api/types";
-import { QuotaReachedNotice, UpgradePrompt } from "@/components/entitlements";
+import {
+  DraftNotSavedPill,
+  QuotaReachedNotice,
+  UpgradePrompt,
+} from "@/components/entitlements";
 import {
   getLegacyEntryFormComponent,
   type LegacyEntrySaveData,
@@ -309,6 +313,27 @@ export default function LegacyEntryScreen() {
     },
   });
 
+  // Keeps what the user typed if the server refuses a message over the limit,
+  // and saves it once they upgrade.
+  const resaveDraft = useCallback(() => {
+    const saveData = getSaveDataRef.current?.();
+    if (saveData && (hasCreatedRef.current || isFormNonEmpty(saveData))) {
+      autoSave.triggerSave(
+        { ...saveData, completionStatus: completionStatusRef.current },
+        true,
+        { immediate: true },
+      );
+    }
+  }, [autoSave]);
+  const { draftStarted, isBlocked, blockedRef, markBlocked } =
+    useQuotaDraftGuard({
+      isNew,
+      autoSaveStatus: autoSave.status,
+      allowed: canCreate("legacy_messages"),
+      refetchEntitlements,
+      resave: resaveDraft,
+    });
+
   // Set up form value subscription for auto-save
   useEffect(() => {
     const form = formRef.current;
@@ -320,6 +345,8 @@ export default function LegacyEntryScreen() {
       const getSaveData = getSaveDataRef.current;
 
       if (state.isDirty && getSaveData) {
+        // Hold back creates the free plan already refused.
+        if (blockedRef.current && !autoSave.recordId) return;
         const saveData = getSaveData();
         if (saveData) {
           if (!hasCreatedRef.current && !isFormNonEmpty(saveData)) {
@@ -334,27 +361,7 @@ export default function LegacyEntryScreen() {
     });
 
     return () => unsubscribe.unsubscribe();
-  }, [autoSave, isReadOnly]);
-
-  // Keeps what the user typed if the server refuses a message over the limit,
-  // and saves it once they upgrade.
-  const resaveDraft = useCallback(() => {
-    const saveData = getSaveDataRef.current?.();
-    if (saveData) {
-      autoSave.triggerSave(
-        { ...saveData, completionStatus: completionStatusRef.current },
-        true,
-        { immediate: true },
-      );
-    }
-  }, [autoSave]);
-  const { draftStarted, markBlocked } = useQuotaDraftGuard({
-    isNew,
-    autoSaveStatus: autoSave.status,
-    allowed: canCreate("legacy_messages"),
-    refetchEntitlements,
-    resave: resaveDraft,
-  });
+  }, [autoSave, isReadOnly, blockedRef]);
 
   // Handle auto-save errors (quota exceeded)
   useEffect(() => {
@@ -364,18 +371,38 @@ export default function LegacyEntryScreen() {
         if (error.toLowerCase().includes("storage")) {
           setShowStorageUpgradePrompt(true);
         } else {
-          setShowUpgradePrompt(true);
+          // Open the prompt on the first refusal only.
+          if (!blockedRef.current) setShowUpgradePrompt(true);
           markBlocked();
         }
         autoSave.dismissError();
       }
     }
-  }, [autoSave, markBlocked]);
+  }, [autoSave, markBlocked, blockedRef]);
 
   // Navigation protection: flush pending save on navigate
   useEffect(() => {
     const unsubscribe = navigation.addListener("beforeRemove", (e) => {
       if (isReadOnly) return;
+
+      // A draft the free plan refused isn't saved anywhere: ask first.
+      if (blockedRef.current && !autoSave.recordId) {
+        e.preventDefault();
+        Alert.alert(
+          "Not saved yet",
+          "Your free plan is full, so this message hasn't been saved. Upgrade to keep it, or discard it.",
+          [
+            { text: "Keep editing", style: "cancel" },
+            { text: "See plans", onPress: () => setShowUpgradePrompt(true) },
+            {
+              text: "Discard",
+              style: "destructive",
+              onPress: () => navigation.dispatch(e.data.action),
+            },
+          ],
+        );
+        return;
+      }
 
       const form = formRef.current;
       const hasPendingSave =
@@ -413,7 +440,7 @@ export default function LegacyEntryScreen() {
     });
 
     return unsubscribe;
-  }, [navigation, isReadOnly, autoSave]);
+  }, [navigation, isReadOnly, autoSave, blockedRef]);
 
   // ============================================================================
   // Status Toggle
@@ -717,7 +744,7 @@ export default function LegacyEntryScreen() {
   // the create is in flight, and once typing started (the server's refusal
   // opens the upgrade prompt over the draft instead).
   const isUnsavedNew = isNew && !hasCreatedRef.current && !autoSave.recordId;
-  if (isUnsavedNew && isLoadingEntitlements) {
+  if (isUnsavedNew && !draftStarted && isLoadingEntitlements) {
     return (
       <View style={styles.loadingContainer}>
         <Text style={styles.loadingText}>Loading...</Text>
@@ -781,6 +808,9 @@ export default function LegacyEntryScreen() {
         />
       )}
       {!isReadOnly && <KeyboardDoneButton accentColor={colors.featureLegacy} />}
+      {isBlocked && !autoSave.recordId && (
+        <DraftNotSavedPill onPress={() => setShowUpgradePrompt(true)} />
+      )}
       <UpgradePrompt
         visible={showUpgradePrompt}
         onClose={() => setShowUpgradePrompt(false)}

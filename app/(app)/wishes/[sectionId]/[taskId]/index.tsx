@@ -19,7 +19,11 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { FileAttachment } from "@/api/types";
 import { apiFilesToAttachments } from "@/api/types";
-import { QuotaReachedNotice, UpgradePrompt } from "@/components/entitlements";
+import {
+  DraftNotSavedPill,
+  QuotaReachedNotice,
+  UpgradePrompt,
+} from "@/components/entitlements";
 import { KeyboardDoneButton } from "@/components/ui/KeyboardDoneButton";
 import { SavedIndicator } from "@/components/ui/SavedIndicator";
 import { TaskCompletionFooter } from "@/components/ui/TaskCompletionFooter";
@@ -237,9 +241,30 @@ export default function WishesTaskScreen() {
     },
   });
 
+  // Keeps what the user typed if the server refuses a wish over the limit,
+  // and saves it once they upgrade.
+  const resaveDraft = useCallback(() => {
+    const saveData = getSaveDataRef.current?.();
+    if (saveData) autoSave.triggerSave(saveData, true, { immediate: true });
+  }, [autoSave]);
+  const { draftStarted, isBlocked, blockedRef, markBlocked } =
+    useQuotaDraftGuard({
+      isNew: !existingWish,
+      autoSaveStatus: autoSave.status,
+      allowed: canCreate("wishes"),
+      refetchEntitlements,
+      resave: resaveDraft,
+    });
+
   // Update autoSave when existingWish changes (e.g., after initial load)
   useEffect(() => {
-    if (existingWish?.id && autoSave.recordId !== existingWish.id) {
+    // Skip the optimistic placeholder a create adds while in flight: if the
+    // server refuses, the list rolls back and autosave must not keep the fake id.
+    if (
+      existingWish?.id &&
+      !existingWish.id.startsWith("temp-") &&
+      autoSave.recordId !== existingWish.id
+    ) {
       autoSave.reset(existingWish.id);
     }
   }, [existingWish?.id, autoSave]);
@@ -261,13 +286,15 @@ export default function WishesTaskScreen() {
       const getSaveData = getSaveDataRef.current;
 
       if (state.isDirty && getSaveData) {
+        // Hold back creates the free plan already refused.
+        if (blockedRef.current && !autoSave.recordId) return;
         const saveData = getSaveData();
         autoSave.triggerSave(saveData, state.isDirty);
       }
     });
 
     return () => unsubscribe.unsubscribe();
-  }, [autoSave, isReadOnly]);
+  }, [autoSave, isReadOnly, blockedRef]);
 
   // Seed the undo stack with initial form values as baseline
   const initialSnapshotTaken = useRef(false);
@@ -338,6 +365,25 @@ export default function WishesTaskScreen() {
   // Navigation protection - ensure pending saves complete before leaving
   useEffect(() => {
     const unsubscribe = navigation.addListener("beforeRemove", (e) => {
+      // A draft the free plan refused isn't saved anywhere: ask first.
+      if (blockedRef.current && !autoSave.recordId) {
+        e.preventDefault();
+        Alert.alert(
+          "Not saved yet",
+          "Your free plan is full, so this wish hasn't been saved. Upgrade to keep it, or discard it.",
+          [
+            { text: "Keep editing", style: "cancel" },
+            { text: "See plans", onPress: () => setShowUpgradePrompt(true) },
+            {
+              text: "Discard",
+              style: "destructive",
+              onPress: () => navigation.dispatch(e.data.action),
+            },
+          ],
+        );
+        return;
+      }
+
       const form = formRef.current;
       const hasPendingSave =
         autoSave.status === "pending" || autoSave.status === "saving";
@@ -378,21 +424,7 @@ export default function WishesTaskScreen() {
     });
 
     return unsubscribe;
-  }, [navigation, autoSave]);
-
-  // Keeps what the user typed if the server refuses a wish over the limit,
-  // and saves it once they upgrade.
-  const resaveDraft = useCallback(() => {
-    const saveData = getSaveDataRef.current?.();
-    if (saveData) autoSave.triggerSave(saveData, true, { immediate: true });
-  }, [autoSave]);
-  const { draftStarted, markBlocked } = useQuotaDraftGuard({
-    isNew: !existingWish,
-    autoSaveStatus: autoSave.status,
-    allowed: canCreate("wishes"),
-    refetchEntitlements,
-    resave: resaveDraft,
-  });
+  }, [navigation, autoSave, blockedRef]);
 
   // Handle auto-save errors
   useEffect(() => {
@@ -403,13 +435,14 @@ export default function WishesTaskScreen() {
         if (error.toLowerCase().includes("storage")) {
           setShowStorageUpgradePrompt(true);
         } else {
-          setShowUpgradePrompt(true);
+          // Open the prompt on the first refusal only.
+          if (!blockedRef.current) setShowUpgradePrompt(true);
           markBlocked();
         }
         autoSave.dismissError();
       }
     }
-  }, [autoSave, markBlocked]);
+  }, [autoSave, markBlocked, blockedRef]);
 
   // ============================================================================
   // File Attachments
@@ -630,7 +663,11 @@ export default function WishesTaskScreen() {
 
   // A new wish waits for entitlements, so the limit check below uses real counts
   const isNewWish = !existingWish && !autoSave.recordId;
-  if (isLoading || !isFetched || (isNewWish && isLoadingEntitlements)) {
+  if (
+    isLoading ||
+    !isFetched ||
+    (isNewWish && !draftStarted && isLoadingEntitlements)
+  ) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="small" color={colors.featureWishes} />
@@ -697,6 +734,9 @@ export default function WishesTaskScreen() {
         />
       )}
       {!isReadOnly && <KeyboardDoneButton accentColor={colors.featureWishes} />}
+      {isBlocked && !autoSave.recordId && (
+        <DraftNotSavedPill onPress={() => setShowUpgradePrompt(true)} />
+      )}
       <UpgradePrompt
         visible={showUpgradePrompt}
         onClose={() => setShowUpgradePrompt(false)}
