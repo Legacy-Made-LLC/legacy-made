@@ -10,6 +10,8 @@ import {
   formatLimit,
   listPlanOptions,
   PAYWALL_VARIANTS,
+  welcomeContinueLabel,
+  welcomePlanLine,
   parsePaywallCopy,
   parseVariant,
   planLimitsFrom,
@@ -109,13 +111,18 @@ describe("annualSavingsPercent", () => {
     [48, 5],
     [24, 2.5],
     [4800, 500],
-  ])("reports an exact 20%% saving as 20, not 19 ($%s vs $%s)", (yearly, monthlyPrice) => {
-    const a = pkg("$rc_annual", yearly, `$${yearly}`);
-    const m = pkg("$rc_monthly", monthlyPrice, `$${monthlyPrice}`);
-    expect(
-      annualSavingsPercent(listPlanOptions(offeringWith({ annual: a, monthly: m }))),
-    ).toBe(20);
-  });
+  ])(
+    "reports an exact 20%% saving as 20, not 19 ($%s vs $%s)",
+    (yearly, monthlyPrice) => {
+      const a = pkg("$rc_annual", yearly, `$${yearly}`);
+      const m = pkg("$rc_monthly", monthlyPrice, `$${monthlyPrice}`);
+      expect(
+        annualSavingsPercent(
+          listPlanOptions(offeringWith({ annual: a, monthly: m })),
+        ),
+      ).toBe(20);
+    },
+  );
 
   it("is null without both plans", () => {
     expect(
@@ -208,5 +215,40 @@ describe("formatLimit", () => {
     ["storage_mb", 10240, "10 GB"],
   ] as const)("formats %s %d as %s", (feature, limit, expected) => {
     expect(formatLimit(feature, limit)).toBe(expected);
+  });
+});
+
+describe("welcomePlanLine", () => {
+  it("names the plan and its renewal date", () => {
+    expect(welcomePlanLine("year", "2027-12-04T18:00:00Z", true)).toBe(
+      "Your annual plan renews December 4, 2027.",
+    );
+    expect(welcomePlanLine("month", "2027-01-04T18:00:00Z", true)).toBe(
+      "Your monthly plan renews January 4, 2027.",
+    );
+  });
+
+  it("says 'active until' when it won't renew", () => {
+    expect(welcomePlanLine("year", "2027-12-04T18:00:00Z", false)).toBe(
+      "Your annual plan is active until December 4, 2027.",
+    );
+  });
+
+  it("stays quiet without a usable date", () => {
+    expect(welcomePlanLine("year", null, true)).toBeNull();
+    expect(welcomePlanLine(undefined, "not a date", true)).toBeNull();
+  });
+});
+
+describe("welcomeContinueLabel", () => {
+  it.each([
+    ["wishes_limit_reached", "Continue to your wishes"],
+    ["messages_limit_reached", "Continue to your messages"],
+    ["info_limit_reached", "Continue to your information"],
+    ["trusted_limit_reached", "Continue to your family"],
+    ["settings_upgrade", "Continue"],
+    [undefined, "Continue"],
+  ])("%s → %s", (placement, label) => {
+    expect(welcomeContinueLabel(placement)).toBe(label);
   });
 });

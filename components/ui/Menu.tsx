@@ -538,15 +538,15 @@ function AccountView({
                 <View style={styles.accountFieldDivider} />
                 <View style={styles.accountField}>
                   <Text style={styles.fieldLabel}>{label}</Text>
-                  {quota.feature === "storage_mb" ? (
-                    <Text style={styles.fieldValue}>
-                      {`${formatStorageMB(quota.current)} of ${
-                        quota.unlimited ? "∞" : formatStorageMB(quota.limit)
-                      }`}
-                    </Text>
-                  ) : (
-                    <QuotaIndicator quota={quota} label="" />
-                  )}
+                  <QuotaIndicator
+                    quota={quota}
+                    label=""
+                    formatValue={
+                      quota.feature === "storage_mb"
+                        ? formatStorageMB
+                        : undefined
+                    }
+                  />
                 </View>
               </React.Fragment>
             ))}

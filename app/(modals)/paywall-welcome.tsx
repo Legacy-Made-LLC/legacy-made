@@ -1,0 +1,260 @@
+/**
+ * Paywall Welcome
+ *
+ * The moment after a verified purchase: confirms it went through, names the
+ * plan and its renewal, recaps what's now unlocked, and sends the person back
+ * to what they were doing. Shown only once the backend reports the paid tier
+ * (from the paywall, or from the Activating screen when the webhook lagged).
+ */
+import { Ionicons } from "@expo/vector-icons";
+import { router, useLocalSearchParams } from "expo-router";
+import { useEffect, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import Purchases from "react-native-purchases";
+import Animated, { FadeIn, FadeInDown, ZoomIn } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { limitPhrase } from "@/components/paywall/shared/features";
+import { PAYWALL_COLORS } from "@/components/paywall/shared/tokens";
+import { typography } from "@/constants/theme";
+import { useTierSummariesQuery } from "@/hooks/queries/useTierSummariesQuery";
+import { logger } from "@/lib/logger";
+import {
+  type BillingPeriod,
+  planLimitsFrom,
+  welcomeContinueLabel,
+  welcomePlanLine,
+} from "@/lib/paywall";
+import { RC_ENTITLEMENT_INDIVIDUAL } from "@/providers/RevenueCatProvider";
+
+const MANAGE_NOTE = "You can manage your plan anytime from your account.";
+
+export default function PaywallWelcomeScreen() {
+  const insets = useSafeAreaInsets();
+  const { placement, period } = useLocalSearchParams<{
+    placement?: string;
+    period?: BillingPeriod;
+  }>();
+  const tiersQuery = useTierSummariesQuery();
+  const pro = planLimitsFrom(tiersQuery.data).individual;
+  const [planLine, setPlanLine] = useState<string | null>(null);
+
+  // Renewal date from RevenueCat's verified entitlement. Best effort: the
+  // screen reads fine without it.
+  useEffect(() => {
+    let cancelled = false;
+    Purchases.getCustomerInfo()
+      .then((info) => {
+        const entitlement = info.entitlements.active[RC_ENTITLEMENT_INDIVIDUAL];
+        if (cancelled || !entitlement) return;
+        setPlanLine(
+          welcomePlanLine(
+            period,
+            entitlement.expirationDate,
+            entitlement.willRenew,
+          ),
+        );
+      })
+      .catch((err) =>
+        logger.warn("PaywallWelcome: getCustomerInfo failed", { err }),
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [period]);
+
+  // Back to the screen that opened the paywall, now unlocked.
+  const handleContinue = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(app)");
+  };
+
+  const unlocked = [
+    limitPhrase("entries", pro.entries, "important information items"),
+    limitPhrase("wishes", pro.wishes, "wishes & guidance pages"),
+    limitPhrase("legacy_messages", pro.legacy_messages, "legacy messages"),
+    limitPhrase("trusted_contacts", pro.trusted_contacts, "trusted contacts"),
+    limitPhrase("storage_mb", pro.storage_mb, "secure storage"),
+  ];
+
+  return (
+    <View
+      style={[
+        styles.container,
+        { paddingTop: insets.top, paddingBottom: insets.bottom + 16 },
+      ]}
+    >
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+      >
+        <Animated.View
+          entering={ZoomIn.springify().damping(14).delay(100)}
+          style={styles.badge}
+          accessible={false}
+        >
+          <Ionicons name="checkmark" size={36} color={PAYWALL_COLORS.white} />
+        </Animated.View>
+
+        <Animated.View entering={FadeInDown.duration(400).delay(250)}>
+          <Text style={styles.eyebrow}>Legacy Made · Individual</Text>
+          <Text style={styles.title} accessibilityRole="header">
+            Welcome to <Text style={styles.titleAccent}>Individual.</Text>
+          </Text>
+          <Text style={styles.lede}>
+            Thank you. Everything is unlocked, so the people you love will find
+            it all exactly where you left it.
+          </Text>
+        </Animated.View>
+
+        <Animated.View
+          entering={FadeIn.duration(400).delay(450)}
+          style={styles.card}
+        >
+          <Text style={styles.cardLabel}>Now included</Text>
+          {unlocked.map((line) => (
+            <View key={line} style={styles.row}>
+              <View style={styles.rowCheck}>
+                <Ionicons
+                  name="checkmark"
+                  size={13}
+                  color={PAYWALL_COLORS.white}
+                />
+              </View>
+              <Text style={styles.rowText}>{line}</Text>
+            </View>
+          ))}
+        </Animated.View>
+
+        <Animated.View entering={FadeIn.duration(400).delay(600)}>
+          {planLine && <Text style={styles.planLine}>{planLine}</Text>}
+          <Text style={styles.manage}>{MANAGE_NOTE}</Text>
+        </Animated.View>
+      </ScrollView>
+
+      <Animated.View entering={FadeIn.duration(400).delay(700)}>
+        <Pressable
+          onPress={handleContinue}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
+        >
+          <Text style={styles.ctaText}>{welcomeContinueLabel(placement)}</Text>
+        </Pressable>
+      </Animated.View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: PAYWALL_COLORS.bg,
+    paddingHorizontal: 24,
+  },
+  scroll: {
+    flexGrow: 1,
+    justifyContent: "center",
+    paddingVertical: 32,
+  },
+  badge: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: PAYWALL_COLORS.sage,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 28,
+  },
+  eyebrow: {
+    fontFamily: typography.fontFamily.medium,
+    fontSize: 11,
+    textTransform: "uppercase",
+    letterSpacing: 2,
+    color: PAYWALL_COLORS.sagePressed,
+    marginBottom: 12,
+  },
+  title: {
+    fontFamily: typography.fontFamily.serif,
+    fontSize: 34,
+    lineHeight: 40,
+    letterSpacing: -0.6,
+    color: PAYWALL_COLORS.textPrimary,
+  },
+  titleAccent: {
+    fontFamily: typography.fontFamily.serifItalic,
+    color: PAYWALL_COLORS.sageInk,
+  },
+  lede: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: 15,
+    lineHeight: 23,
+    color: PAYWALL_COLORS.textSecondary,
+    marginTop: 14,
+  },
+  card: {
+    marginTop: 28,
+    padding: 20,
+    borderRadius: 18,
+    backgroundColor: PAYWALL_COLORS.surface,
+    borderWidth: 1,
+    borderColor: PAYWALL_COLORS.line,
+    gap: 14,
+  },
+  cardLabel: {
+    fontFamily: typography.fontFamily.medium,
+    fontSize: 11,
+    textTransform: "uppercase",
+    letterSpacing: 1.6,
+    color: PAYWALL_COLORS.textTertiary,
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  rowCheck: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: PAYWALL_COLORS.sagePressed,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  rowText: {
+    flex: 1,
+    fontFamily: typography.fontFamily.medium,
+    fontSize: 14.5,
+    color: PAYWALL_COLORS.textPrimary,
+  },
+  planLine: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: 14,
+    color: PAYWALL_COLORS.textSecondary,
+    textAlign: "center",
+    marginTop: 24,
+  },
+  manage: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: 12.5,
+    color: PAYWALL_COLORS.textTertiary,
+    textAlign: "center",
+    marginTop: 6,
+  },
+  cta: {
+    minHeight: 54,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 27,
+    backgroundColor: PAYWALL_COLORS.sage,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  ctaPressed: {
+    backgroundColor: PAYWALL_COLORS.sagePressed,
+  },
+  ctaText: {
+    fontFamily: typography.fontFamily.semibold,
+    fontSize: 17,
+    color: PAYWALL_COLORS.white,
+  },
+});

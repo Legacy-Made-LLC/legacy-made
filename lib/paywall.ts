@@ -202,3 +202,60 @@ export function formatLimit(feature: QuotaFeature, limit: number): string {
   if (feature === "storage_mb") return formatStorageMB(limit);
   return String(limit);
 }
+
+/**
+ * The plan line on the post-purchase welcome, e.g. "Your annual plan renews
+ * December 4, 2027." Built from RevenueCat's verified entitlement.
+ * @param period the plan just bought, when known
+ * @param expirationDate the entitlement's ISO expiration, or null if lifetime
+ * @param willRenew whether the store will renew it
+ * @returns null when there's nothing reliable to say
+ */
+export function welcomePlanLine(
+  period: BillingPeriod | undefined,
+  expirationDate: string | null | undefined,
+  willRenew: boolean,
+): string | null {
+  const plan =
+    period === "year"
+      ? "annual plan"
+      : period === "month"
+        ? "monthly plan"
+        : "plan";
+  if (!expirationDate) return null;
+  const date = new Date(expirationDate);
+  if (Number.isNaN(date.getTime())) return null;
+  const day = date.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+  return willRenew
+    ? `Your ${plan} renews ${day}.`
+    : `Your ${plan} is active until ${day}.`;
+}
+
+/**
+ * The welcome's button, pointing back at what the person was doing when
+ * they hit the paywall.
+ * @param placement the paywall placement that led to the purchase
+ */
+export function welcomeContinueLabel(placement: string | undefined): string {
+  switch (placement) {
+    case "wishes_limit_reached":
+    case "pillar_locked_wishes":
+      return "Continue to your wishes";
+    case "messages_limit_reached":
+    case "pillar_locked_messages":
+      return "Continue to your messages";
+    case "info_limit_reached":
+      return "Continue to your information";
+    case "trusted_limit_reached":
+    case "pillar_locked_trusted":
+      return "Continue to your family";
+    case "storage_limit":
+      return "Continue to your files";
+    default:
+      return "Continue";
+  }
+}

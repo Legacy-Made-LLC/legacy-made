@@ -4,6 +4,7 @@
  * Displays "4 of 5 items" style text, with optional progress bar.
  * Unlimited quotas read "4 of ∞ items".
  * Uses amber color when approaching the limit (80%+).
+ * `formatValue` renders the numbers, e.g. storage as "3 MB of 10 GB".
  */
 
 import React from "react";
@@ -16,13 +17,17 @@ interface QuotaIndicatorProps {
   quota: QuotaInfo;
   label?: string;
   showProgressBar?: boolean;
+  /** Formats usage and limit (default: the plain number). */
+  formatValue?: (value: number) => string;
 }
 
 export function QuotaIndicator({
   quota,
   label,
   showProgressBar = false,
+  formatValue = String,
 }: QuotaIndicatorProps) {
+  const current = formatValue(quota.current);
   // Use displayName from quota if no label provided
   const displayLabel = label ?? quota.displayName ?? "items";
 
@@ -32,12 +37,12 @@ export function QuotaIndicator({
       <View style={styles.container}>
         <Text
           style={styles.unlimitedText}
-          accessibilityLabel={`${quota.current} ${displayLabel}, unlimited`.replace(
+          accessibilityLabel={`${current} ${displayLabel}, unlimited`.replace(
             /\s+,/,
             ",",
           )}
         >
-          {`${quota.current} of ∞ ${displayLabel}`.trim()}
+          {`${current} of ∞ ${displayLabel}`.trim()}
         </Text>
       </View>
     );
@@ -57,7 +62,7 @@ export function QuotaIndicator({
   return (
     <View style={styles.container}>
       <Text style={[styles.text, { color: textColor }]}>
-        {quota.current} of {quota.limit} {displayLabel}
+        {`${current} of ${formatValue(quota.limit)} ${displayLabel}`.trim()}
       </Text>
       {showProgressBar && (
         <View style={styles.progressContainer}>

@@ -125,11 +125,28 @@ export default function PaywallScreen() {
 
   // RC confirms the purchase synchronously, but the tier the app reads
   // comes from the backend (driven by the RC webhook). Hand off to the
-  // Activating screen, which polls entitlements until the tier flips
-  // and then routes home. Replace (not push) so Back can't return to
-  // the paywall after the purchase is live.
-  const handleActivating = () => {
-    router.replace("/paywall-activating");
+  // Activating screen, which polls entitlements until the tier flips.
+  // After a purchase it then shows the welcome; after a restore it routes
+  // home. Replace (not push) so Back can't return to the paywall after the
+  // purchase is live.
+  const handleActivating = (afterPurchase: boolean) => {
+    router.replace(
+      afterPurchase
+        ? {
+            pathname: "/paywall-activating",
+            params: { placement: placement ?? "", period: selectedPeriod },
+          }
+        : "/paywall-activating",
+    );
+  };
+
+  // Purchase verified and the backend agrees: welcome them, then back to
+  // where they were. Replace so Back skips the paywall.
+  const showWelcome = () => {
+    router.replace({
+      pathname: "/paywall-welcome",
+      params: { placement: placement ?? "", period: selectedPeriod },
+    });
   };
 
   const selectedPlan =
@@ -156,7 +173,7 @@ export default function PaywallScreen() {
           "Paywall: purchase returned without active entitlement — routing to activating",
           { appUserId: customerInfo.originalAppUserId },
         );
-        handleActivating();
+        handleActivating(true);
         return;
       }
 
@@ -173,12 +190,12 @@ export default function PaywallScreen() {
         queryClient.invalidateQueries({
           queryKey: queryKeys.entitlements.all(),
         });
-        dismiss();
+        showWelcome();
       } catch (syncErr) {
         logger.error("Paywall: entitlements.syncEntitlements failed", {
           err: syncErr,
         });
-        handleActivating();
+        handleActivating(true);
       }
     } catch (err) {
       // RC throws { userCancelled: true } when the user dismisses the
@@ -243,7 +260,7 @@ export default function PaywallScreen() {
         logger.error("Paywall: entitlements.syncEntitlements failed", {
           err: syncErr,
         });
-        handleActivating();
+        handleActivating(false);
       }
     } catch (err) {
       logger.error("Paywall: restore failed", { err });
