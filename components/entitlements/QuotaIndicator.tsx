@@ -2,14 +2,15 @@
  * QuotaIndicator - Shows usage against quota limits
  *
  * Displays "4 of 5 items" style text, with optional progress bar.
+ * Unlimited quotas read "4 of ∞ items".
  * Uses amber color when approaching the limit (80%+).
  */
 
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React from "react";
+import { StyleSheet, Text, View } from "react-native";
 
-import type { QuotaInfo } from '@/api/types';
-import { colors, spacing, typography } from '@/constants/theme';
+import type { QuotaInfo } from "@/api/types";
+import { colors, spacing, typography } from "@/constants/theme";
 
 interface QuotaIndicatorProps {
   quota: QuotaInfo;
@@ -23,26 +24,35 @@ export function QuotaIndicator({
   showProgressBar = false,
 }: QuotaIndicatorProps) {
   // Use displayName from quota if no label provided
-  const displayLabel = label ?? quota.displayName ?? 'items';
+  const displayLabel = label ?? quota.displayName ?? "items";
 
   // Handle unlimited quota
   if (quota.unlimited) {
     return (
       <View style={styles.container}>
-        <Text style={styles.unlimitedText}>{quota.current} {displayLabel}</Text>
+        <Text
+          style={styles.unlimitedText}
+          accessibilityLabel={`${quota.current} ${displayLabel}, unlimited`.replace(
+            /\s+,/,
+            ",",
+          )}
+        >
+          {`${quota.current} of ∞ ${displayLabel}`.trim()}
+        </Text>
       </View>
     );
   }
 
-  const percentage = quota.limit > 0 ? (quota.current / quota.limit) * 100 : 100;
+  const percentage =
+    quota.limit > 0 ? (quota.current / quota.limit) * 100 : 100;
   const isApproachingLimit = percentage >= 80;
   const isAtLimit = quota.current >= quota.limit;
 
   const textColor = isAtLimit
     ? colors.error
     : isApproachingLimit
-    ? colors.warning
-    : colors.textSecondary;
+      ? colors.warning
+      : colors.textSecondary;
 
   return (
     <View style={styles.container}>
@@ -59,8 +69,8 @@ export function QuotaIndicator({
                 backgroundColor: isAtLimit
                   ? colors.error
                   : isApproachingLimit
-                  ? colors.warning
-                  : colors.primary,
+                    ? colors.warning
+                    : colors.primary,
               },
             ]}
           />
@@ -87,10 +97,10 @@ const styles = StyleSheet.create({
     height: 4,
     backgroundColor: colors.border,
     borderRadius: 2,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   progressBar: {
-    height: '100%',
+    height: "100%",
     borderRadius: 2,
   },
 });

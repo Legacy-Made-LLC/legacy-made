@@ -40,6 +40,7 @@ import { useCreateWish, useUpdateWish, useWishesQuery } from "@/hooks/queries";
 import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
 import { useAutoSave } from "@/hooks/useAutoSave";
 import { usePillarGuard } from "@/hooks/usePillarGuard";
+import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { isStorageQuotaError } from "@/lib/entitlementHelpers";
@@ -76,8 +77,10 @@ export default function WishesTaskScreen() {
   const { guardOverlay } = usePillarGuard({
     pillar: "wishes",
     featureName: "Wishes & Guidance",
-    lockedDescription: "Share your personal wishes, values, and guidance for your loved ones.",
-    restrictedDescription: "Your access level doesn't include Wishes & Guidance for this plan.",
+    lockedDescription:
+      "Share your personal wishes, values, and guidance for your loved ones.",
+    restrictedDescription:
+      "Your access level doesn't include Wishes & Guidance for this plan.",
   });
 
   const section = useWishesSection(sectionId);
@@ -137,6 +140,7 @@ export default function WishesTaskScreen() {
     canCreate,
     getQuotaInfo,
     isLoading: isLoadingEntitlements,
+    refetch: refetchEntitlements,
   } = useEntitlements();
 
   // Track if files were changed during this session (to invalidate cache on unmount)
@@ -376,6 +380,20 @@ export default function WishesTaskScreen() {
     return unsubscribe;
   }, [navigation, autoSave]);
 
+  // Keeps what the user typed if the server refuses a wish over the limit,
+  // and saves it once they upgrade.
+  const resaveDraft = useCallback(() => {
+    const saveData = getSaveDataRef.current?.();
+    if (saveData) autoSave.triggerSave(saveData, true, { immediate: true });
+  }, [autoSave]);
+  const { draftStarted, markBlocked } = useQuotaDraftGuard({
+    isNew: !existingWish,
+    autoSaveStatus: autoSave.status,
+    allowed: canCreate("wishes"),
+    refetchEntitlements,
+    resave: resaveDraft,
+  });
+
   // Handle auto-save errors
   useEffect(() => {
     if (autoSave.status === "error") {
@@ -386,11 +404,12 @@ export default function WishesTaskScreen() {
           setShowStorageUpgradePrompt(true);
         } else {
           setShowUpgradePrompt(true);
+          markBlocked();
         }
         autoSave.dismissError();
       }
     }
-  }, [autoSave]);
+  }, [autoSave, markBlocked]);
 
   // ============================================================================
   // File Attachments
@@ -533,8 +552,8 @@ export default function WishesTaskScreen() {
           !newFile.isRemote &&
           !attachments.some(
             (current) =>
-              getFileIdentifier(current) === getFileIdentifier(newFile)
-          )
+              getFileIdentifier(current) === getFileIdentifier(newFile),
+          ),
       );
 
       // Update attachments state
@@ -554,7 +573,8 @@ export default function WishesTaskScreen() {
               wishId = await autoSave.flushSave();
             } catch {
               toast.error({
-                message: "Could not save your wish before uploading files. Please try again.",
+                message:
+                  "Could not save your wish before uploading files. Please try again.",
               });
               return;
             }
@@ -567,7 +587,16 @@ export default function WishesTaskScreen() {
         }
       }
     },
-    [attachments, handleRemoteFileDeletions, setAttachments, autoSave, uploadFiles, planId, task, queryClient]
+    [
+      attachments,
+      handleRemoteFileDeletions,
+      setAttachments,
+      autoSave,
+      uploadFiles,
+      planId,
+      task,
+      queryClient,
+    ],
   );
 
   // ============================================================================
@@ -611,9 +640,11 @@ export default function WishesTaskScreen() {
 
   // At the wish limit: hold back new wishes before anything is typed. Wishes
   // already saved stay editable. Skipped while a create is in flight so the
-  // page doesn't flip as the count catches up.
+  // page doesn't flip as the count catches up, and never once typing started
+  // (the server's refusal opens the upgrade prompt over the draft instead).
   if (
     isNewWish &&
+    !draftStarted &&
     !isReadOnly &&
     !createMutation.isPending &&
     !canCreate("wishes")
@@ -669,7 +700,9 @@ export default function WishesTaskScreen() {
       <UpgradePrompt
         visible={showUpgradePrompt}
         onClose={() => setShowUpgradePrompt(false)}
-        title={isViewingSharedPlan ? "Limit Reached" : "You've Reached Your Limit"}
+        title={
+          isViewingSharedPlan ? "Limit Reached" : "You've Reached Your Limit"
+        }
         message={
           isViewingSharedPlan
             ? `This plan has reached its limit. Contact ${sharedPlanInfo?.ownerFirstName ?? "the plan owner"} for more information.`

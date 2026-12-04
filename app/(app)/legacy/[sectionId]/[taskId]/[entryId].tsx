@@ -43,6 +43,7 @@ import {
   useUpdateMessage,
 } from "@/hooks/queries";
 import { useAutoSave } from "@/hooks/useAutoSave";
+import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { useFormUndo } from "@/hooks/useFormUndo";
@@ -74,13 +75,17 @@ function isFormNonEmpty(data: LegacyEntrySaveData): boolean {
 export default function LegacyEntryScreen() {
   useTrackSectionActivity();
 
-  const { sectionId, taskId, entryId, isNew: isNewParam } =
-    useLocalSearchParams<{
-      sectionId: string;
-      taskId: string;
-      entryId: string;
-      isNew?: string;
-    }>();
+  const {
+    sectionId,
+    taskId,
+    entryId,
+    isNew: isNewParam,
+  } = useLocalSearchParams<{
+    sectionId: string;
+    taskId: string;
+    entryId: string;
+    isNew?: string;
+  }>();
   const router = useRouter();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
@@ -143,6 +148,7 @@ export default function LegacyEntryScreen() {
     canCreate,
     getQuotaInfo,
     isLoading: isLoadingEntitlements,
+    refetch: refetchEntitlements,
   } = useEntitlements();
   const messageLimit = getQuotaInfo("legacy_messages")?.limit ?? 0;
   const updateMutation = useUpdateMessage(task?.taskKey);
@@ -330,6 +336,26 @@ export default function LegacyEntryScreen() {
     return () => unsubscribe.unsubscribe();
   }, [autoSave, isReadOnly]);
 
+  // Keeps what the user typed if the server refuses a message over the limit,
+  // and saves it once they upgrade.
+  const resaveDraft = useCallback(() => {
+    const saveData = getSaveDataRef.current?.();
+    if (saveData) {
+      autoSave.triggerSave(
+        { ...saveData, completionStatus: completionStatusRef.current },
+        true,
+        { immediate: true },
+      );
+    }
+  }, [autoSave]);
+  const { draftStarted, markBlocked } = useQuotaDraftGuard({
+    isNew,
+    autoSaveStatus: autoSave.status,
+    allowed: canCreate("legacy_messages"),
+    refetchEntitlements,
+    resave: resaveDraft,
+  });
+
   // Handle auto-save errors (quota exceeded)
   useEffect(() => {
     if (autoSave.status === "error") {
@@ -339,11 +365,12 @@ export default function LegacyEntryScreen() {
           setShowStorageUpgradePrompt(true);
         } else {
           setShowUpgradePrompt(true);
+          markBlocked();
         }
         autoSave.dismissError();
       }
     }
-  }, [autoSave]);
+  }, [autoSave, markBlocked]);
 
   // Navigation protection: flush pending save on navigate
   useEffect(() => {
@@ -635,7 +662,16 @@ export default function LegacyEntryScreen() {
         }
       }
     },
-    [handleRemoteFileDeletions, setAttachments, autoSave, uploadFiles, planId, entryId, task, queryClient],
+    [
+      handleRemoteFileDeletions,
+      setAttachments,
+      autoSave,
+      uploadFiles,
+      planId,
+      entryId,
+      task,
+      queryClient,
+    ],
   );
 
   // Handle delete
@@ -677,8 +713,9 @@ export default function LegacyEntryScreen() {
   }
 
   // A new message at the limit (e.g. opened from a link or the home card):
-  // offer the upgrade before anything is typed. Skipped once created or while
-  // the create is in flight.
+  // offer the upgrade before anything is typed. Skipped once created, while
+  // the create is in flight, and once typing started (the server's refusal
+  // opens the upgrade prompt over the draft instead).
   const isUnsavedNew = isNew && !hasCreatedRef.current && !autoSave.recordId;
   if (isUnsavedNew && isLoadingEntitlements) {
     return (
@@ -689,6 +726,7 @@ export default function LegacyEntryScreen() {
   }
   if (
     isUnsavedNew &&
+    !draftStarted &&
     !isReadOnly &&
     !createMutation.isPending &&
     !canCreate("legacy_messages")

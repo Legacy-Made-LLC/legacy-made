@@ -200,11 +200,11 @@ function AccountView({
     return () => clearTimeout(imageSuccessTimer.current);
   }, []);
 
-  // Limited quotas on the viewer's own plan, so Free users can see their
-  // limits (unlimited ones are left out).
-  const limitedQuotas = ACCOUNT_QUOTA_ROWS.flatMap(({ feature, label }) => {
+  // Usage on the viewer's own plan. Free users see how close they are to
+  // each limit; paid users see "of ∞" as a reminder of what they pay for.
+  const accountQuotas = ACCOUNT_QUOTA_ROWS.flatMap(({ feature, label }) => {
     const quota = getOwnQuotaInfo(feature);
-    return quota && !quota.unlimited ? [{ quota, label }] : [];
+    return quota ? [{ quota, label }] : [];
   });
 
   // Reset form when user changes or when entering edit mode
@@ -533,14 +533,16 @@ function AccountView({
                 </View>
               </>
             )}
-            {limitedQuotas.map(({ quota, label }) => (
+            {accountQuotas.map(({ quota, label }) => (
               <React.Fragment key={quota.feature}>
                 <View style={styles.accountFieldDivider} />
                 <View style={styles.accountField}>
                   <Text style={styles.fieldLabel}>{label}</Text>
                   {quota.feature === "storage_mb" ? (
                     <Text style={styles.fieldValue}>
-                      {`${formatStorageMB(quota.current)} of ${formatStorageMB(quota.limit)}`}
+                      {`${formatStorageMB(quota.current)} of ${
+                        quota.unlimited ? "∞" : formatStorageMB(quota.limit)
+                      }`}
                     </Text>
                   ) : (
                     <QuotaIndicator quota={quota} label="" />
