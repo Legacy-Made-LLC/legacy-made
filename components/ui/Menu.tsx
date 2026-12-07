@@ -1,22 +1,15 @@
 import type { QuotaFeature } from "@/api/types";
-import { useApi } from "@/api/useApi";
 import { QuotaIndicator, TierBadge } from "@/components/entitlements";
 import { EXTERNAL_LINKS } from "@/constants/links";
 import { colors, spacing, typography } from "@/constants/theme";
-import { useKeyValue } from "@/contexts/KeyValueContext";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { useUpgradePrompt } from "@/data/UpgradePromptContext";
-import {
-  endPushRegistration,
-  PUSH_TOKEN_STORAGE_KEY,
-  resumePushRegistration,
-} from "@/hooks/usePushNotifications";
+import { useSignOut } from "@/hooks/useSignOut";
 import { logger } from "@/lib/logger";
 import { formatStorageMB } from "@/lib/quota";
 import { useRevenueCat } from "@/providers/RevenueCatProvider";
-import { useAuth, useUser } from "@clerk/expo";
+import { useUser } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
-import { useQueryClient } from "@tanstack/react-query";
 import Constants from "expo-constants";
 import * as FileSystem from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
@@ -653,11 +646,8 @@ function AccountView({
 // Main Menu Component
 export function Menu({ visible, onClose }: MenuProps) {
   const insets = useSafeAreaInsets();
-  const { signOut, sessionId } = useAuth();
-  const { userStorage } = useKeyValue();
-  const queryClient = useQueryClient();
+  const signOutAndCleanUp = useSignOut();
   const router = useRouter();
-  const { pushTokens } = useApi();
   const [modalVisible, setModalVisible] = useState(false);
   const [currentView, setCurrentView] = useState<MenuView>("main");
   const [buildInfoVisible, setBuildInfoVisible] = useState(false);
@@ -695,28 +685,7 @@ export function Menu({ visible, onClose }: MenuProps) {
 
   const handleSignOut = async () => {
     onClose();
-    try {
-      // Best-effort: unregister push token before clearing auth. End this
-      // session's registration first so an in-flight one can't land after
-      // the unregister.
-      try {
-        await endPushRegistration(sessionId);
-        const token = userStorage.getString(PUSH_TOKEN_STORAGE_KEY);
-        if (token) {
-          await pushTokens.unregister(token);
-          userStorage.remove(PUSH_TOKEN_STORAGE_KEY);
-        }
-      } catch (tokenErr) {
-        logger.error("Push token cleanup failed", tokenErr);
-      }
-
-      queryClient.clear();
-      await signOut();
-    } catch (err) {
-      logger.error("Sign-out failed", err);
-      // Still signed in: let this session register its token again
-      resumePushRegistration(sessionId);
-    }
+    await signOutAndCleanUp();
   };
 
   const handleNavigation = (route: string) => {

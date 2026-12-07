@@ -14,7 +14,8 @@ import { EncryptionBadge } from "@/components/ui/EncryptionBadge";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
-import { useAuth, useUser } from "@clerk/expo";
+import { useSignOut } from "@/hooks/useSignOut";
+import { useUser } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -76,7 +77,7 @@ export default function RecoveryScreen() {
   const { myPlanId: planId } = usePlan();
 
   const { user } = useUser();
-  const { signOut } = useAuth();
+  const signOutAndCleanUp = useSignOut();
 
   const [autoState, setAutoState] = useState<AutoRecoveryState>("checking");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -86,8 +87,8 @@ export default function RecoveryScreen() {
   const userEmail = user?.primaryEmailAddress?.emailAddress;
 
   const handleSignOut = useCallback(async () => {
-    await signOut();
-  }, [signOut]);
+    await signOutAndCleanUp();
+  }, [signOutAndCleanUp]);
 
   const attemptEscrowRecovery = useCallback(async () => {
     setAutoState("recovering");
