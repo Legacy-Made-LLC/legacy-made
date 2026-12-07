@@ -71,7 +71,7 @@ const SIGN_OUT_WAIT_MS = 3_000;
 let registrationFailureReported = false;
 
 /** Resolve with `promise`'s value, or reject after `ms` milliseconds. */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error(`Timed out after ${ms} ms`)),

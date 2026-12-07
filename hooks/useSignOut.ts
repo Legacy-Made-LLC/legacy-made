@@ -5,8 +5,8 @@
  * 1. End this session's push registration (waits briefly for one in flight),
  *    so a late registration can't relink the device after step 2.
  * 2. Unregister this device's push token on the server, so it stops getting
- *    the signed-out account's notifications. Best-effort: a failure is logged
- *    and sign-out continues.
+ *    the signed-out account's notifications. Best-effort: waits at most 5 s,
+ *    and a failure is logged and sign-out continues.
  * 3. Clear cached server data and sign out of Clerk.
  *
  * If Clerk's sign-out fails the session is still active, so its push
@@ -23,8 +23,12 @@ import {
   endPushRegistration,
   PUSH_TOKEN_STORAGE_KEY,
   resumePushRegistration,
+  withTimeout,
 } from "@/hooks/usePushNotifications";
 import { logger } from "@/lib/logger";
+
+// Sign-out shouldn't hang on a slow or offline unregister call
+const UNREGISTER_WAIT_MS = 5_000;
 
 /** @returns an async function that signs out; resolves false if it failed. */
 export function useSignOut(): () => Promise<boolean> {
@@ -38,7 +42,7 @@ export function useSignOut(): () => Promise<boolean> {
       await endPushRegistration(sessionId);
       const token = userStorage.getString(PUSH_TOKEN_STORAGE_KEY);
       if (token) {
-        await pushTokens.unregister(token);
+        await withTimeout(pushTokens.unregister(token), UNREGISTER_WAIT_MS);
         userStorage.remove(PUSH_TOKEN_STORAGE_KEY);
       }
     } catch (tokenErr) {
