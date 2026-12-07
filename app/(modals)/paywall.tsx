@@ -15,7 +15,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useState } from "react";
 import { Platform, View } from "react-native";
-import Purchases, { type PurchasesPackage } from "react-native-purchases";
+import Purchases from "react-native-purchases";
 
 import { useApi } from "@/api";
 import {
@@ -26,8 +26,21 @@ import {
   type PaywallVariantProps,
 } from "@/components/paywall";
 import { EXTERNAL_LINKS } from "@/constants/links";
+import { useTierSummariesQuery } from "@/hooks/queries/useTierSummariesQuery";
 import { logger } from "@/lib/logger";
-import { DEFAULT_PAYWALL_VARIANT, parseVariant } from "@/lib/paywall";
+import {
+  annualSavingsPercent,
+  type BillingPeriod,
+  DEFAULT_PAYWALL_VARIANT,
+  listPlanOptions,
+  type PaywallCopy,
+  initialPeriod,
+  parsePaywallCopy,
+  parseVariant,
+  planLimitsFrom,
+  type PlanOption,
+} from "@/lib/paywall";
+import { resolvePaywallOffering } from "@/lib/paywallOffering";
 import { queryKeys } from "@/lib/queryKeys";
 import { RC_ENTITLEMENT_INDIVIDUAL } from "@/providers/RevenueCatProvider";
 
@@ -51,7 +64,11 @@ export default function PaywallScreen() {
   const queryClient = useQueryClient();
   const { user } = useUser();
 
-  const [pkg, setPkg] = useState<PurchasesPackage | null>(null);
+  const tiersQuery = useTierSummariesQuery();
+
+  const [plans, setPlans] = useState<PlanOption[]>([]);
+  const [selectedPeriod, setSelectedPeriod] = useState<BillingPeriod>("year");
+  const [copy, setCopy] = useState<PaywallCopy>({});
   const [variant, setVariant] = useState<PaywallVariant>(
     DEFAULT_PAYWALL_VARIANT,
   );
@@ -67,24 +84,22 @@ export default function PaywallScreen() {
         // Placement-aware fetch with fallback to the current default offering.
         // Targeting rules in the RC dashboard map placement IDs to offerings;
         // each offering's metadata.variant tells us which UI to render.
-        let offering = placement
-          ? await Purchases.getCurrentOfferingForPlacement(placement)
-          : null;
-        if (!offering) {
-          const offerings = await Purchases.getOfferings();
-          offering = offerings.current;
-        }
+        const offering = await resolvePaywallOffering(placement);
 
         if (cancelled) return;
 
-        const monthly = offering?.monthly ?? null;
-        if (!monthly) {
+        const options = listPlanOptions(offering);
+        if (options.length === 0) {
           setError(
             "Subscriptions aren't available right now. Please try again later.",
           );
         } else {
-          setPkg(monthly);
+          const offeringCopy = parsePaywallCopy(offering?.metadata);
+          setPlans(options);
+          // Annual unless the offering's metadata preselects another plan.
+          setSelectedPeriod(initialPeriod(options, offeringCopy.defaultPeriod));
           setVariant(parseVariant(offering?.metadata?.variant));
+          setCopy(offeringCopy);
         }
       } catch (err) {
         logger.error("Paywall: getOffering failed", { err, placement });
@@ -107,12 +122,34 @@ export default function PaywallScreen() {
 
   // RC confirms the purchase synchronously, but the tier the app reads
   // comes from the backend (driven by the RC webhook). Hand off to the
-  // Activating screen, which polls entitlements until the tier flips
-  // and then routes home. Replace (not push) so Back can't return to
-  // the paywall after the purchase is live.
-  const handleActivating = () => {
-    router.replace("/paywall-activating");
+  // Activating screen, which polls entitlements until the tier flips.
+  // After a purchase it then shows the welcome; after a restore it routes
+  // home. Replace (not push) so Back can't return to the paywall after the
+  // purchase is live.
+  const handleActivating = (afterPurchase: boolean) => {
+    router.replace(
+      afterPurchase
+        ? {
+            pathname: "/paywall-activating",
+            params: { placement: placement ?? "", period: selectedPeriod },
+          }
+        : "/paywall-activating",
+    );
   };
+
+  // Purchase verified and the backend agrees: welcome them, then back to
+  // where they were. Replace so Back skips the paywall.
+  const showWelcome = () => {
+    router.replace({
+      pathname: "/paywall-welcome",
+      params: { placement: placement ?? "", period: selectedPeriod },
+    });
+  };
+
+  const selectedPlan =
+    plans.find((plan) => plan.period === selectedPeriod) ?? plans[0] ?? null;
+  const pkg = selectedPlan?.pkg ?? null;
+  const period = selectedPlan?.period ?? selectedPeriod;
 
   const handlePurchase = async () => {
     if (!pkg || purchasing) return;
@@ -133,7 +170,7 @@ export default function PaywallScreen() {
           "Paywall: purchase returned without active entitlement — routing to activating",
           { appUserId: customerInfo.originalAppUserId },
         );
-        handleActivating();
+        handleActivating(true);
         return;
       }
 
@@ -150,12 +187,12 @@ export default function PaywallScreen() {
         queryClient.invalidateQueries({
           queryKey: queryKeys.entitlements.all(),
         });
-        dismiss();
+        showWelcome();
       } catch (syncErr) {
         logger.error("Paywall: entitlements.syncEntitlements failed", {
           err: syncErr,
         });
-        handleActivating();
+        handleActivating(true);
       }
     } catch (err) {
       // RC throws { userCancelled: true } when the user dismisses the
@@ -220,7 +257,7 @@ export default function PaywallScreen() {
         logger.error("Paywall: entitlements.syncEntitlements failed", {
           err: syncErr,
         });
-        handleActivating();
+        handleActivating(false);
       }
     } catch (err) {
       logger.error("Paywall: restore failed", { err });
@@ -233,13 +270,13 @@ export default function PaywallScreen() {
   // Price comes from RC's package (store-driven). While offerings are still
   // loading, show a price-free CTA so we never render the wrong currency
   // or an outdated anchor price before the store responds.
-  const priceString = pkg?.product?.priceString ?? null;
+  const priceString = selectedPlan?.priceString ?? null;
   const ctaCopy = priceString
-    ? `Subscribe for ${priceString} / month`
+    ? `Subscribe for ${priceString} / ${period}`
     : "Subscribe";
   const disclosure = priceString
-    ? `Your subscription renews automatically at ${priceString} / month unless cancelled at least 24 hours before the period ends. ${MANAGE_INSTRUCTION}`
-    : `Your subscription renews automatically each month unless cancelled at least 24 hours before the period ends. ${MANAGE_INSTRUCTION}`;
+    ? `Your subscription renews automatically at ${priceString} / ${period} unless canceled at least 24 hours before the period ends. ${MANAGE_INSTRUCTION}`
+    : `Your subscription renews automatically each ${period} unless canceled at least 24 hours before the period ends. ${MANAGE_INSTRUCTION}`;
 
   const VariantComponent = VARIANTS[variant];
 
@@ -248,6 +285,15 @@ export default function PaywallScreen() {
   return (
     <View style={{ flex: 1 }}>
       <VariantComponent
+        plans={plans}
+        selectedPeriod={period}
+        savingsPercent={annualSavingsPercent(plans)}
+        copy={copy}
+        limits={planLimitsFrom(tiersQuery.data)}
+        onSelectPlan={(next) => {
+          setError(null);
+          setSelectedPeriod(next);
+        }}
         ctaCopy={ctaCopy}
         disclosure={disclosure}
         loading={loadingOfferings}

@@ -22,6 +22,10 @@ import { encryptForCreate, encryptForUpdate } from "@/lib/crypto/entryEncryption
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
 import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
+import {
+  isQuotaExceededFor,
+  parseEntitlementError,
+} from "@/lib/entitlementHelpers";
 import { queryKeys } from "@/lib/queryKeys";
 
 /**
@@ -42,6 +46,21 @@ export class WishQuotaExceededError extends Error {
   }
 }
 
+/**
+ * Turn the API's quota refusal (403 QUOTA_EXCEEDED for wishes) into the
+ * same error the client-side check throws, so screens handle both alike.
+ * Other errors pass through unchanged.
+ */
+export function toWishQuotaExceededError(error: unknown): unknown {
+  if (!isQuotaExceededFor(error, "wishes")) return error;
+  const details = parseEntitlementError(error)?.details;
+  return new WishQuotaExceededError(details?.limit ?? 0, details?.current ?? 0);
+}
+
+const rethrowWishQuota = (error: unknown): never => {
+  throw toWishQuotaExceededError(error);
+};
+
 interface CreateWishData<T = Record<string, unknown>> {
   title?: string;
   notes?: string | null;
@@ -59,9 +78,7 @@ interface UpdateWishData<T = Record<string, unknown>> {
 }
 
 /**
- * Helper to optimistically update the wishes quota count
- * Note: Currently wishes may share quota with entries or have separate quota.
- * This uses the "entries" quota for now until a separate wishes quota is defined.
+ * Optimistically adjust the wishes quota count.
  */
 function updateWishesQuota(
   entitlements: EntitlementInfo | undefined,
@@ -69,12 +86,10 @@ function updateWishesQuota(
 ): EntitlementInfo | undefined {
   if (!entitlements) return undefined;
 
-  // For now, wishes may share quota with entries
-  // Update this if a separate "wishes" quota feature is added
   return {
     ...entitlements,
     quotas: entitlements.quotas.map((quota) =>
-      quota.feature === "entries"
+      quota.feature === "wishes"
         ? { ...quota, current: Math.max(0, quota.current + delta) }
         : quota,
     ),
@@ -117,9 +132,8 @@ export function useCreateWish<T = Record<string, unknown>>(
       }
 
       // Client-side quota check to provide immediate feedback
-      // Note: This checks "entries" quota - adjust if wishes have separate quota
-      if (!canCreate("entries")) {
-        const quota = getQuotaInfo("entries");
+      if (!canCreate("wishes")) {
+        const quota = getQuotaInfo("wishes");
         throw new WishQuotaExceededError(
           quota?.limit ?? 0,
           quota?.current ?? 0,
@@ -144,10 +158,10 @@ export function useCreateWish<T = Record<string, unknown>>(
         return wishes.create({
           ...baseRequest,
           ...encrypted,
-        } as unknown as CreateWishRequest);
+        } as unknown as CreateWishRequest).catch(rethrowWishQuota);
       }
 
-      return wishes.create<T>(baseRequest);
+      return wishes.create<T>(baseRequest).catch(rethrowWishQuota);
     },
     onMutate: async (data) => {
       if (!planId || !taskKey) return {};

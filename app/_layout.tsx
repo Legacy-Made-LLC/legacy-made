@@ -38,6 +38,7 @@ import { OnboardingProvider } from "@/data/OnboardingContext";
 import { PlanProvider } from "@/data/PlanProvider";
 import { UpgradePromptProvider } from "@/data/UpgradePromptContext";
 import { CryptoProvider } from "@/lib/crypto/CryptoProvider";
+import { UpdatesOnResume } from "@/components/UpdatesOnResume";
 import { QueryProvider } from "@/providers/QueryProvider";
 import { RCEntitlementSync } from "@/providers/RCEntitlementSync";
 import { RevenueCatProvider } from "@/providers/RevenueCatProvider";
@@ -170,6 +171,7 @@ export default Sentry.wrap(function RootLayout() {
                                   <StatusBar style="dark" />
                                   <Toast />
                                   <PausedMutationBanner />
+                                  <UpdatesOnResume />
                                   <DevMenu />
                                 </PlanTransitionProvider>
                               </EntitlementsProvider>

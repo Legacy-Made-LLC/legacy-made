@@ -1,3 +1,4 @@
+import type { QuotaFeature } from "@/api/types";
 import { useApi } from "@/api/useApi";
 import { QuotaIndicator, TierBadge } from "@/components/entitlements";
 import { EXTERNAL_LINKS } from "@/constants/links";
@@ -5,8 +6,13 @@ import { colors, spacing, typography } from "@/constants/theme";
 import { useKeyValue } from "@/contexts/KeyValueContext";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { useUpgradePrompt } from "@/data/UpgradePromptContext";
-import { PUSH_TOKEN_STORAGE_KEY } from "@/hooks/usePushNotifications";
+import {
+  endPushRegistration,
+  PUSH_TOKEN_STORAGE_KEY,
+  resumePushRegistration,
+} from "@/hooks/usePushNotifications";
 import { logger } from "@/lib/logger";
+import { formatStorageMB } from "@/lib/quota";
 import { useRevenueCat } from "@/providers/RevenueCatProvider";
 import { useAuth, useUser } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
@@ -33,6 +39,15 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+/** Quotas listed under Subscription, in display order. */
+const ACCOUNT_QUOTA_ROWS: { feature: QuotaFeature; label: string }[] = [
+  { feature: "entries", label: "Information items" },
+  { feature: "wishes", label: "Wishes" },
+  { feature: "legacy_messages", label: "Legacy messages" },
+  { feature: "trusted_contacts", label: "Trusted contacts" },
+  { feature: "storage_mb", label: "Storage" },
+];
 
 const { width } = Dimensions.get("window");
 const MENU_WIDTH = width * 0.8;
@@ -161,7 +176,7 @@ function AccountView({
     isFree,
     cancellationPending,
     currentPeriodEnd,
-    getQuotaInfo,
+    getOwnQuotaInfo,
   } = useEntitlements();
   const { showUpgradePrompt } = useUpgradePrompt();
   const { presentCustomerCenter, isDisabled: rcDisabled } = useRevenueCat();
@@ -185,7 +200,12 @@ function AccountView({
     return () => clearTimeout(imageSuccessTimer.current);
   }, []);
 
-  const entriesQuota = getQuotaInfo("entries");
+  // Usage on the viewer's own plan. Free users see how close they are to
+  // each limit; paid users see "of ∞" as a reminder of what they pay for.
+  const accountQuotas = ACCOUNT_QUOTA_ROWS.flatMap(({ feature, label }) => {
+    const quota = getOwnQuotaInfo(feature);
+    return quota ? [{ quota, label }] : [];
+  });
 
   // Reset form when user changes or when entering edit mode
   useEffect(() => {
@@ -513,15 +533,23 @@ function AccountView({
                 </View>
               </>
             )}
-            {!isFree && entriesQuota && !entriesQuota.unlimited && (
-              <>
+            {accountQuotas.map(({ quota, label }) => (
+              <React.Fragment key={quota.feature}>
                 <View style={styles.accountFieldDivider} />
                 <View style={styles.accountField}>
-                  <Text style={styles.fieldLabel}>Entries</Text>
-                  <QuotaIndicator quota={entriesQuota} />
+                  <Text style={styles.fieldLabel}>{label}</Text>
+                  <QuotaIndicator
+                    quota={quota}
+                    label=""
+                    formatValue={
+                      quota.feature === "storage_mb"
+                        ? formatStorageMB
+                        : undefined
+                    }
+                  />
                 </View>
-              </>
-            )}
+              </React.Fragment>
+            ))}
             {!isFree && tier !== "lifetime" && !rcDisabled && (
               <>
                 <View style={styles.accountFieldDivider} />
@@ -625,7 +653,7 @@ function AccountView({
 // Main Menu Component
 export function Menu({ visible, onClose }: MenuProps) {
   const insets = useSafeAreaInsets();
-  const { signOut } = useAuth();
+  const { signOut, sessionId } = useAuth();
   const { userStorage } = useKeyValue();
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -668,8 +696,11 @@ export function Menu({ visible, onClose }: MenuProps) {
   const handleSignOut = async () => {
     onClose();
     try {
-      // Best-effort: unregister push token before clearing auth
+      // Best-effort: unregister push token before clearing auth. End this
+      // session's registration first so an in-flight one can't land after
+      // the unregister.
       try {
+        await endPushRegistration(sessionId);
         const token = userStorage.getString(PUSH_TOKEN_STORAGE_KEY);
         if (token) {
           await pushTokens.unregister(token);
@@ -683,6 +714,8 @@ export function Menu({ visible, onClose }: MenuProps) {
       await signOut();
     } catch (err) {
       logger.error("Sign-out failed", err);
+      // Still signed in: let this session register its token again
+      resumePushRegistration(sessionId);
     }
   };
 

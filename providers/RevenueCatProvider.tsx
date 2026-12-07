@@ -81,6 +81,10 @@ const RevenueCatContext = createContext<RevenueCatContextValue | null>(null);
 
 function getApiKey(): string | undefined {
   const extra = Constants.expoConfig?.extra;
+  // Development variant with a Test Store key: use it on every platform.
+  // app.config.ts leaves it out of production builds.
+  const testStoreKey = extra?.rcTestStoreApiKey as string | undefined;
+  if (testStoreKey) return testStoreKey;
   if (Platform.OS === "ios") {
     return extra?.rcIosApiKey as string | undefined;
   }
@@ -178,7 +182,8 @@ export function RevenueCatProvider({ children }: RevenueCatProviderProps) {
   }, [isDisabled]);
 
   const hasEntitlement = useCallback(
-    (entitlementId: string) => hasActiveEntitlement(customerInfo, entitlementId),
+    (entitlementId: string) =>
+      hasActiveEntitlement(customerInfo, entitlementId),
     [customerInfo],
   );
 
@@ -258,8 +263,8 @@ export function useRevenueCat(): RevenueCatContextValue {
  * the RC dashboard — case-sensitive.
  */
 export const RC_ENTITLEMENT_INDIVIDUAL: string =
-  (Constants.expoConfig?.extra?.rcEntitlementIndividual as string | undefined) ??
-  "individual";
+  (Constants.expoConfig?.extra?.rcEntitlementIndividual as
+    string | undefined) ?? "individual";
 
 /**
  * Deep link to the platform's native subscription management screen.

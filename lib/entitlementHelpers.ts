@@ -4,12 +4,15 @@
  * Utilities for handling entitlement errors and parsing API responses.
  */
 
-import { ApiClientError } from "@/api/client";
+import { ApiClientError } from "@/api/errors";
 import type {
   EntitlementError,
   EntitlementErrorCode,
+  QuotaFeature,
   StorageQuotaError,
 } from "@/api/types";
+
+export { formatStorageMB } from "@/lib/quota";
 
 /**
  * Check if an error is an entitlement-related error
@@ -175,11 +178,16 @@ export function parseStorageQuotaError(
 }
 
 /**
- * Format bytes to human-readable MB string
+ * Check whether an error is the API refusing a create because a quota is full.
+ * @param error - anything thrown by an API call
+ * @param feature - the quota to match, e.g. "wishes"
  */
-export function formatStorageMB(mb: number): string {
-  if (mb >= 1000) {
-    return `${(mb / 1000).toFixed(1)} GB`;
-  }
-  return `${Math.round(mb)} MB`;
+export function isQuotaExceededFor(
+  error: unknown,
+  feature: QuotaFeature,
+): boolean {
+  const parsed = parseEntitlementError(error);
+  return (
+    parsed?.code === "QUOTA_EXCEEDED" && parsed.details?.feature === feature
+  );
 }

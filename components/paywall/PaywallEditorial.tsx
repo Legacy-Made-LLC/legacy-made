@@ -1,8 +1,12 @@
-import { StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { typography } from "@/constants/theme";
 
+import { DEFAULT_PLAN_NAME } from "@/lib/paywall";
+
+import { EmphasisText } from "./shared/EmphasisText";
+import { freeIncludes, limitPhrase } from "./shared/features";
 import { PaywallChrome } from "./shared/PaywallChrome";
 import { PaywallFooter } from "./shared/PaywallFooter";
 import { PAYWALL_COLORS } from "./shared/tokens";
@@ -13,71 +17,105 @@ interface Feature {
   note: string;
 }
 
-const FEATURES: Feature[] = [
-  {
-    title: "Unlimited important information items",
-    note: "Accounts, documents, contacts — no cap.",
-  },
-  {
-    title: "Wishes & Guidance, unlocked",
-    note: "Preferences, directives, and decisions — previously locked.",
-  },
-  {
-    title: "Unlimited legacy messages",
-    note: "Letters, audio, and video for the people who matter.",
-  },
-  {
-    title: "500 MB of secure storage",
-    note: "For deeds, scans, and family photos. 1 trusted contact included.",
-  },
-];
+const DEFAULT_HEADLINE = "A quiet gift for\n*the people you love.*";
+const DEFAULT_SUBHEAD =
+  "You\u2019ve been organizing what matters. Upgrading removes the limits, so your people find everything exactly where you left it.";
+
+/**
+ * The four reasons to upgrade, worded from the API's limits.
+ * Titles carry the live limits; notes can be reworded per offering.
+ */
+function featuresFor(
+  limits: PaywallVariantProps["limits"],
+  overrides: PaywallVariantProps["copy"]["features"],
+): Feature[] {
+  const pro = limits.individual;
+  const noteFor = (feature: keyof typeof pro, fallback: string) =>
+    overrides?.[feature]?.note ?? fallback;
+  const withFree = (note: string, free: string | null) =>
+    free ? `${note} ${free}` : note;
+  return [
+    {
+      title: limitPhrase("entries", pro.entries, "important information items"),
+      note: withFree(
+        noteFor("entries", "Accounts, documents, contacts."),
+        freeIncludes("entries", limits),
+      ),
+    },
+    {
+      title: limitPhrase("wishes", pro.wishes, "wishes & guidance pages"),
+      note: withFree(
+        noteFor("wishes", "Preferences, directives, and decisions."),
+        freeIncludes("wishes", limits),
+      ),
+    },
+    {
+      title: limitPhrase(
+        "legacy_messages",
+        pro.legacy_messages,
+        "legacy messages",
+      ),
+      note: withFree(
+        noteFor(
+          "legacy_messages",
+          "Letters, audio, and video for the people who matter.",
+        ),
+        freeIncludes("legacy_messages", limits),
+      ),
+    },
+    {
+      title: limitPhrase("storage_mb", pro.storage_mb, "secure storage"),
+      note: `${noteFor("storage_mb", "For deeds, scans, and family photos.")} ${limitPhrase(
+        "trusted_contacts",
+        pro.trusted_contacts,
+        "trusted contacts",
+      )}.`,
+    },
+  ];
+}
 
 export function PaywallEditorial(props: PaywallVariantProps) {
   const insets = useSafeAreaInsets();
+  const { copy } = props;
+  const features = featuresFor(props.limits, copy.features);
 
   return (
     <View style={[styles.sheet, { paddingTop: insets.top }]}>
       <PaywallChrome onDismiss={props.onDismiss} />
 
-      <View style={styles.hero}>
-        <Text style={styles.eyebrow}>Legacy Made · Individual</Text>
-        <Text style={styles.headline}>
-          A quiet gift for
-          {"\n"}
-          <Text style={styles.headlineItalic}>the people you love.</Text>
-        </Text>
-        <Text style={styles.subhead}>
-          You&rsquo;ve been organizing what matters. This removes the limits —
-          so your people find everything exactly where you left it.
-        </Text>
-      </View>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+        <View style={styles.hero}>
+          <Text style={styles.eyebrow}>
+            {copy.eyebrow ??
+              `Legacy Made \u00b7 ${copy.planName ?? DEFAULT_PLAN_NAME}`}
+          </Text>
+          <EmphasisText
+            text={copy.headline ?? DEFAULT_HEADLINE}
+            style={styles.headline}
+            emphasisStyle={styles.headlineItalic}
+            accessibilityRole="header"
+          />
+          <Text style={styles.subhead}>{copy.subhead ?? DEFAULT_SUBHEAD}</Text>
+        </View>
 
-      <View style={styles.features}>
-        {FEATURES.map((feature) => (
-          <View key={feature.title} style={styles.featureRow}>
-            <View style={styles.featureDot} />
-            <View style={styles.featureText}>
-              <Text style={styles.featureTitle}>{feature.title}</Text>
-              <Text style={styles.featureNote}>{feature.note}</Text>
+        <View style={styles.features}>
+          {features.map((feature) => (
+            <View key={feature.title} style={styles.featureRow}>
+              <View style={styles.featureDot} />
+              <View style={styles.featureText}>
+                <Text style={styles.featureTitle}>{feature.title}</Text>
+                <Text style={styles.featureNote}>{feature.note}</Text>
+              </View>
             </View>
-          </View>
-        ))}
-      </View>
-
-      <View style={styles.spacer} />
+          ))}
+        </View>
+      </ScrollView>
 
       <PaywallFooter
-        ctaCopy={props.ctaCopy}
-        disclosure={props.disclosure}
-        loading={props.loading}
-        purchasing={props.purchasing}
-        restoring={props.restoring}
-        error={props.error}
+        {...props}
+        priceNote={copy.priceNote}
+        planName={copy.planName}
         bottomInset={insets.bottom}
-        onPurchase={props.onPurchase}
-        onRestore={props.onRestore}
-        onOpenTerms={props.onOpenTerms}
-        onOpenPrivacy={props.onOpenPrivacy}
       />
     </View>
   );
@@ -157,7 +195,10 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     color: PAYWALL_COLORS.textTertiary,
   },
-  spacer: {
+  scroll: {
     flex: 1,
+  },
+  content: {
+    paddingBottom: 8,
   },
 });

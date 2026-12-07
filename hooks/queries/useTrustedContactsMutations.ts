@@ -211,6 +211,8 @@ export function useRevokeTrustedContact() {
       queryClient.invalidateQueries({
         queryKey: queryKeys.trustedContacts.single(planId, contactId),
       });
+      // Revoking frees a trusted-contact slot
+      queryClient.invalidateQueries({ queryKey: queryKeys.entitlements.all() });
     },
   });
 }

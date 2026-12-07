@@ -13,7 +13,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { FileAttachment } from "@/api/types";
 import { apiFilesToAttachments } from "@/api/types";
-import { UpgradePrompt } from "@/components/entitlements";
+import { QuotaReachedNotice, UpgradePrompt } from "@/components/entitlements";
 import { KeyboardDoneButton } from "@/components/ui/KeyboardDoneButton";
 import { SavedIndicator } from "@/components/ui/SavedIndicator";
 import { TaskCompletionFooter } from "@/components/ui/TaskCompletionFooter";
@@ -30,7 +30,9 @@ import {
   useLegacyTask,
 } from "@/constants/legacy";
 import { isLegacyTaskSingleton } from "@/constants/legacy-structure";
+import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
+import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import {
   useCreateMessage,
   useMessagesQuery,
@@ -132,6 +134,13 @@ export default function LegacyTaskScreen() {
 
   // Mutations
   const createMutation = useCreateMessage(task?.taskKey);
+  const {
+    canCreate,
+    getQuotaInfo,
+    isLoading: isLoadingEntitlements,
+  } = useEntitlements();
+  const { showUpgradePrompt: openUpgradePrompt } = useUpgradePrompt();
+  const messageLimit = getQuotaInfo("legacy_messages")?.limit ?? 0;
   const updateMutation = useUpdateMessage(task?.taskKey);
 
   // Track if files were changed during this session
@@ -560,6 +569,13 @@ export default function LegacyTaskScreen() {
   };
 
   const handleAddPress = () => {
+    // At the message limit, offer the upgrade instead of an empty form.
+    // Someone on a shared plan can't upgrade it; the new-message page
+    // shows them the "plan is full" notice instead.
+    if (!canCreate("legacy_messages") && !isViewingSharedPlan) {
+      openUpgradePrompt({ placement: "messages_limit_reached" });
+      return;
+    }
     const id = randomUUID();
     router.push(`/legacy/${sectionId}/${taskId}/${id}?isNew=1`);
   };
@@ -592,6 +608,31 @@ export default function LegacyTaskScreen() {
   // Singleton Rendering (Your Story)
   // ============================================================================
   if (isSingleton && FormComponent) {
+    // Same limit gate as a new wish: hold back a new message before typing
+    const isNewMessage = !existingMessage && !autoSave.recordId;
+    if (isNewMessage && isLoadingEntitlements) {
+      return (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="small" color={colors.featureLegacy} />
+        </View>
+      );
+    }
+    if (
+      isNewMessage &&
+      !isReadOnly &&
+      !createMutation.isPending &&
+      !canCreate("legacy_messages")
+    ) {
+      return (
+        <QuotaReachedNotice
+          title={`Your free plan includes ${messageLimit} legacy ${messageLimit === 1 ? "message" : "messages"}`}
+          description="Upgrade to write as many as you like. The messages you've already written stay just as they are."
+          placement="messages_limit_reached"
+          accentColor={colors.featureLegacy}
+        />
+      );
+    }
+
     return (
       <>
         <FormComponent
@@ -636,10 +677,10 @@ export default function LegacyTaskScreen() {
           message={
             isViewingSharedPlan
               ? `This plan has reached its limit. Contact ${sharedPlanInfo?.ownerFirstName ?? "the plan owner"} for more information.`
-              : "You've made great progress with your legacy messages. Upgrade your plan to add more."
+              : "You've used all the legacy messages on your plan. Upgrade to write more."
           }
           hideUpgradeAction={isViewingSharedPlan}
-          placement="pillar_locked_messages"
+          placement="messages_limit_reached"
         />
         <UpgradePrompt
           visible={showStorageUpgradePrompt}

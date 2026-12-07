@@ -21,6 +21,8 @@ import { Card } from "@/components/ui/Card";
 import Loader from "@/components/ui/Loader";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import { useNotificationPrompt } from "@/contexts/NotificationPromptContext";
+import { useEntitlements } from "@/data/EntitlementsProvider";
+import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import {
   useCreateTrustedContact,
   useDeleteTrustedContact,
@@ -36,6 +38,7 @@ import { useRevokeDEK, useShareDEK } from "@/hooks/useShareDEK";
 import { toast } from "@/hooks/useToast";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { wrapDEKForRecipient } from "@/lib/crypto/wrapDEKForRecipient";
+import { isQuotaExceededFor } from "@/lib/entitlementHelpers";
 import { logger } from "@/lib/logger";
 
 const ACCESS_LEVEL_LABELS: Record<string, string> = {
@@ -66,6 +69,8 @@ export default function TrustedContactDetailScreen() {
 
   const { data: contact, isLoading } = useTrustedContactQuery(contactId);
   const createMutation = useCreateTrustedContact();
+  const { canCreate } = useEntitlements();
+  const { showUpgradePrompt } = useUpgradePrompt();
   const updateMutation = useUpdateTrustedContact();
   const revokeMutation = useRevokeTrustedContact();
   const deleteMutation = useDeleteTrustedContact();
@@ -220,6 +225,11 @@ export default function TrustedContactDetailScreen() {
   };
 
   const handleRestore = () => {
+    // Restoring re-invites, which takes a trusted-contact slot
+    if (!canCreate("trusted_contacts")) {
+      showUpgradePrompt({ placement: "trusted_limit_reached" });
+      return;
+    }
     Alert.alert(
       "Restore Access",
       `This will send a new invitation to ${fullName}. They\u2019ll need to accept it to regain access.`,
@@ -269,6 +279,10 @@ export default function TrustedContactDetailScreen() {
               triggerPrompt(contact.firstName);
               router.back();
             } catch (err) {
+              if (isQuotaExceededFor(err, "trusted_contacts")) {
+                showUpgradePrompt({ placement: "trusted_limit_reached" });
+                return;
+              }
               logger.error("Failed to restore trusted contact access", { contactId: contact.id, error: err });
               toast.error({ message: "Couldn\u2019t restore access." });
             }

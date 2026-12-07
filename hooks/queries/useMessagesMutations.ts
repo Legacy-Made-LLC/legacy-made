@@ -27,6 +27,10 @@ import {
   encryptForCreate,
   encryptForUpdate,
 } from "@/lib/crypto/entryEncryption";
+import {
+  isQuotaExceededFor,
+  parseEntitlementError,
+} from "@/lib/entitlementHelpers";
 import { queryKeys } from "@/lib/queryKeys";
 
 /**
@@ -46,6 +50,24 @@ export class MessageQuotaExceededError extends Error {
     this.current = current;
   }
 }
+
+/**
+ * Turn the API's quota refusal (403 QUOTA_EXCEEDED for legacy_messages) into the
+ * same error the client-side check throws, so screens handle both alike.
+ * Other errors pass through unchanged.
+ */
+export function toMessageQuotaExceededError(error: unknown): unknown {
+  if (!isQuotaExceededFor(error, "legacy_messages")) return error;
+  const details = parseEntitlementError(error)?.details;
+  return new MessageQuotaExceededError(
+    details?.limit ?? 0,
+    details?.current ?? 0,
+  );
+}
+
+const rethrowMessageQuota = (error: unknown): never => {
+  throw toMessageQuotaExceededError(error);
+};
 
 interface CreateMessageData<T = Record<string, unknown>> {
   /** Optional client-generated UUID */
@@ -132,13 +154,15 @@ export function useCreateMessage<T = Record<string, unknown>>(
           { title: data.title, notes: data.notes, metadata: data.metadata },
           crypto.activeDEK,
         );
-        return messages.create({
-          ...baseRequest,
-          ...encrypted,
-        } as unknown as CreateMessageRequest);
+        return messages
+          .create({
+            ...baseRequest,
+            ...encrypted,
+          } as unknown as CreateMessageRequest)
+          .catch(rethrowMessageQuota);
       }
 
-      return messages.create<T>(baseRequest);
+      return messages.create<T>(baseRequest).catch(rethrowMessageQuota);
     },
     onMutate: async (data) => {
       if (!planId || !taskKey) return;
