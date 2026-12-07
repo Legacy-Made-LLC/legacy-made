@@ -8,10 +8,12 @@ import {
   DEFAULT_PAYWALL_VARIANT,
   FALLBACK_TIERS,
   formatLimit,
+  initialPeriod,
   listPlanOptions,
   PAYWALL_VARIANTS,
   welcomeContinueLabel,
   welcomePlanLine,
+  parseEmphasis,
   parsePaywallCopy,
   parseVariant,
   planLimitsFrom,
@@ -154,18 +156,28 @@ describe("parsePaywallCopy", () => {
     expect(
       parsePaywallCopy({
         variant: "editorial",
+        plan_name: " Plus ",
         eyebrow: " Legacy Made ",
-        headline: "Lock in today\u2019s price",
-        headline_emphasis: "for good.",
+        headline: "Lock in today\u2019s price *for good.*",
         subhead: "Plan once.",
         price_note: "Lock in $29.99 for as long as you stay subscribed",
+        default_period: "month",
+        features: {
+          wishes: { label: "Wishes", note: "Your choices, in your words" },
+        },
+        welcome: { eyebrow: "Thank you", headline: "All *set*", body: "Go" },
       }),
     ).toEqual({
+      planName: "Plus",
       eyebrow: "Legacy Made",
-      headline: "Lock in today\u2019s price",
-      headlineEmphasis: "for good.",
+      headline: "Lock in today\u2019s price *for good.*",
       subhead: "Plan once.",
       priceNote: "Lock in $29.99 for as long as you stay subscribed",
+      defaultPeriod: "month",
+      features: {
+        wishes: { label: "Wishes", note: "Your choices, in your words" },
+      },
+      welcome: { eyebrow: "Thank you", headline: "All *set*", body: "Go" },
     });
   });
 
@@ -175,6 +187,7 @@ describe("parsePaywallCopy", () => {
         eyebrow: "   ",
         headline: 42,
         subhead: "x".repeat(241),
+        plan_name: "x".repeat(33),
       }),
     ).toEqual({});
     expect(parsePaywallCopy(Object.create({ headline: "inherited" }))).toEqual(
@@ -182,10 +195,77 @@ describe("parsePaywallCopy", () => {
     );
   });
 
+  it("drops unknown features, unknown periods and empty nested objects", () => {
+    expect(
+      parsePaywallCopy({
+        default_period: "week",
+        features: {
+          toString: { label: "x" },
+          family_profiles: { label: "Family" },
+          wishes: { label: "  " },
+        },
+        welcome: ["Thank you"],
+      }),
+    ).toEqual({});
+  });
+
   it("tolerates missing or malformed metadata", () => {
     expect(parsePaywallCopy(undefined)).toEqual({});
     expect(parsePaywallCopy(null)).toEqual({});
     expect(parsePaywallCopy("headline")).toEqual({});
+    expect(parsePaywallCopy(["headline"])).toEqual({});
+  });
+});
+
+describe("parseEmphasis", () => {
+  it("accents the starred words anywhere in the line", () => {
+    expect(
+      parseEmphasis("Finish every *section* you\u2019ve started."),
+    ).toEqual([
+      { text: "Finish every ", emphasis: false },
+      { text: "section", emphasis: true },
+      { text: " you\u2019ve started.", emphasis: false },
+    ]);
+  });
+
+  it("handles a leading, trailing or multi-line accent", () => {
+    expect(parseEmphasis("A quiet gift for\n*the people you love.*")).toEqual([
+      { text: "A quiet gift for\n", emphasis: false },
+      { text: "the people you love.", emphasis: true },
+    ]);
+    expect(parseEmphasis("*Plan* once")).toEqual([
+      { text: "Plan", emphasis: true },
+      { text: " once", emphasis: false },
+    ]);
+  });
+
+  it("keeps an unpaired asterisk literal and drops empty pairs", () => {
+    expect(parseEmphasis("5* service")).toEqual([
+      { text: "5* service", emphasis: false },
+    ]);
+    expect(parseEmphasis("a ** b")).toEqual([
+      { text: "a ", emphasis: false },
+      { text: " b", emphasis: false },
+    ]);
+  });
+
+  it("returns plain text as one run", () => {
+    expect(parseEmphasis("Plain")).toEqual([
+      { text: "Plain", emphasis: false },
+    ]);
+  });
+});
+
+describe("initialPeriod", () => {
+  const plans = listPlanOptions(offeringWith({ annual, monthly }));
+
+  it("preselects annual by default", () => {
+    expect(initialPeriod(plans, undefined)).toBe("year");
+  });
+
+  it("honors the offering's default_period when it sells that plan", () => {
+    expect(initialPeriod(plans, "month")).toBe("month");
+    expect(initialPeriod(plans.slice(0, 1), "month")).toBe("year");
   });
 });
 

@@ -19,6 +19,8 @@ interface PaywallFooterProps {
   savingsPercent: number | null;
   /** Optional line above the plans, from offering metadata. */
   priceNote?: string;
+  /** The paid plan's name, from offering metadata. */
+  planName?: string;
   ctaCopy: string;
   disclosure: string;
   loading: boolean;
@@ -39,6 +41,7 @@ export function PaywallFooter({
   selectedPeriod,
   savingsPercent,
   priceNote,
+  planName,
   ctaCopy,
   disclosure,
   loading,
@@ -76,6 +79,7 @@ export function PaywallFooter({
         plans={plans}
         selectedPeriod={selectedPeriod}
         savingsPercent={savingsPercent}
+        planName={planName}
         disabled={disabled}
         onSelect={onSelectPlan}
       />

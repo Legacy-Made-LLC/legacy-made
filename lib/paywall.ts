@@ -95,49 +95,186 @@ export function annualSavingsPercent(plans: PlanOption[]): number | null {
   return percent >= 1 ? percent : null;
 }
 
+/** The paid plan's customer-facing name until an offering sets `plan_name`. */
+export const DEFAULT_PLAN_NAME = "Individual";
+
+/** Wording for one feature row, overridable per offering. */
+export interface FeatureCopy {
+  /** Section name: the pillars title and the comparison row label. */
+  label?: string;
+  /** Short description under the row (editorial and pillars). */
+  note?: string;
+}
+
+/** Wording for the post-purchase welcome, overridable per offering. */
+export interface WelcomeCopy {
+  eyebrow?: string;
+  /** Supports `*emphasis*`, like the paywall headline. */
+  headline?: string;
+  body?: string;
+}
+
 /**
  * Paywall wording the RC dashboard can override per offering, through the
- * offering's metadata. Anything missing keeps the variant's built-in copy.
+ * offering's metadata. Anything missing keeps the variant's built-in copy,
+ * so a change here ships instantly with no app release.
  *
- * Metadata keys: `eyebrow`, `headline`, `headline_emphasis` (the italic tail
- * of the headline), `subhead`, `price_note` (a line above the plans, e.g.
- * "Lock in $29.99 for as long as you stay subscribed").
+ * Metadata keys (all optional):
+ * - `plan_name`: what customers see the paid plan called, e.g. "Individual".
+ * - `eyebrow`, `headline`, `subhead`: the hero. `headline` marks its accent
+ *   words with asterisks: "Finish every *section* you've started."
+ * - `price_note`: a line above the plans, e.g. "Lock in $29.99 for as long
+ *   as you stay subscribed".
+ * - `default_period`: `"year"` or `"month"`, the plan preselected.
+ * - `features`: per-feature `{ "label", "note" }`, keyed by quota feature
+ *   (`entries`, `wishes`, `legacy_messages`, `trusted_contacts`,
+ *   `storage_mb`).
+ * - `welcome`: `{ "eyebrow", "headline", "body" }` for the screen after a
+ *   purchase from this offering.
  */
 export interface PaywallCopy {
+  planName?: string;
   eyebrow?: string;
   headline?: string;
-  headlineEmphasis?: string;
   subhead?: string;
   priceNote?: string;
+  defaultPeriod?: BillingPeriod;
+  features?: Partial<Record<QuotaFeature, FeatureCopy>>;
+  welcome?: WelcomeCopy;
 }
 
 /** Longest metadata string the paywall will show; longer values are ignored. */
 const MAX_COPY_LENGTH = 240;
+/** Plan names appear in tight spots (a table header, the plan picker). */
+const MAX_PLAN_NAME_LENGTH = 32;
+
+const QUOTA_FEATURES: readonly QuotaFeature[] = [
+  "entries",
+  "wishes",
+  "legacy_messages",
+  "trusted_contacts",
+  "storage_mb",
+];
+
+/** Own property of a plain object, or undefined (never a prototype name). */
+function ownValue(source: unknown, key: string): unknown {
+  if (!source || typeof source !== "object" || Array.isArray(source)) {
+    return undefined;
+  }
+  return Object.prototype.hasOwnProperty.call(source, key)
+    ? (source as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/** A trimmed, non-blank string within `maxLength`, else undefined. */
+function readString(
+  source: unknown,
+  key: string,
+  maxLength = MAX_COPY_LENGTH,
+): string | undefined {
+  const value = ownValue(source, key);
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= maxLength ? trimmed : undefined;
+}
+
+/** Drop undefined fields, and return undefined when nothing is left. */
+function compact<T extends object>(value: T): T | undefined {
+  const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+  return entries.length ? (Object.fromEntries(entries) as T) : undefined;
+}
 
 /**
  * Read the wording overrides from an offering's metadata.
- * Ignores non-strings, blanks and over-long values rather than showing them.
+ * Ignores non-strings, blanks, over-long values and unknown keys rather than
+ * showing them, so a dashboard typo falls back to the built-in copy.
  * @param metadata `offering.metadata`, which the dashboard edits freely
  */
 export function parsePaywallCopy(metadata: unknown): PaywallCopy {
-  if (!metadata || typeof metadata !== "object") return {};
-  const read = (key: string): string | undefined => {
-    if (!Object.prototype.hasOwnProperty.call(metadata, key)) return undefined;
-    const value = (metadata as Record<string, unknown>)[key];
-    if (typeof value !== "string") return undefined;
-    const trimmed = value.trim();
-    return trimmed && trimmed.length <= MAX_COPY_LENGTH ? trimmed : undefined;
-  };
-  const copy: PaywallCopy = {
-    eyebrow: read("eyebrow"),
-    headline: read("headline"),
-    headlineEmphasis: read("headline_emphasis"),
-    subhead: read("subhead"),
-    priceNote: read("price_note"),
-  };
-  return Object.fromEntries(
-    Object.entries(copy).filter(([, v]) => v !== undefined),
-  ) as PaywallCopy;
+  const period = ownValue(metadata, "default_period");
+  const featuresRaw = ownValue(metadata, "features");
+  const welcomeRaw = ownValue(metadata, "welcome");
+
+  const features = compact(
+    Object.fromEntries(
+      QUOTA_FEATURES.map((feature) => {
+        const entry = ownValue(featuresRaw, feature);
+        return [
+          feature,
+          compact<FeatureCopy>({
+            label: readString(entry, "label"),
+            note: readString(entry, "note"),
+          }),
+        ];
+      }),
+    ) as Partial<Record<QuotaFeature, FeatureCopy>>,
+  );
+
+  return (
+    compact<PaywallCopy>({
+      planName: readString(metadata, "plan_name", MAX_PLAN_NAME_LENGTH),
+      eyebrow: readString(metadata, "eyebrow"),
+      headline: readString(metadata, "headline"),
+      subhead: readString(metadata, "subhead"),
+      priceNote: readString(metadata, "price_note"),
+      defaultPeriod:
+        period === "year" || period === "month" ? period : undefined,
+      features,
+      welcome: compact<WelcomeCopy>({
+        eyebrow: readString(welcomeRaw, "eyebrow"),
+        headline: readString(welcomeRaw, "headline"),
+        body: readString(welcomeRaw, "body"),
+      }),
+    }) ?? {}
+  );
+}
+
+/** One run of headline text, either plain or the italic accent. */
+export interface EmphasisSegment {
+  text: string;
+  emphasis: boolean;
+}
+
+/**
+ * Split light markup into plain and accented runs: `*word*` is the accent.
+ *
+ * - Lets the dashboard place the italic accent anywhere in a headline.
+ * - An unpaired asterisk stays literal, so a typo never hides words.
+ * - Empty `**` pairs are dropped.
+ *
+ * @param text headline copy, e.g. "Finish every *section* you've started."
+ * @returns runs in order; plain text alone becomes one plain run
+ */
+export function parseEmphasis(text: string): EmphasisSegment[] {
+  const segments: EmphasisSegment[] = [];
+  const pattern = /\*([^*]*)\*/g;
+  let cursor = 0;
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index ?? 0;
+    if (start > cursor) {
+      segments.push({ text: text.slice(cursor, start), emphasis: false });
+    }
+    if (match[1]) segments.push({ text: match[1], emphasis: true });
+    cursor = start + match[0].length;
+  }
+  if (cursor < text.length) {
+    segments.push({ text: text.slice(cursor), emphasis: false });
+  }
+  return segments;
+}
+
+/**
+ * Preselect the offering's `default_period` when it sells that plan,
+ * otherwise the first plan (annual).
+ * @param plans from listPlanOptions, annual first
+ * @param preferred `copy.defaultPeriod`
+ */
+export function initialPeriod(
+  plans: PlanOption[],
+  preferred: BillingPeriod | undefined,
+): BillingPeriod {
+  const match = plans.find((plan) => plan.period === preferred);
+  return (match ?? plans[0])?.period ?? "year";
 }
 
 /**

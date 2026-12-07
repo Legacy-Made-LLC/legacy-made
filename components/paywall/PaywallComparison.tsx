@@ -3,6 +3,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { typography } from "@/constants/theme";
 
+import { DEFAULT_PLAN_NAME } from "@/lib/paywall";
+
+import { EmphasisText } from "./shared/EmphasisText";
 import { comparisonRows } from "./shared/features";
 import { PaywallChrome } from "./shared/PaywallChrome";
 import { PaywallFooter } from "./shared/PaywallFooter";
@@ -12,8 +15,8 @@ import type { PaywallVariantProps } from "./shared/types";
 export function PaywallComparison(props: PaywallVariantProps) {
   const insets = useSafeAreaInsets();
   const { copy } = props;
-  const rows = comparisonRows(props.limits);
-  const hasCustomHeadline = copy.headline !== undefined;
+  const rows = comparisonRows(props.limits, copy.features);
+  const planName = copy.planName ?? DEFAULT_PLAN_NAME;
 
   return (
     <View style={[styles.sheet, { paddingTop: insets.top }]}>
@@ -22,15 +25,14 @@ export function PaywallComparison(props: PaywallVariantProps) {
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         <View style={styles.hero}>
           <Text style={styles.eyebrow}>
-            {copy.eyebrow ?? "Free and Individual"}
+            {copy.eyebrow ?? `Free and ${planName}`}
           </Text>
-          <Text style={styles.headline}>
-            {hasCustomHeadline ? copy.headline : "Room for everything"}
-            {hasCustomHeadline && !copy.headlineEmphasis ? null : " "}
-            <Text style={styles.headlineItalic}>
-              {hasCustomHeadline ? copy.headlineEmphasis : "that matters."}
-            </Text>
-          </Text>
+          <EmphasisText
+            text={copy.headline ?? "Room for everything *that matters.*"}
+            style={styles.headline}
+            emphasisStyle={styles.headlineItalic}
+            accessibilityRole="header"
+          />
           {copy.subhead ? (
             <Text style={styles.subhead}>{copy.subhead}</Text>
           ) : null}
@@ -41,7 +43,7 @@ export function PaywallComparison(props: PaywallVariantProps) {
             <Text style={styles.headerLabel}>Feature</Text>
             <Text style={styles.headerFree}>Free</Text>
             <View style={styles.headerIndividual}>
-              <Text style={styles.headerIndividualLabel}>Individual</Text>
+              <Text style={styles.headerIndividualLabel}>{planName}</Text>
             </View>
           </View>
 
@@ -67,6 +69,7 @@ export function PaywallComparison(props: PaywallVariantProps) {
       <PaywallFooter
         {...props}
         priceNote={copy.priceNote}
+        planName={copy.planName}
         bottomInset={insets.bottom}
         variant="compact"
       />

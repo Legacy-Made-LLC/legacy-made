@@ -1,5 +1,5 @@
 import type { QuotaFeature } from "@/api/types";
-import { formatLimit, type PlanLimits } from "@/lib/paywall";
+import { type FeatureCopy, formatLimit, type PlanLimits } from "@/lib/paywall";
 
 /** Features every paywall compares, in display order, with their names. */
 const COMPARED: { feature: QuotaFeature; label: string }[] = [
@@ -19,12 +19,16 @@ export interface ComparisonRow {
 /**
  * Free vs Individual rows for the comparison table, from the API's limits.
  * Rows where both plans match are dropped; they don't argue for upgrading.
+ * @param overrides per-feature labels from the offering's metadata
  */
-export function comparisonRows(limits: PlanLimits): ComparisonRow[] {
+export function comparisonRows(
+  limits: PlanLimits,
+  overrides?: Partial<Record<QuotaFeature, FeatureCopy>>,
+): ComparisonRow[] {
   return COMPARED.filter(
     ({ feature }) => limits.free[feature] !== limits.individual[feature],
   ).map(({ feature, label }) => ({
-    label,
+    label: overrides?.[feature]?.label ?? label,
     free: formatLimit(feature, limits.free[feature]),
     individual: formatLimit(feature, limits.individual[feature]),
   }));

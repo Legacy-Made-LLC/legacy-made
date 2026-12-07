@@ -1,7 +1,11 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { typography } from "@/constants/theme";
-import type { BillingPeriod, PlanOption } from "@/lib/paywall";
+import {
+  type BillingPeriod,
+  DEFAULT_PLAN_NAME,
+  type PlanOption,
+} from "@/lib/paywall";
 
 import { FOOTER_MAX_FONT_SCALE, PAYWALL_COLORS } from "./tokens";
 
@@ -9,6 +13,8 @@ interface PlanPickerProps {
   plans: PlanOption[];
   selectedPeriod: BillingPeriod;
   savingsPercent: number | null;
+  /** The paid plan's name; defaults to DEFAULT_PLAN_NAME. */
+  planName?: string;
   disabled: boolean;
   onSelect: (period: BillingPeriod) => void;
 }
@@ -23,6 +29,7 @@ export function PlanPicker({
   plans,
   selectedPeriod,
   savingsPercent,
+  planName = DEFAULT_PLAN_NAME,
   disabled,
   onSelect,
 }: PlanPickerProps) {
@@ -35,7 +42,7 @@ export function PlanPicker({
         maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
         style={styles.singlePlan}
       >
-        Legacy Made Individual · {plan.priceString} /{" "}
+        Legacy Made {planName} · {plan.priceString} /{" "}
         {plan.period === "year" ? "year" : "month"}
       </Text>
     );
@@ -47,7 +54,7 @@ export function PlanPicker({
         maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
         style={styles.planName}
       >
-        Legacy Made Individual
+        Legacy Made {planName}
       </Text>
       <View style={styles.row} accessibilityRole="radiogroup">
         {plans.map((plan) => {

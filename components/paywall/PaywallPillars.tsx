@@ -7,6 +7,7 @@ import { typography } from "@/constants/theme";
 import type { QuotaFeature } from "@/api/types";
 import { formatLimit } from "@/lib/paywall";
 
+import { EmphasisText } from "./shared/EmphasisText";
 import { PaywallChrome } from "./shared/PaywallChrome";
 import { PaywallFooter } from "./shared/PaywallFooter";
 import { PAYWALL_COLORS } from "./shared/tokens";
@@ -84,7 +85,6 @@ export function PaywallPillars(props: PaywallVariantProps) {
   const insets = useSafeAreaInsets();
   const { copy, limits } = props;
   const stats = statsFor(limits);
-  const hasCustomHeadline = copy.headline !== undefined;
 
   return (
     <View style={[styles.sheet, { paddingTop: insets.top }]}>
@@ -95,14 +95,14 @@ export function PaywallPillars(props: PaywallVariantProps) {
           <Text style={styles.eyebrow}>
             {copy.eyebrow ?? "Every section, without limits"}
           </Text>
-          <Text style={styles.headline}>
-            {hasCustomHeadline ? copy.headline : "Finish every"}
-            {hasCustomHeadline && !copy.headlineEmphasis ? null : " "}
-            <Text style={styles.headlineItalic}>
-              {hasCustomHeadline ? copy.headlineEmphasis : "section"}
-            </Text>
-            {hasCustomHeadline ? null : " you\u2019ve started."}
-          </Text>
+          <EmphasisText
+            text={
+              copy.headline ?? "Finish every *section* you\u2019ve started."
+            }
+            style={styles.headline}
+            emphasisStyle={styles.headlineItalic}
+            accessibilityRole="header"
+          />
           {copy.subhead ? (
             <Text style={styles.subhead}>{copy.subhead}</Text>
           ) : null}
@@ -121,8 +121,12 @@ export function PaywallPillars(props: PaywallVariantProps) {
                   <CheckIcon />
                 </View>
                 <View style={styles.pillarText}>
-                  <Text style={styles.pillarTitle}>{pillar.title}</Text>
-                  <Text style={styles.pillarNote}>{pillar.note}</Text>
+                  <Text style={styles.pillarTitle}>
+                    {copy.features?.[pillar.feature]?.label ?? pillar.title}
+                  </Text>
+                  <Text style={styles.pillarNote}>
+                    {copy.features?.[pillar.feature]?.note ?? pillar.note}
+                  </Text>
                 </View>
                 <View style={styles.pillarLimits}>
                   <Text style={styles.pillarIndividual}>
@@ -150,6 +154,7 @@ export function PaywallPillars(props: PaywallVariantProps) {
       <PaywallFooter
         {...props}
         priceNote={copy.priceNote}
+        planName={copy.planName}
         bottomInset={insets.bottom}
         variant="compact"
       />

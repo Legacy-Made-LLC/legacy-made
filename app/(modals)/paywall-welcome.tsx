@@ -14,6 +14,7 @@ import Purchases from "react-native-purchases";
 import Animated, { FadeIn, FadeInDown, ZoomIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { EmphasisText } from "@/components/paywall/shared/EmphasisText";
 import { limitPhrase } from "@/components/paywall/shared/features";
 import { PAYWALL_COLORS } from "@/components/paywall/shared/tokens";
 import { typography } from "@/constants/theme";
@@ -21,13 +22,23 @@ import { useTierSummariesQuery } from "@/hooks/queries/useTierSummariesQuery";
 import { logger } from "@/lib/logger";
 import {
   type BillingPeriod,
+  parsePaywallCopy,
   planLimitsFrom,
   welcomeContinueLabel,
   welcomePlanLine,
+  type WelcomeCopy,
 } from "@/lib/paywall";
+import { resolvePaywallOffering } from "@/lib/paywallOffering";
 import { RC_ENTITLEMENT_INDIVIDUAL } from "@/providers/RevenueCatProvider";
 
 const MANAGE_NOTE = "You can manage your plan anytime from your account.";
+
+/** Built-in wording; each line can be replaced by the offering's `welcome`. */
+const DEFAULT_WELCOME: Required<WelcomeCopy> = {
+  eyebrow: "Subscription confirmed",
+  headline: "You\u2019re all *set.*",
+  body: "Thank you. Everything is unlocked, so the people you love will find it all exactly where you left it.",
+};
 
 export default function PaywallWelcomeScreen() {
   const insets = useSafeAreaInsets();
@@ -38,6 +49,26 @@ export default function PaywallWelcomeScreen() {
   const tiersQuery = useTierSummariesQuery();
   const pro = planLimitsFrom(tiersQuery.data).individual;
   const [planLine, setPlanLine] = useState<string | null>(null);
+  // null until the offering's wording is known, so defaults never flash
+  // before an override replaces them.
+  const [copy, setCopy] = useState<Required<WelcomeCopy> | null>(null);
+
+  // The offering the person bought from may reword this screen.
+  useEffect(() => {
+    let cancelled = false;
+    resolvePaywallOffering(placement || undefined)
+      .then((offering) => parsePaywallCopy(offering?.metadata).welcome)
+      .catch((err) => {
+        logger.warn("PaywallWelcome: offering lookup failed", { err });
+        return undefined;
+      })
+      .then((welcome) => {
+        if (!cancelled) setCopy({ ...DEFAULT_WELCOME, ...welcome });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [placement]);
 
   // Renewal date from RevenueCat's verified entitlement. Best effort: the
   // screen reads fine without it.
@@ -96,16 +127,18 @@ export default function PaywallWelcomeScreen() {
           <Ionicons name="checkmark" size={36} color={PAYWALL_COLORS.white} />
         </Animated.View>
 
-        <Animated.View entering={FadeInDown.duration(400).delay(250)}>
-          <Text style={styles.eyebrow}>Legacy Made · Individual</Text>
-          <Text style={styles.title} accessibilityRole="header">
-            Welcome to <Text style={styles.titleAccent}>Individual.</Text>
-          </Text>
-          <Text style={styles.lede}>
-            Thank you. Everything is unlocked, so the people you love will find
-            it all exactly where you left it.
-          </Text>
-        </Animated.View>
+        {copy && (
+          <Animated.View entering={FadeInDown.duration(400).delay(250)}>
+            <Text style={styles.eyebrow}>{copy.eyebrow}</Text>
+            <EmphasisText
+              text={copy.headline}
+              style={styles.title}
+              emphasisStyle={styles.titleAccent}
+              accessibilityRole="header"
+            />
+            <Text style={styles.lede}>{copy.body}</Text>
+          </Animated.View>
+        )}
 
         <Animated.View
           entering={FadeIn.duration(400).delay(450)}

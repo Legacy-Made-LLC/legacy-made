@@ -3,6 +3,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { typography } from "@/constants/theme";
 
+import { DEFAULT_PLAN_NAME } from "@/lib/paywall";
+
+import { EmphasisText } from "./shared/EmphasisText";
 import { freeIncludes, limitPhrase } from "./shared/features";
 import { PaywallChrome } from "./shared/PaywallChrome";
 import { PaywallFooter } from "./shared/PaywallFooter";
@@ -14,23 +17,35 @@ interface Feature {
   note: string;
 }
 
-/** The four reasons to upgrade, worded from the API's limits. */
-function featuresFor(limits: PaywallVariantProps["limits"]): Feature[] {
+const DEFAULT_HEADLINE = "A quiet gift for\n*the people you love.*";
+const DEFAULT_SUBHEAD =
+  "You\u2019ve been organizing what matters. Upgrading removes the limits, so your people find everything exactly where you left it.";
+
+/**
+ * The four reasons to upgrade, worded from the API's limits.
+ * Titles carry the live limits; notes can be reworded per offering.
+ */
+function featuresFor(
+  limits: PaywallVariantProps["limits"],
+  overrides: PaywallVariantProps["copy"]["features"],
+): Feature[] {
   const pro = limits.individual;
+  const noteFor = (feature: keyof typeof pro, fallback: string) =>
+    overrides?.[feature]?.note ?? fallback;
   const withFree = (note: string, free: string | null) =>
     free ? `${note} ${free}` : note;
   return [
     {
       title: limitPhrase("entries", pro.entries, "important information items"),
       note: withFree(
-        "Accounts, documents, contacts.",
+        noteFor("entries", "Accounts, documents, contacts."),
         freeIncludes("entries", limits),
       ),
     },
     {
       title: limitPhrase("wishes", pro.wishes, "wishes & guidance pages"),
       note: withFree(
-        "Preferences, directives, and decisions.",
+        noteFor("wishes", "Preferences, directives, and decisions."),
         freeIncludes("wishes", limits),
       ),
     },
@@ -41,13 +56,16 @@ function featuresFor(limits: PaywallVariantProps["limits"]): Feature[] {
         "legacy messages",
       ),
       note: withFree(
-        "Letters, audio, and video for the people who matter.",
+        noteFor(
+          "legacy_messages",
+          "Letters, audio, and video for the people who matter.",
+        ),
         freeIncludes("legacy_messages", limits),
       ),
     },
     {
       title: limitPhrase("storage_mb", pro.storage_mb, "secure storage"),
-      note: `For deeds, scans, and family photos. ${limitPhrase(
+      note: `${noteFor("storage_mb", "For deeds, scans, and family photos.")} ${limitPhrase(
         "trusted_contacts",
         pro.trusted_contacts,
         "trusted contacts",
@@ -59,8 +77,7 @@ function featuresFor(limits: PaywallVariantProps["limits"]): Feature[] {
 export function PaywallEditorial(props: PaywallVariantProps) {
   const insets = useSafeAreaInsets();
   const { copy } = props;
-  const features = featuresFor(props.limits);
-  const hasCustomHeadline = copy.headline !== undefined;
+  const features = featuresFor(props.limits, copy.features);
 
   return (
     <View style={[styles.sheet, { paddingTop: insets.top }]}>
@@ -69,21 +86,16 @@ export function PaywallEditorial(props: PaywallVariantProps) {
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         <View style={styles.hero}>
           <Text style={styles.eyebrow}>
-            {copy.eyebrow ?? "Legacy Made · Individual"}
+            {copy.eyebrow ??
+              `Legacy Made \u00b7 ${copy.planName ?? DEFAULT_PLAN_NAME}`}
           </Text>
-          <Text style={styles.headline}>
-            {hasCustomHeadline ? copy.headline : "A quiet gift for"}
-            {hasCustomHeadline && !copy.headlineEmphasis ? null : "\n"}
-            <Text style={styles.headlineItalic}>
-              {hasCustomHeadline
-                ? copy.headlineEmphasis
-                : "the people you love."}
-            </Text>
-          </Text>
-          <Text style={styles.subhead}>
-            {copy.subhead ??
-              "You\u2019ve been organizing what matters. Individual removes the limits, so your people find everything exactly where you left it."}
-          </Text>
+          <EmphasisText
+            text={copy.headline ?? DEFAULT_HEADLINE}
+            style={styles.headline}
+            emphasisStyle={styles.headlineItalic}
+            accessibilityRole="header"
+          />
+          <Text style={styles.subhead}>{copy.subhead ?? DEFAULT_SUBHEAD}</Text>
         </View>
 
         <View style={styles.features}>
@@ -102,6 +114,7 @@ export function PaywallEditorial(props: PaywallVariantProps) {
       <PaywallFooter
         {...props}
         priceNote={copy.priceNote}
+        planName={copy.planName}
         bottomInset={insets.bottom}
       />
     </View>

@@ -34,11 +34,13 @@ import {
   DEFAULT_PAYWALL_VARIANT,
   listPlanOptions,
   type PaywallCopy,
+  initialPeriod,
   parsePaywallCopy,
   parseVariant,
   planLimitsFrom,
   type PlanOption,
 } from "@/lib/paywall";
+import { resolvePaywallOffering } from "@/lib/paywallOffering";
 import { queryKeys } from "@/lib/queryKeys";
 import { RC_ENTITLEMENT_INDIVIDUAL } from "@/providers/RevenueCatProvider";
 
@@ -82,13 +84,7 @@ export default function PaywallScreen() {
         // Placement-aware fetch with fallback to the current default offering.
         // Targeting rules in the RC dashboard map placement IDs to offerings;
         // each offering's metadata.variant tells us which UI to render.
-        let offering = placement
-          ? await Purchases.getCurrentOfferingForPlacement(placement)
-          : null;
-        if (!offering) {
-          const offerings = await Purchases.getOfferings();
-          offering = offerings.current;
-        }
+        const offering = await resolvePaywallOffering(placement);
 
         if (cancelled) return;
 
@@ -98,11 +94,12 @@ export default function PaywallScreen() {
             "Subscriptions aren't available right now. Please try again later.",
           );
         } else {
+          const offeringCopy = parsePaywallCopy(offering?.metadata);
           setPlans(options);
-          // Annual is listed first and is the preselected plan.
-          setSelectedPeriod(options[0].period);
+          // Annual unless the offering's metadata preselects another plan.
+          setSelectedPeriod(initialPeriod(options, offeringCopy.defaultPeriod));
           setVariant(parseVariant(offering?.metadata?.variant));
-          setCopy(parsePaywallCopy(offering?.metadata));
+          setCopy(offeringCopy);
         }
       } catch (err) {
         logger.error("Paywall: getOffering failed", { err, placement });
