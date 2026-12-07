@@ -11,11 +11,17 @@
  *
  * If Clerk's sign-out fails the session is still active, so its push
  * registration is resumed.
+ *
+ * A call while a sign-out is already running returns that same sign-out, so
+ * repeat taps can't start a second one.
+ *
+ * If the unregister times out, the server keeps the token until someone signs
+ * in on the device (the token moves to them) or Expo reports it unregistered.
  */
 
 import { useAuth } from "@clerk/expo";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 
 import { useApi } from "@/api/useApi";
 import { useKeyValue } from "@/contexts/KeyValueContext";
@@ -23,6 +29,7 @@ import {
   endPushRegistration,
   PUSH_TOKEN_STORAGE_KEY,
   resumePushRegistration,
+  TimeoutError,
   withTimeout,
 } from "@/hooks/usePushNotifications";
 import { logger } from "@/lib/logger";
@@ -37,7 +44,9 @@ export function useSignOut(): () => Promise<boolean> {
   const { pushTokens } = useApi();
   const queryClient = useQueryClient();
 
-  return useCallback(async () => {
+  const inFlight = useRef<Promise<boolean> | null>(null);
+
+  const run = useCallback(async () => {
     try {
       await endPushRegistration(sessionId);
       const token = userStorage.getString(PUSH_TOKEN_STORAGE_KEY);
@@ -46,7 +55,12 @@ export function useSignOut(): () => Promise<boolean> {
         userStorage.remove(PUSH_TOKEN_STORAGE_KEY);
       }
     } catch (tokenErr) {
-      logger.error("Push token cleanup failed", tokenErr);
+      if (tokenErr instanceof TimeoutError) {
+        // Expected on a slow or offline network; not worth a Sentry issue
+        logger.info("Push token cleanup timed out during sign-out");
+      } else {
+        logger.error("Push token cleanup failed", tokenErr);
+      }
     }
 
     try {
@@ -60,4 +74,13 @@ export function useSignOut(): () => Promise<boolean> {
       return false;
     }
   }, [sessionId, userStorage, pushTokens, queryClient, signOut]);
+
+  return useCallback(() => {
+    if (!inFlight.current) {
+      inFlight.current = run().finally(() => {
+        inFlight.current = null;
+      });
+    }
+    return inFlight.current;
+  }, [run]);
 }

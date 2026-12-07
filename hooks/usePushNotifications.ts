@@ -70,13 +70,18 @@ const SIGN_OUT_WAIT_MS = 3_000;
 // first failure to Sentry; log later ones at info level.
 let registrationFailureReported = false;
 
-/** Resolve with `promise`'s value, or reject after `ms` milliseconds. */
+/** Rejection from `withTimeout` when the wrapped promise took too long. */
+export class TimeoutError extends Error {
+  constructor(ms: number) {
+    super(`Timed out after ${ms} ms`);
+    this.name = "TimeoutError";
+  }
+}
+
+/** Resolve with `promise`'s value, or reject with TimeoutError after `ms`. */
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`Timed out after ${ms} ms`)),
-      ms,
-    );
+    const timer = setTimeout(() => reject(new TimeoutError(ms)), ms);
     promise.then(
       (value) => {
         clearTimeout(timer);

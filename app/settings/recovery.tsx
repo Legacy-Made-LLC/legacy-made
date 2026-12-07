@@ -115,15 +115,14 @@ export default function RecoveryScreen() {
 
   const userEmail = user?.primaryEmailAddress?.emailAddress;
 
-  // Sign-out can take a few seconds (push token cleanup first); ignore
-  // repeat taps and show progress on the link meanwhile.
+  // Sign-out can take a few seconds (push token cleanup first): show progress
+  // on the link. Repeat taps reuse the running sign-out (see useSignOut).
   const [signingOut, setSigningOut] = useState(false);
   const handleSignOut = useCallback(async () => {
-    if (signingOut) return;
     setSigningOut(true);
     // On success this screen unmounts (the settings layout redirects)
     if (!(await signOutAndCleanUp())) setSigningOut(false);
-  }, [signingOut, signOutAndCleanUp]);
+  }, [signOutAndCleanUp]);
 
   const attemptEscrowRecovery = useCallback(async () => {
     setAutoState("recovering");
@@ -437,7 +436,8 @@ const styles = StyleSheet.create({
     color: colors.textTertiary,
   },
   signOutButton: {
-    minHeight: 24,
+    minHeight: 44,
+    paddingHorizontal: spacing.sm,
     justifyContent: "center",
   },
   signOutLink: {
