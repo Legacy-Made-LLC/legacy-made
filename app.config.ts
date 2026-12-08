@@ -19,8 +19,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       : "com.mylegacymade.legacymadedev",
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
-      NSPhotoLibraryUsageDescription: "Select a photo for your profile picture",
-      NSCameraUsageDescription: "Record video messages for your loved ones",
+      NSPhotoLibraryUsageDescription:
+        "Choose photos and videos to attach to your plan, like statements, documents, and family photos.",
+      NSCameraUsageDescription:
+        "Take photos of documents and record video messages for your loved ones.",
       NSMicrophoneUsageDescription: "Record audio with your video messages",
     },
     appleTeamId: "LQ7UL43SY2",
@@ -71,7 +73,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     [
       "expo-camera",
       {
-        cameraPermission: "Record video messages for your loved ones",
+        cameraPermission:
+          "Take photos of documents and record video messages for your loved ones.",
         microphonePermission: "Record audio with your video messages",
         recordAudioAndroid: {
           audioEncoder: "aac",
