@@ -5,11 +5,18 @@ import { PAYWALL_COLORS } from "./tokens";
 
 interface PaywallChromeProps {
   onDismiss: () => void;
+  /** Safe-area top inset in points; the button floats this far down. */
+  topInset: number;
 }
 
-export function PaywallChrome({ onDismiss }: PaywallChromeProps) {
+/**
+ * The close button, floating over the top-right of the scrolling content
+ * instead of taking its own row, so the headline starts higher. Render it
+ * after the scroll view so it stays on top.
+ */
+export function PaywallChrome({ onDismiss, topInset }: PaywallChromeProps) {
   return (
-    <View style={styles.chrome}>
+    <View style={[styles.chrome, { top: topInset + 8 }]}>
       <Pressable
         onPress={onDismiss}
         style={({ pressed }) => [
@@ -28,15 +35,12 @@ export function PaywallChrome({ onDismiss }: PaywallChromeProps) {
 
 const styles = StyleSheet.create({
   chrome: {
-    paddingHorizontal: 24,
-    minHeight: 48,
-    position: "relative",
+    position: "absolute",
+    right: 18,
     zIndex: 10,
+    elevation: 10,
   },
   closeButton: {
-    position: "absolute",
-    top: 8,
-    right: 18,
     width: 32,
     height: 32,
     borderRadius: 16,

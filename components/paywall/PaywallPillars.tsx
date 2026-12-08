@@ -1,4 +1,4 @@
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -10,6 +10,7 @@ import { formatLimit } from "@/lib/paywall";
 import { EmphasisText } from "./shared/EmphasisText";
 import { PaywallChrome } from "./shared/PaywallChrome";
 import { PaywallFooter } from "./shared/PaywallFooter";
+import { PaywallScroll } from "./shared/PaywallScroll";
 import { PAYWALL_COLORS } from "./shared/tokens";
 import type { PaywallVariantProps } from "./shared/types";
 
@@ -88,9 +89,7 @@ export function PaywallPillars(props: PaywallVariantProps) {
 
   return (
     <View style={[styles.sheet, { paddingTop: insets.top }]}>
-      <PaywallChrome onDismiss={props.onDismiss} />
-
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+      <PaywallScroll contentContainerStyle={styles.content}>
         <View style={styles.hero}>
           <Text style={styles.eyebrow}>
             {copy.eyebrow ?? "Every section, without limits"}
@@ -149,7 +148,7 @@ export function PaywallPillars(props: PaywallVariantProps) {
             </View>
           ))}
         </View>
-      </ScrollView>
+      </PaywallScroll>
 
       <PaywallFooter
         {...props}
@@ -158,6 +157,7 @@ export function PaywallPillars(props: PaywallVariantProps) {
         bottomInset={insets.bottom}
         variant="compact"
       />
+      <PaywallChrome onDismiss={props.onDismiss} topInset={insets.top} />
     </View>
   );
 }
@@ -172,12 +172,14 @@ const styles = StyleSheet.create({
   },
   hero: {
     paddingHorizontal: 28,
-    paddingTop: 32,
+    paddingTop: 20,
     paddingBottom: 28,
     backgroundColor: PAYWALL_COLORS.sageTint,
     gap: 14,
   },
   eyebrow: {
+    // Clears the floating close button on the first line.
+    paddingRight: 36,
     fontFamily: typography.fontFamily.medium,
     fontSize: 11,
     lineHeight: 14,
@@ -295,9 +297,6 @@ const styles = StyleSheet.create({
     color: PAYWALL_COLORS.textTertiary,
     textAlign: "center",
     letterSpacing: 0.2,
-  },
-  scroll: {
-    flex: 1,
   },
   content: {
     paddingBottom: 8,
