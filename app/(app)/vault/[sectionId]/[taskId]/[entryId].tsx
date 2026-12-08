@@ -23,7 +23,7 @@ import {
   type EntryCompletionStatus,
   type FileAttachment,
 } from "@/api/types";
-import { UpgradePrompt } from "@/components/entitlements";
+import { DraftNotSavedPill, UpgradePrompt } from "@/components/entitlements";
 import { EntryStatusFooter } from "@/components/ui/EntryStatusFooter";
 import { KeyboardDoneButton } from "@/components/ui/KeyboardDoneButton";
 import { SavedIndicator } from "@/components/ui/SavedIndicator";
@@ -34,6 +34,7 @@ import {
 } from "@/components/vault/registry";
 import { colors, spacing, typography } from "@/constants/theme";
 import { useVaultTask } from "@/constants/vault";
+import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
 import {
   useCreateEntry,
@@ -45,6 +46,7 @@ import { useAutoSave } from "@/hooks/useAutoSave";
 import { useFormUndo } from "@/hooks/useFormUndo";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
+import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
 import { useTrackSectionActivity } from "@/hooks/useReminderPrompt";
 import { toast, UNDO_TOAST_DURATION } from "@/hooks/useToast";
 import { isStorageQuotaError } from "@/lib/entitlementHelpers";
@@ -330,6 +332,28 @@ export default function EntryScreen() {
     },
   });
 
+  // Keeps what the user typed if the server refuses a new item over the
+  // limit (e.g. counts changed on another device), and saves it once they
+  // upgrade. Same guard as wishes and messages.
+  const { canCreate, refetch: refetchEntitlements } = useEntitlements();
+  const resaveDraft = useCallback(() => {
+    const saveData = getSaveDataRef.current?.();
+    if (saveData && (hasCreatedRef.current || isFormNonEmpty(saveData))) {
+      autoSave.triggerSave(
+        { ...saveData, completionStatus: completionStatusRef.current },
+        true,
+        { immediate: true },
+      );
+    }
+  }, [autoSave]);
+  const { isBlocked, blockedRef, markBlocked } = useQuotaDraftGuard({
+    isNew,
+    autoSaveStatus: autoSave.status,
+    allowed: canCreate("entries"),
+    refetchEntitlements,
+    resave: resaveDraft,
+  });
+
   // Set up form value subscription for auto-save
   useEffect(() => {
     const form = formRef.current;
@@ -341,6 +365,8 @@ export default function EntryScreen() {
       const getSaveData = getSaveDataRef.current;
 
       if (state.isDirty && getSaveData) {
+        // Hold back creates the free plan already refused.
+        if (blockedRef.current && !autoSave.recordId) return;
         const saveData = getSaveData();
         if (saveData) {
           // For new entries, don't persist until the form has content
@@ -356,7 +382,7 @@ export default function EntryScreen() {
     });
 
     return () => unsubscribe.unsubscribe();
-  }, [autoSave, isReadOnly]);
+  }, [autoSave, isReadOnly, blockedRef]);
 
   // Handle auto-save errors (quota exceeded)
   useEffect(() => {
@@ -366,17 +392,38 @@ export default function EntryScreen() {
         if (error.toLowerCase().includes("storage")) {
           setShowStorageUpgradePrompt(true);
         } else {
-          setShowUpgradePrompt(true);
+          // Open the prompt on the first refusal only.
+          if (!blockedRef.current) setShowUpgradePrompt(true);
+          markBlocked();
         }
         autoSave.dismissError();
       }
     }
-  }, [autoSave]);
+  }, [autoSave, markBlocked, blockedRef]);
 
   // Navigation protection: flush pending save on navigate (no "discard" dialog)
   useEffect(() => {
     const unsubscribe = navigation.addListener("beforeRemove", (e) => {
       if (isReadOnly) return;
+
+      // A draft the free plan refused isn't saved anywhere: ask first.
+      if (blockedRef.current && !autoSave.recordId) {
+        e.preventDefault();
+        Alert.alert(
+          "Not saved yet",
+          "Your free plan is full, so this item hasn't been saved. Upgrade to keep it, or discard it.",
+          [
+            { text: "Keep editing", style: "cancel" },
+            { text: "See plans", onPress: () => setShowUpgradePrompt(true) },
+            {
+              text: "Discard",
+              style: "destructive",
+              onPress: () => navigation.dispatch(e.data.action),
+            },
+          ],
+        );
+        return;
+      }
 
       const form = formRef.current;
       const hasPendingSave =
@@ -415,7 +462,7 @@ export default function EntryScreen() {
     });
 
     return unsubscribe;
-  }, [navigation, isReadOnly, autoSave]);
+  }, [navigation, isReadOnly, autoSave, blockedRef]);
 
   // ============================================================================
   // Status Toggle
@@ -768,6 +815,9 @@ export default function EntryScreen() {
       )}
       {!isReadOnly && (
         <KeyboardDoneButton accentColor={colors.featureInformation} />
+      )}
+      {isBlocked && !autoSave.recordId && (
+        <DraftNotSavedPill onPress={() => setShowUpgradePrompt(true)} />
       )}
       <UpgradePrompt
         visible={showUpgradePrompt}

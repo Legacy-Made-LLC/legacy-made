@@ -13,7 +13,11 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { FileAttachment } from "@/api/types";
 import { apiFilesToAttachments } from "@/api/types";
-import { QuotaReachedNotice, UpgradePrompt } from "@/components/entitlements";
+import {
+  DraftNotSavedPill,
+  QuotaReachedNotice,
+  UpgradePrompt,
+} from "@/components/entitlements";
 import { KeyboardDoneButton } from "@/components/ui/KeyboardDoneButton";
 import { SavedIndicator } from "@/components/ui/SavedIndicator";
 import { TaskCompletionFooter } from "@/components/ui/TaskCompletionFooter";
@@ -43,6 +47,7 @@ import { useAutoSave } from "@/hooks/useAutoSave";
 import { usePillarGuard } from "@/hooks/usePillarGuard";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
+import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
 import { isStorageQuotaError } from "@/lib/entitlementHelpers";
 import { queryKeys } from "@/lib/queryKeys";
 import { randomUUID } from "expo-crypto";
@@ -138,6 +143,7 @@ export default function LegacyTaskScreen() {
     canCreate,
     getQuotaInfo,
     isLoading: isLoadingEntitlements,
+    refetch: refetchEntitlements,
   } = useEntitlements();
   const { showUpgradePrompt: openUpgradePrompt } = useUpgradePrompt();
   const messageLimit = getQuotaInfo("legacy_messages")?.limit ?? 0;
@@ -246,6 +252,22 @@ export default function LegacyTaskScreen() {
     }
   }, [existingMessage?.id, autoSave]);
 
+  // Keeps what the user typed if the server refuses a new message over the
+  // limit (e.g. counts changed on another device), and saves it once they
+  // upgrade. Same guard as the new-message page.
+  const resaveDraft = useCallback(() => {
+    const saveData = getSaveDataRef.current?.();
+    if (saveData) autoSave.triggerSave(saveData, true, { immediate: true });
+  }, [autoSave]);
+  const { draftStarted, isBlocked, blockedRef, markBlocked } =
+    useQuotaDraftGuard({
+      isNew: isSingleton && !existingMessage,
+      autoSaveStatus: autoSave.status,
+      allowed: canCreate("legacy_messages"),
+      refetchEntitlements,
+      resave: resaveDraft,
+    });
+
   // Handle form ready callback from child form
   const handleFormReady = useCallback((form: AnyFormApi) => {
     formRef.current = form;
@@ -263,13 +285,15 @@ export default function LegacyTaskScreen() {
       const getSaveData = getSaveDataRef.current;
 
       if (state.isDirty && getSaveData) {
+        // Hold back creates the free plan already refused.
+        if (blockedRef.current && !autoSave.recordId) return;
         const saveData = getSaveData();
         autoSave.triggerSave(saveData, state.isDirty);
       }
     });
 
     return () => unsubscribe.unsubscribe();
-  }, [autoSave, isReadOnly, isSingleton]);
+  }, [autoSave, isReadOnly, isSingleton, blockedRef]);
 
   // Seed the undo stack with initial form values as baseline (singleton only)
   const initialSnapshotTaken = useRef(false);
@@ -342,6 +366,25 @@ export default function LegacyTaskScreen() {
     if (!isSingleton) return;
 
     const unsubscribe = navigation.addListener("beforeRemove", (e) => {
+      // A draft the free plan refused isn't saved anywhere: ask first.
+      if (blockedRef.current && !autoSave.recordId) {
+        e.preventDefault();
+        Alert.alert(
+          "Not saved yet",
+          "Your free plan is full, so this message hasn't been saved. Upgrade to keep it, or discard it.",
+          [
+            { text: "Keep editing", style: "cancel" },
+            { text: "See plans", onPress: () => setShowUpgradePrompt(true) },
+            {
+              text: "Discard",
+              style: "destructive",
+              onPress: () => navigation.dispatch(e.data.action),
+            },
+          ],
+        );
+        return;
+      }
+
       const form = formRef.current;
       const hasPendingSave =
         autoSave.status === "pending" || autoSave.status === "saving";
@@ -379,7 +422,7 @@ export default function LegacyTaskScreen() {
     });
 
     return unsubscribe;
-  }, [navigation, autoSave, isSingleton]);
+  }, [navigation, autoSave, isSingleton, blockedRef]);
 
   // Handle auto-save errors
   useEffect(() => {
@@ -389,12 +432,14 @@ export default function LegacyTaskScreen() {
         if (error.toLowerCase().includes("storage")) {
           setShowStorageUpgradePrompt(true);
         } else {
-          setShowUpgradePrompt(true);
+          // Open the prompt on the first refusal only.
+          if (!blockedRef.current) setShowUpgradePrompt(true);
+          markBlocked();
         }
         autoSave.dismissError();
       }
     }
-  }, [autoSave]);
+  }, [autoSave, markBlocked, blockedRef]);
 
   // ============================================================================
   // File Attachments (Singleton Only)
@@ -610,7 +655,9 @@ export default function LegacyTaskScreen() {
   if (isSingleton && FormComponent) {
     // Same limit gate as a new wish: hold back a new message before typing
     const isNewMessage = !existingMessage && !autoSave.recordId;
-    if (isNewMessage && isLoadingEntitlements) {
+    // Once typing starts the form stays: swapping it for the notice would
+    // throw away what they wrote.
+    if (isNewMessage && !draftStarted && isLoadingEntitlements) {
       return (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="small" color={colors.featureLegacy} />
@@ -619,6 +666,7 @@ export default function LegacyTaskScreen() {
     }
     if (
       isNewMessage &&
+      !draftStarted &&
       !isReadOnly &&
       !createMutation.isPending &&
       !canCreate("legacy_messages")
@@ -670,6 +718,9 @@ export default function LegacyTaskScreen() {
           />
         )}
         {!isReadOnly && <KeyboardDoneButton accentColor={colors.featureLegacy} />}
+        {isBlocked && !autoSave.recordId && (
+          <DraftNotSavedPill onPress={() => setShowUpgradePrompt(true)} />
+        )}
         <UpgradePrompt
           visible={showUpgradePrompt}
           onClose={() => setShowUpgradePrompt(false)}
