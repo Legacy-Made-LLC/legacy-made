@@ -11,10 +11,10 @@
 
 import { useUser } from "@clerk/expo";
 import { useQueryClient } from "@tanstack/react-query";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { useEffect, useState } from "react";
-import { Platform, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { BackHandler, Platform, View } from "react-native";
 import Purchases from "react-native-purchases";
 
 import { useApi } from "@/api";
@@ -53,6 +53,14 @@ const VARIANTS: Record<
   pillars: PaywallPillars,
 };
 
+const { PURCHASES_ERROR_CODE } = Purchases;
+
+/** RC error code from a thrown purchase error, if it is one. */
+function purchasesErrorCode(err: unknown): string | undefined {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : undefined;
+}
+
 const MANAGE_INSTRUCTION =
   Platform.OS === "ios"
     ? "Manage anytime in your Apple ID settings."
@@ -76,10 +84,34 @@ export default function PaywallScreen() {
   const [error, setError] = useState<string | null>(null);
   const [purchasing, setPurchasing] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  // Bumped by "Try again" to re-run the offering fetch.
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  // Synchronous lock: two taps in one frame both see purchasing === false.
+  const busyRef = useRef(false);
+  // Purchase and sync outlive the screen if it goes away; never navigate then.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const busy = purchasing || restoring;
+
+  // Android back would leave mid-purchase, and the post-purchase replace()
+  // would then land on top of the wrong screen. Hold it until we're done.
+  useEffect(() => {
+    if (!busy) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => true);
+    return () => sub.remove();
+  }, [busy]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      setLoadingOfferings(true);
+      setError(null);
       try {
         // Placement-aware fetch with fallback to the current default offering.
         // Targeting rules in the RC dashboard map placement IDs to offerings;
@@ -113,9 +145,10 @@ export default function PaywallScreen() {
     return () => {
       cancelled = true;
     };
-  }, [placement]);
+  }, [placement, loadAttempt]);
 
   const dismiss = () => {
+    if (busyRef.current) return;
     if (router.canGoBack()) router.back();
     else router.replace("/(app)");
   };
@@ -127,6 +160,7 @@ export default function PaywallScreen() {
   // home. Replace (not push) so Back can't return to the paywall after the
   // purchase is live.
   const handleActivating = (afterPurchase: boolean) => {
+    if (!mountedRef.current) return;
     router.replace(
       afterPurchase
         ? {
@@ -140,6 +174,7 @@ export default function PaywallScreen() {
   // Purchase verified and the backend agrees: welcome them, then back to
   // where they were. Replace so Back skips the paywall.
   const showWelcome = () => {
+    if (!mountedRef.current) return;
     router.replace({
       pathname: "/paywall-welcome",
       params: { placement: placement ?? "", period: selectedPeriod },
@@ -152,7 +187,13 @@ export default function PaywallScreen() {
   const period = selectedPlan?.period ?? selectedPeriod;
 
   const handlePurchase = async () => {
-    if (!pkg || purchasing) return;
+    // No plans loaded (offline, or no offering): the button retries the load.
+    if (plans.length === 0) {
+      if (!loadingOfferings) setLoadAttempt((n) => n + 1);
+      return;
+    }
+    if (!pkg || busyRef.current) return;
+    busyRef.current = true;
     setError(null);
     setPurchasing(true);
     try {
@@ -195,18 +236,32 @@ export default function PaywallScreen() {
         handleActivating(true);
       }
     } catch (err) {
-      // RC throws { userCancelled: true } when the user dismisses the
-      // native purchase sheet — silence those, surface everything else.
-      if ((err as { userCancelled?: boolean })?.userCancelled) return;
+      const code = purchasesErrorCode(err);
+      // The person closed the store sheet; nothing to say.
+      if (code === PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR) return;
+      // Another purchase is already open; let that one finish.
+      if (code === PURCHASES_ERROR_CODE.OPERATION_ALREADY_IN_PROGRESS_ERROR) {
+        return;
+      }
+      // Android: awaiting payment (e.g. cash or bank approval). Retrying
+      // would start a second purchase; the webhook activates it later.
+      if (code === PURCHASES_ERROR_CODE.PAYMENT_PENDING_ERROR) {
+        setError(
+          "Your payment is pending. Your plan will unlock as soon as the store confirms it.",
+        );
+        return;
+      }
       logger.error("Paywall: purchase failed", { err });
       setError("Purchase couldn't be completed. Please try again.");
     } finally {
-      setPurchasing(false);
+      busyRef.current = false;
+      if (mountedRef.current) setPurchasing(false);
     }
   };
 
   const handleRestore = async () => {
-    if (restoring) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setError(null);
     setRestoring(true);
     try {
@@ -250,7 +305,8 @@ export default function PaywallScreen() {
         queryClient.invalidateQueries({
           queryKey: queryKeys.entitlements.all(),
         });
-        dismiss();
+        busyRef.current = false;
+        if (mountedRef.current) dismiss();
       } catch (syncErr) {
         // Reconcile failed; fall back to the activating screen which
         // will keep polling and offers a manual retry.
@@ -263,7 +319,8 @@ export default function PaywallScreen() {
       logger.error("Paywall: restore failed", { err });
       setError("Restore couldn't be completed. Please try again.");
     } finally {
-      setRestoring(false);
+      busyRef.current = false;
+      if (mountedRef.current) setRestoring(false);
     }
   };
 
@@ -273,7 +330,9 @@ export default function PaywallScreen() {
   const priceString = selectedPlan?.priceString ?? null;
   const ctaCopy = priceString
     ? `Subscribe for ${priceString} / ${period}`
-    : "Subscribe";
+    : !loadingOfferings && plans.length === 0
+      ? "Try again"
+      : "Subscribe";
   const disclosure = priceString
     ? `Your subscription renews automatically at ${priceString} / ${period} unless canceled at least 24 hours before the period ends. ${MANAGE_INSTRUCTION}`
     : `Your subscription renews automatically each ${period} unless canceled at least 24 hours before the period ends. ${MANAGE_INSTRUCTION}`;
@@ -284,6 +343,8 @@ export default function PaywallScreen() {
   // even when presented outside a modal (e.g. first-open).
   return (
     <View style={{ flex: 1 }}>
+      {/* No swipe-to-dismiss while a purchase or restore is in flight. */}
+      <Stack.Screen options={{ gestureEnabled: !busy }} />
       <VariantComponent
         plans={plans}
         selectedPeriod={period}
