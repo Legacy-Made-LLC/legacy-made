@@ -25,6 +25,10 @@ import {
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
 import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
+import {
+  isQuotaExceededFor,
+  parseEntitlementError,
+} from "@/lib/entitlementHelpers";
 import { queryKeys } from "@/lib/queryKeys";
 
 /**
@@ -44,6 +48,22 @@ export class QuotaExceededError extends Error {
     this.current = current;
   }
 }
+
+/**
+ * Turns the server's entries-limit refusal (a 403 whose message says
+ * "maximum number of important information items") into the same error the
+ * client-side check throws, so screens recognize both. Other errors pass
+ * through unchanged.
+ */
+export function toEntryQuotaExceededError(error: unknown): unknown {
+  if (!isQuotaExceededFor(error, "entries")) return error;
+  const details = parseEntitlementError(error)?.details;
+  return new QuotaExceededError(details?.limit ?? 0, details?.current ?? 0);
+}
+
+const rethrowEntryQuota = (error: unknown): never => {
+  throw toEntryQuotaExceededError(error);
+};
 
 interface CreateEntryData<T = Record<string, unknown>> {
   /** Optional client-generated UUID */
@@ -129,13 +149,15 @@ export function useCreateEntry<T = Record<string, unknown>>(
           { title: data.title, notes: data.notes, metadata: data.metadata },
           crypto.activeDEK,
         );
-        return entries.create({
-          ...baseRequest,
-          ...encrypted,
-        } as unknown as CreateEntryRequest);
+        return entries
+          .create({
+            ...baseRequest,
+            ...encrypted,
+          } as unknown as CreateEntryRequest)
+          .catch(rethrowEntryQuota);
       }
 
-      return entries.create<T>(baseRequest);
+      return entries.create<T>(baseRequest).catch(rethrowEntryQuota);
     },
     onMutate: async (data) => {
       if (!planId || !taskKey) return;

@@ -115,13 +115,16 @@ export default function WishesTaskScreen() {
   const existingWish = wishes[0];
 
   // Backwards compatibility: auto-set progress to "in_progress" when a wish
-  // exists but no progress record has been created yet (pre-progress-feature data)
+  // exists but no progress record has been created yet (pre-progress-feature
+  // data). A create's optimistic placeholder (temp- id) doesn't count: the
+  // server may still refuse it.
   const { setIfNew } = useSetProgressIfNew();
+  const hasSavedWish = !!existingWish && !existingWish.id.startsWith("temp-");
   useEffect(() => {
-    if (isFetched && existingWish && task?.taskKey) {
+    if (isFetched && hasSavedWish && task?.taskKey) {
       setIfNew(task.taskKey);
     }
-  }, [isFetched, existingWish, task?.taskKey, setIfNew]);
+  }, [isFetched, hasSavedWish, task?.taskKey, setIfNew]);
 
   // Build guidance props for the form
   const guidance: WishFormGuidance | undefined = useMemo(() => {

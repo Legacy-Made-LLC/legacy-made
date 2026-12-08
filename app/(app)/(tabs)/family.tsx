@@ -33,8 +33,14 @@ import { toast } from "@/hooks/useToast";
 export default function FamilyScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { isLockedPillar, isViewOnlyPillar, canCreate, getQuotaInfo } =
-    useEntitlements();
+  const {
+    isLockedPillar,
+    isViewOnlyPillar,
+    canCreate,
+    getQuotaInfo,
+    isLoading: isLoadingEntitlements,
+    error: entitlementsError,
+  } = useEntitlements();
   const { showUpgradePrompt: openUpgradePrompt } = useUpgradePrompt();
   const { isViewingSharedPlan, isReadOnly } = usePlan();
   const { switchToSharedPlan } = usePlanSwitching();
@@ -84,8 +90,13 @@ export default function FamilyScreen() {
   // Trusted-contact slots: pending and accepted contacts use one; declined and
   // revoked ones don't. At the limit, Add opens the upgrade instead of the form.
   const contactQuota = getQuotaInfo("trusted_contacts");
+  // Hidden until entitlements load: the Free defaults would show a paid
+  // user "0 of 1".
   const contactLimitCaption =
-    contactQuota && !contactQuota.unlimited
+    contactQuota &&
+    !contactQuota.unlimited &&
+    !isLoadingEntitlements &&
+    !entitlementsError
       ? `${contactQuota.current} of ${contactQuota.limit} trusted ${contactQuota.limit === 1 ? "contact" : "contacts"} on your plan`
       : null;
   const handleAddContact = () => {

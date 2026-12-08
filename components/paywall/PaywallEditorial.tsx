@@ -1,4 +1,4 @@
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { typography } from "@/constants/theme";
@@ -9,6 +9,7 @@ import { EmphasisText } from "./shared/EmphasisText";
 import { freeIncludes, limitPhrase } from "./shared/features";
 import { PaywallChrome } from "./shared/PaywallChrome";
 import { PaywallFooter } from "./shared/PaywallFooter";
+import { PaywallScroll } from "./shared/PaywallScroll";
 import { PAYWALL_COLORS } from "./shared/tokens";
 import type { PaywallVariantProps } from "./shared/types";
 
@@ -81,9 +82,7 @@ export function PaywallEditorial(props: PaywallVariantProps) {
 
   return (
     <View style={[styles.sheet, { paddingTop: insets.top }]}>
-      <PaywallChrome onDismiss={props.onDismiss} />
-
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+      <PaywallScroll contentContainerStyle={styles.content}>
         <View style={styles.hero}>
           <Text style={styles.eyebrow}>
             {copy.eyebrow ??
@@ -109,7 +108,7 @@ export function PaywallEditorial(props: PaywallVariantProps) {
             </View>
           ))}
         </View>
-      </ScrollView>
+      </PaywallScroll>
 
       <PaywallFooter
         {...props}
@@ -117,6 +116,7 @@ export function PaywallEditorial(props: PaywallVariantProps) {
         planName={copy.planName}
         bottomInset={insets.bottom}
       />
+      <PaywallChrome onDismiss={props.onDismiss} topInset={insets.top} />
     </View>
   );
 }
@@ -131,9 +131,11 @@ const styles = StyleSheet.create({
   },
   hero: {
     paddingHorizontal: 32,
-    paddingTop: 32,
+    paddingTop: 20,
   },
   eyebrow: {
+    // Clears the floating close button on the first line.
+    paddingRight: 36,
     fontFamily: typography.fontFamily.medium,
     fontSize: 11,
     lineHeight: 14,
@@ -194,9 +196,6 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     lineHeight: 17,
     color: PAYWALL_COLORS.textTertiary,
-  },
-  scroll: {
-    flex: 1,
   },
   content: {
     paddingBottom: 8,

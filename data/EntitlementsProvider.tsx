@@ -39,7 +39,7 @@ import {
   remainingQuota,
 } from "@/lib/quota";
 
-interface EntitlementsContextType {
+export interface EntitlementsContextType {
   /** Plan entitlements — used for all access checks (pillar locks, quotas) */
   entitlements: EntitlementInfo;
   /** Whether entitlements are currently loading */
@@ -292,6 +292,14 @@ export function EntitlementsProvider({ children }: EntitlementsProviderProps) {
  * }
  * ```
  */
+/**
+ * Entitlements when rendered inside EntitlementsProvider, otherwise undefined.
+ * For shared UI (like the upgrade prompt) that can render either side of it.
+ */
+export function useOptionalEntitlements(): EntitlementsContextType | undefined {
+  return useContext(EntitlementsContext);
+}
+
 export function useEntitlements() {
   const context = useContext(EntitlementsContext);
   if (context === undefined) {
