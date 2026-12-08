@@ -21,9 +21,9 @@ interface SensitiveFields<T> {
 /**
  * Check if an entry/wish has encrypted metadata.
  */
-export function isEncryptedEntry(
-  entry: { metadata: unknown },
-): entry is { metadata: EncryptedEntryMetadata } {
+export function isEncryptedEntry(entry: {
+  metadata: unknown;
+}): entry is { metadata: EncryptedEntryMetadata } {
   const meta = entry.metadata as Record<string, unknown>;
   return meta?.isEncrypted === true && meta?.encrypted != null;
 }
@@ -102,9 +102,7 @@ export async function encryptForUpdate<T>(
 }> {
   // If current metadata is encrypted, decrypt it first to merge updates
   let baseMetadata: T;
-  if (
-    isEncryptedEntry({ metadata: currentMetadata })
-  ) {
+  if (isEncryptedEntry({ metadata: currentMetadata })) {
     const decrypted = await decryptSensitiveFields(
       (currentMetadata as EncryptedEntryMetadata).encrypted,
       dek,
@@ -163,7 +161,13 @@ export async function decryptEntry<T>(
     [key: string]: unknown;
   },
   dek: CryptoKey,
-): Promise<Omit<typeof entry, "metadata"> & { metadata: T; title: string | null; notes: string | null }> {
+): Promise<
+  Omit<typeof entry, "metadata"> & {
+    metadata: T;
+    title: string | null;
+    notes: string | null;
+  }
+> {
   const decrypted = await decryptSensitiveFields<T>(
     entry.metadata.encrypted,
     dek,
@@ -175,4 +179,26 @@ export async function decryptEntry<T>(
     notes: (decrypted.notes as string | null) ?? entry.notes,
     metadata: decrypted.metadata,
   };
+}
+
+/**
+ * Decrypt an entry/wish if it is encrypted; otherwise return it unchanged.
+ *
+ * For writing server responses into caches that hold decrypted data: the
+ * server always returns sensitive fields encrypted.
+ *
+ * @param entry the entry/wish as returned by the server.
+ * @param dek the plan's data key; when absent the entry is returned as-is.
+ * @throws when decryption fails.
+ */
+export async function decryptIfEncrypted<E extends { metadata: unknown }>(
+  entry: E,
+  dek: CryptoKey | null | undefined,
+): Promise<E> {
+  if (!dek || !isEncryptedEntry(entry)) return entry;
+  const decrypted = await decryptEntry(
+    entry as unknown as Parameters<typeof decryptEntry>[0],
+    dek,
+  );
+  return decrypted as unknown as E;
 }
