@@ -155,18 +155,32 @@ function MenuItem({ label, onPress, icon, isExternal }: MenuItemProps) {
   );
 }
 
+const SIGN_OUT_FAILED_MESSAGE = "Couldn't log out. Please try again.";
+
+/** Log Out's icon, replaced by a spinner while signing out. */
+function SignOutIcon({ signingOut }: { signingOut: boolean }) {
+  return signingOut ? (
+    <ActivityIndicator size="small" color={colors.error} />
+  ) : (
+    <Ionicons name="log-out-outline" size={20} color={colors.error} />
+  );
+}
+
 // Account View Component
 function AccountView({
   onBack,
   onClose,
   onSignOut,
+  signingOut,
   signOutNotice,
   bottomInset,
 }: {
   onBack: () => void;
   onClose: () => void;
   onSignOut: () => void;
-  /** Shown under Log Out when sign-out was refused (e.g. offline) */
+  /** True while a sign-out runs: Log Out shows a spinner and ignores taps */
+  signingOut: boolean;
+  /** Shown under Log Out when sign-out didn't happen (offline or failed) */
   signOutNotice: string | null;
   bottomInset: number;
 }) {
@@ -626,12 +640,16 @@ function AccountView({
       >
         <Pressable
           onPress={onSignOut}
+          disabled={signingOut}
+          accessibilityRole="button"
+          accessibilityLabel={signingOut ? "Logging out" : "Log Out"}
+          accessibilityState={{ busy: signingOut, disabled: signingOut }}
           style={({ pressed }) => [
             styles.signOutButton,
             pressed && styles.signOutButtonPressed,
           ]}
         >
-          <Ionicons name="log-out-outline" size={20} color={colors.error} />
+          <SignOutIcon signingOut={signingOut} />
           <Text style={styles.signOutText}>Log Out</Text>
         </Pressable>
         {signOutNotice && (
@@ -703,21 +721,36 @@ export function Menu({ visible, onClose }: MenuProps) {
     },
   ];
 
-  // Offline, sign-out is refused (see useSignOut): say so next to Log Out and
-  // keep the menu open. The notice only shows while still offline.
+  // The menu stays open while signing out, with a spinner on Log Out. Once
+  // signed out, the signed-in layout (and this menu with it) unmounts and the
+  // welcome screen shows.
+  // - Offline, sign-out is refused (see useSignOut): the notice shows only
+  //   while still offline.
+  // - If Clerk's sign-out fails, say so and let the person try again.
+  const [signingOut, setSigningOut] = useState(false);
   const [signOutRefused, setSignOutRefused] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const isOffline = useIsOfflineForSignOut();
   const signOutNotice =
-    signOutRefused && isOffline ? SIGN_OUT_OFFLINE_MESSAGE : null;
+    signOutRefused && isOffline
+      ? SIGN_OUT_OFFLINE_MESSAGE
+      : signOutFailed
+        ? SIGN_OUT_FAILED_MESSAGE
+        : null;
 
   const handleSignOut = async () => {
+    setSignOutFailed(false);
     if (isOfflineForSignOut()) {
       setSignOutRefused(true);
       return;
     }
     setSignOutRefused(false);
-    onClose();
-    await signOutAndCleanUp();
+    setSigningOut(true);
+    const result = await signOutAndCleanUp();
+    if (result === "signed_out") return;
+    setSigningOut(false);
+    setSignOutRefused(result === "offline");
+    setSignOutFailed(result === "failed");
   };
 
   const handleNavigation = (route: string) => {
@@ -884,16 +917,19 @@ export function Menu({ visible, onClose }: MenuProps) {
               >
                 <Pressable
                   onPress={handleSignOut}
+                  disabled={signingOut}
+                  accessibilityRole="button"
+                  accessibilityLabel={signingOut ? "Logging out" : "Log Out"}
+                  accessibilityState={{
+                    busy: signingOut,
+                    disabled: signingOut,
+                  }}
                   style={({ pressed }) => [
                     styles.mainSignOutButton,
                     pressed && styles.mainSignOutButtonPressed,
                   ]}
                 >
-                  <Ionicons
-                    name="log-out-outline"
-                    size={20}
-                    color={colors.error}
-                  />
+                  <SignOutIcon signingOut={signingOut} />
                   <Text style={styles.mainSignOutText}>Log Out</Text>
                 </Pressable>
                 <Pressable
@@ -932,6 +968,7 @@ export function Menu({ visible, onClose }: MenuProps) {
                 onBack={navigateToMain}
                 onClose={onClose}
                 onSignOut={handleSignOut}
+                signingOut={signingOut}
                 signOutNotice={signOutNotice}
                 bottomInset={insets.bottom}
               />
