@@ -116,13 +116,15 @@ export default function LegacyTaskScreen() {
   const existingMessage = isSingleton ? messages[0] : undefined;
 
   // Backwards compatibility: auto-set progress to "in_progress" when a message
-  // exists but no progress record has been created yet
+  // exists but no progress record has been created yet. A create's optimistic
+  // placeholder (temp- id) doesn't count: the server may still refuse it.
   const { setIfNew } = useSetProgressIfNew();
+  const hasSavedMessage = messages.some((m) => !m.id.startsWith("temp-"));
   useEffect(() => {
-    if (isFetched && messages.length > 0 && task?.taskKey) {
+    if (isFetched && hasSavedMessage && task?.taskKey) {
       setIfNew(task.taskKey);
     }
-  }, [isFetched, messages.length, task?.taskKey, setIfNew]);
+  }, [isFetched, hasSavedMessage, task?.taskKey, setIfNew]);
 
   // Build guidance props for singleton form
   const guidance: LegacyFormGuidance | undefined = useMemo(() => {
