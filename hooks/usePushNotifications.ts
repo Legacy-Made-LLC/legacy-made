@@ -249,20 +249,6 @@ export function usePushNotifications() {
     }
   }, [registerIfNeeded, queryClient]);
 
-  // ── Unregister token from backend + clear local storage ──────────────────
-  const unregisterToken = useCallback(async () => {
-    try {
-      const token = userStorage.getString(PUSH_TOKEN_STORAGE_KEY);
-      if (token) {
-        await pushTokens.unregister(token);
-        userStorage.remove(PUSH_TOKEN_STORAGE_KEY);
-        logger.debug("Push token unregistered");
-      }
-    } catch (error) {
-      logger.error("Failed to unregister push token", error);
-    }
-  }, [pushTokens, userStorage]);
-
   // As soon as permission is granted (at launch, or after the prompt)
   useEffect(() => {
     if (permissionStatus === "granted") registerIfNeeded();
@@ -292,6 +278,5 @@ export function usePushNotifications() {
     canAskPermission: permission?.canAskAgain ?? false,
     expoPushToken,
     requestPermission,
-    unregisterToken,
   };
 }

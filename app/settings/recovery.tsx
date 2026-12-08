@@ -14,7 +14,11 @@ import { EncryptionBadge } from "@/components/ui/EncryptionBadge";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
-import { useSignOut } from "@/hooks/useSignOut";
+import {
+  SIGN_OUT_OFFLINE_MESSAGE,
+  useIsOfflineForSignOut,
+  useSignOut,
+} from "@/hooks/useSignOut";
 import { useUser } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -69,32 +73,44 @@ type AutoRecoveryState =
   | "failed" // Escrow recovery failed
   | "manual"; // No escrow — show manual options
 
-/** A sign-out link that shows a spinner and ignores taps while signing out. */
+/**
+ * A sign-out link that shows a spinner and ignores taps while signing out,
+ * with the offline notice under it when sign-out was refused.
+ */
 function SignOutLink({
   label,
   signingOut,
+  offline,
   onPress,
 }: {
   label: string;
   signingOut: boolean;
+  offline: boolean;
   onPress: () => void;
 }) {
   return (
-    <Pressable
-      onPress={onPress}
-      disabled={signingOut}
-      hitSlop={8}
-      accessibilityRole="button"
-      accessibilityLabel={signingOut ? "Signing out" : label}
-      accessibilityState={{ busy: signingOut, disabled: signingOut }}
-      style={styles.signOutButton}
-    >
-      {signingOut ? (
-        <ActivityIndicator size="small" color={colors.primary} />
-      ) : (
-        <Text style={styles.signOutLink}>{label}</Text>
+    <>
+      <Pressable
+        onPress={onPress}
+        disabled={signingOut}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={signingOut ? "Signing out" : label}
+        accessibilityState={{ busy: signingOut, disabled: signingOut }}
+        style={styles.signOutButton}
+      >
+        {signingOut ? (
+          <ActivityIndicator size="small" color={colors.primary} />
+        ) : (
+          <Text style={styles.signOutLink}>{label}</Text>
+        )}
+      </Pressable>
+      {offline && (
+        <Text style={styles.signOutNotice} accessibilityLiveRegion="polite">
+          {SIGN_OUT_OFFLINE_MESSAGE}
+        </Text>
       )}
-    </Pressable>
+    </>
   );
 }
 
@@ -118,10 +134,18 @@ export default function RecoveryScreen() {
   // Sign-out can take a few seconds (push token cleanup first): show progress
   // on the link. Repeat taps reuse the running sign-out (see useSignOut).
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutRefused, setSignOutRefused] = useState(false);
+  const isOffline = useIsOfflineForSignOut();
+  // The notice clears by itself once the connection is back
+  const signOutOffline = signOutRefused && isOffline;
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
+    setSignOutRefused(false);
     // On success this screen unmounts (the settings layout redirects)
-    if (!(await signOutAndCleanUp())) setSigningOut(false);
+    const result = await signOutAndCleanUp();
+    if (result === "signed_out") return;
+    setSigningOut(false);
+    setSignOutRefused(result === "offline");
   }, [signOutAndCleanUp]);
 
   const attemptEscrowRecovery = useCallback(async () => {
@@ -211,6 +235,7 @@ export default function RecoveryScreen() {
             <SignOutLink
               label="Not you? Sign out"
               signingOut={signingOut}
+              offline={signOutOffline}
               onPress={handleSignOut}
             />
           </View>
@@ -286,6 +311,7 @@ export default function RecoveryScreen() {
             <SignOutLink
               label="Not you? Sign out"
               signingOut={signingOut}
+              offline={signOutOffline}
               onPress={handleSignOut}
             />
           </>
@@ -293,6 +319,7 @@ export default function RecoveryScreen() {
           <SignOutLink
             label="Back to login"
             signingOut={signingOut}
+            offline={signOutOffline}
             onPress={handleSignOut}
           />
         )}
@@ -429,6 +456,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing.xs,
     marginTop: spacing.xl,
+  },
+  signOutNotice: {
+    fontFamily: "DMSans_400Regular",
+    fontSize: typography.sizes.bodySmall,
+    color: colors.error,
+    textAlign: "center",
   },
   signedInAs: {
     fontFamily: "DMSans_400Regular",
