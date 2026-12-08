@@ -279,7 +279,7 @@ The `isEncrypted` flag allows the client to distinguish between pre-E2EE plainte
 **Code locations:**
 
 - `lib/crypto/aes.ts` — low-level AES-256-GCM encrypt/decrypt
-- `lib/crypto/entryEncryption.ts` — entry/wish-specific encryption helpers (`encryptForCreate`, `encryptForUpdate`, `decryptSensitiveFields`)
+- `lib/crypto/entryEncryption.ts` — entry/wish-specific encryption helpers (`encryptForCreate`, `encryptForUpdate`, `decryptSensitiveFields`, `decryptIfEncrypted` for writing server responses into decrypted caches)
 
 ---
 
@@ -589,13 +589,13 @@ The recovery key never exists in application code, environment variables, or the
 
 ### Core Crypto Library
 
-| File                            | Role                                                                                                         |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `lib/crypto/CryptoProvider.tsx` | Central orchestration: initialization, recovery detection, memory management, encrypt/decrypt, backup status |
-| `lib/crypto/aes.ts`             | Low-level AES-256-GCM encrypt/decrypt, IV generation, base64 utilities                                       |
-| `lib/crypto/keys.ts`            | RSA key pair generation, DEK generation, key wrapping/unwrapping, key import/export, SecureStore operations  |
-| `lib/crypto/entryEncryption.ts` | Entry/wish-specific encryption: `encryptForCreate`, `encryptForUpdate`, `decryptSensitiveFields`             |
-| `lib/crypto/fileEncryption.ts`  | File encryption with IV header: `encryptFileForUpload`, `decryptDownloadedFile`                              |
+| File                            | Role                                                                                                                   |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `lib/crypto/CryptoProvider.tsx` | Central orchestration: initialization, recovery detection, memory management, encrypt/decrypt, backup status           |
+| `lib/crypto/aes.ts`             | Low-level AES-256-GCM encrypt/decrypt, IV generation, base64 utilities                                                 |
+| `lib/crypto/keys.ts`            | RSA key pair generation, DEK generation, key wrapping/unwrapping, key import/export, SecureStore operations            |
+| `lib/crypto/entryEncryption.ts` | Entry/wish-specific encryption: `encryptForCreate`, `encryptForUpdate`, `decryptSensitiveFields`, `decryptIfEncrypted` |
+| `lib/crypto/fileEncryption.ts`  | File encryption with IV header: `encryptFileForUpload`, `decryptDownloadedFile`                                        |
 
 ### Hooks
 
