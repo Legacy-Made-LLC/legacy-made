@@ -479,10 +479,10 @@ export function FilePicker({
                   (disabled || !canUploadFiles) && styles.addButtonTextDisabled,
                 ]}
               >
-                {!canUploadFiles
-                  ? "Upgrade to Add Files"
-                  : storageFull
-                    ? "Storage Full"
+                {storageFull
+                  ? "Storage Full"
+                  : !canUploadFiles
+                    ? "Upgrade to Add Files"
                     : value.length === 0
                       ? placeholder
                       : "Add Another"}

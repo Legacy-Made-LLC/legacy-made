@@ -7,6 +7,9 @@
 
 import React, { createContext, useCallback, useContext, useState } from 'react';
 
+import { useOptionalEntitlements } from '@/data/EntitlementsProvider';
+import { paidLimitCopy } from '@/lib/paidLimit';
+
 interface UpgradePromptOptions {
   title?: string;
   message?: string;
@@ -17,6 +20,11 @@ interface UpgradePromptOptions {
    * right offering + variant is fetched.
    */
   placement?: string;
+  /**
+   * Set by useUpgradePrompt when the viewer already pays. The prompt then
+   * shows an info sheet instead of a paywall selling the plan they have.
+   */
+  paidPlan?: boolean;
 }
 
 interface UpgradePromptContextType {
@@ -56,5 +64,30 @@ export function useUpgradePrompt() {
   if (!context) {
     throw new Error('useUpgradePrompt must be used within UpgradePromptProvider');
   }
-  return context;
+  // The global prompt renders outside EntitlementsProvider, so the viewer's
+  // tier is read here, where callers sit inside it, and passed along.
+  const entitlements = useOptionalEntitlements();
+  const isPaid = entitlements
+    ? !entitlements.isLoading && !entitlements.isFree
+    : false;
+  const getQuotaInfo = entitlements?.getQuotaInfo;
+  const getStorageLimitMB = entitlements?.getStorageLimitMB;
+  const { showUpgradePrompt: show } = context;
+
+  const showUpgradePrompt = useCallback(
+    (opts?: UpgradePromptOptions) => {
+      if (!isPaid) {
+        show(opts);
+        return;
+      }
+      const copy = paidLimitCopy(opts?.placement, {
+        trustedContactsLimit: getQuotaInfo?.('trusted_contacts')?.limit,
+        storageLimitMB: getStorageLimitMB?.(),
+      });
+      show({ ...opts, ...copy, paidPlan: true });
+    },
+    [isPaid, show, getQuotaInfo, getStorageLimitMB],
+  );
+
+  return { ...context, showUpgradePrompt };
 }

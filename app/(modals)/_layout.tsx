@@ -32,6 +32,14 @@ export default function ModalsLayout() {
         }}
       />
       <Stack.Screen
+        name="paywall-welcome"
+        options={{
+          presentation: "fullScreenModal",
+          gestureEnabled: false,
+          animation: "fade",
+        }}
+      />
+      <Stack.Screen
         name="paywall-activating"
         options={{
           presentation: "fullScreenModal",

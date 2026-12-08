@@ -53,3 +53,6 @@ google-services.json
 
 # EAS local credentials
 credentials.json
+
+# Infisical project link (per checkout)
+.infisical.json

@@ -13,7 +13,11 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { FileAttachment } from "@/api/types";
 import { apiFilesToAttachments } from "@/api/types";
-import { UpgradePrompt } from "@/components/entitlements";
+import {
+  DraftNotSavedPill,
+  QuotaReachedNotice,
+  UpgradePrompt,
+} from "@/components/entitlements";
 import { KeyboardDoneButton } from "@/components/ui/KeyboardDoneButton";
 import { SavedIndicator } from "@/components/ui/SavedIndicator";
 import { TaskCompletionFooter } from "@/components/ui/TaskCompletionFooter";
@@ -30,7 +34,9 @@ import {
   useLegacyTask,
 } from "@/constants/legacy";
 import { isLegacyTaskSingleton } from "@/constants/legacy-structure";
+import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
+import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import {
   useCreateMessage,
   useMessagesQuery,
@@ -41,6 +47,7 @@ import { useAutoSave } from "@/hooks/useAutoSave";
 import { usePillarGuard } from "@/hooks/usePillarGuard";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
+import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
 import { isStorageQuotaError } from "@/lib/entitlementHelpers";
 import { queryKeys } from "@/lib/queryKeys";
 import { randomUUID } from "expo-crypto";
@@ -109,13 +116,15 @@ export default function LegacyTaskScreen() {
   const existingMessage = isSingleton ? messages[0] : undefined;
 
   // Backwards compatibility: auto-set progress to "in_progress" when a message
-  // exists but no progress record has been created yet
+  // exists but no progress record has been created yet. A create's optimistic
+  // placeholder (temp- id) doesn't count: the server may still refuse it.
   const { setIfNew } = useSetProgressIfNew();
+  const hasSavedMessage = messages.some((m) => !m.id.startsWith("temp-"));
   useEffect(() => {
-    if (isFetched && messages.length > 0 && task?.taskKey) {
+    if (isFetched && hasSavedMessage && task?.taskKey) {
       setIfNew(task.taskKey);
     }
-  }, [isFetched, messages.length, task?.taskKey, setIfNew]);
+  }, [isFetched, hasSavedMessage, task?.taskKey, setIfNew]);
 
   // Build guidance props for singleton form
   const guidance: LegacyFormGuidance | undefined = useMemo(() => {
@@ -132,6 +141,14 @@ export default function LegacyTaskScreen() {
 
   // Mutations
   const createMutation = useCreateMessage(task?.taskKey);
+  const {
+    canCreate,
+    getQuotaInfo,
+    isLoading: isLoadingEntitlements,
+    refetch: refetchEntitlements,
+  } = useEntitlements();
+  const { showUpgradePrompt: openUpgradePrompt } = useUpgradePrompt();
+  const messageLimit = getQuotaInfo("legacy_messages")?.limit ?? 0;
   const updateMutation = useUpdateMessage(task?.taskKey);
 
   // Track if files were changed during this session
@@ -232,10 +249,34 @@ export default function LegacyTaskScreen() {
 
   // Update autoSave when existingMessage changes
   useEffect(() => {
-    if (existingMessage?.id && autoSave.recordId !== existingMessage.id) {
+    // Skip the optimistic placeholder a create adds while in flight: if the
+    // server refuses, the list rolls back and autosave must not keep the fake
+    // id (later saves would become updates of a message that doesn't exist,
+    // and the page would think the refused draft was saved). Same as wishes.
+    if (
+      existingMessage?.id &&
+      !existingMessage.id.startsWith("temp-") &&
+      autoSave.recordId !== existingMessage.id
+    ) {
       autoSave.reset(existingMessage.id);
     }
   }, [existingMessage?.id, autoSave]);
+
+  // Keeps what the user typed if the server refuses a new message over the
+  // limit (e.g. counts changed on another device), and saves it once they
+  // upgrade. Same guard as the new-message page.
+  const resaveDraft = useCallback(() => {
+    const saveData = getSaveDataRef.current?.();
+    if (saveData) autoSave.triggerSave(saveData, true, { immediate: true });
+  }, [autoSave]);
+  const { draftStarted, isBlocked, blockedRef, markBlocked } =
+    useQuotaDraftGuard({
+      isNew: isSingleton && !existingMessage,
+      autoSaveStatus: autoSave.status,
+      allowed: canCreate("legacy_messages"),
+      refetchEntitlements,
+      resave: resaveDraft,
+    });
 
   // Handle form ready callback from child form
   const handleFormReady = useCallback((form: AnyFormApi) => {
@@ -254,13 +295,15 @@ export default function LegacyTaskScreen() {
       const getSaveData = getSaveDataRef.current;
 
       if (state.isDirty && getSaveData) {
+        // Hold back creates the free plan already refused.
+        if (blockedRef.current && !autoSave.recordId) return;
         const saveData = getSaveData();
         autoSave.triggerSave(saveData, state.isDirty);
       }
     });
 
     return () => unsubscribe.unsubscribe();
-  }, [autoSave, isReadOnly, isSingleton]);
+  }, [autoSave, isReadOnly, isSingleton, blockedRef]);
 
   // Seed the undo stack with initial form values as baseline (singleton only)
   const initialSnapshotTaken = useRef(false);
@@ -333,6 +376,25 @@ export default function LegacyTaskScreen() {
     if (!isSingleton) return;
 
     const unsubscribe = navigation.addListener("beforeRemove", (e) => {
+      // A draft the free plan refused isn't saved anywhere: ask first.
+      if (blockedRef.current && !autoSave.recordId) {
+        e.preventDefault();
+        Alert.alert(
+          "Not saved yet",
+          "Your free plan is full, so this message hasn't been saved. Upgrade to keep it, or discard it.",
+          [
+            { text: "Keep editing", style: "cancel" },
+            { text: "See plans", onPress: () => setShowUpgradePrompt(true) },
+            {
+              text: "Discard",
+              style: "destructive",
+              onPress: () => navigation.dispatch(e.data.action),
+            },
+          ],
+        );
+        return;
+      }
+
       const form = formRef.current;
       const hasPendingSave =
         autoSave.status === "pending" || autoSave.status === "saving";
@@ -370,7 +432,7 @@ export default function LegacyTaskScreen() {
     });
 
     return unsubscribe;
-  }, [navigation, autoSave, isSingleton]);
+  }, [navigation, autoSave, isSingleton, blockedRef]);
 
   // Handle auto-save errors
   useEffect(() => {
@@ -380,12 +442,14 @@ export default function LegacyTaskScreen() {
         if (error.toLowerCase().includes("storage")) {
           setShowStorageUpgradePrompt(true);
         } else {
-          setShowUpgradePrompt(true);
+          // Open the prompt on the first refusal only.
+          if (!blockedRef.current) setShowUpgradePrompt(true);
+          markBlocked();
         }
         autoSave.dismissError();
       }
     }
-  }, [autoSave]);
+  }, [autoSave, markBlocked, blockedRef]);
 
   // ============================================================================
   // File Attachments (Singleton Only)
@@ -560,6 +624,13 @@ export default function LegacyTaskScreen() {
   };
 
   const handleAddPress = () => {
+    // At the message limit, offer the upgrade instead of an empty form.
+    // Someone on a shared plan can't upgrade it; the new-message page
+    // shows them the "plan is full" notice instead.
+    if (!canCreate("legacy_messages") && !isViewingSharedPlan) {
+      openUpgradePrompt({ placement: "messages_limit_reached" });
+      return;
+    }
     const id = randomUUID();
     router.push(`/legacy/${sectionId}/${taskId}/${id}?isNew=1`);
   };
@@ -592,6 +663,34 @@ export default function LegacyTaskScreen() {
   // Singleton Rendering (Your Story)
   // ============================================================================
   if (isSingleton && FormComponent) {
+    // Same limit gate as a new wish: hold back a new message before typing
+    const isNewMessage = !existingMessage && !autoSave.recordId;
+    // Once typing starts the form stays: swapping it for the notice would
+    // throw away what they wrote.
+    if (isNewMessage && !draftStarted && isLoadingEntitlements) {
+      return (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="small" color={colors.featureLegacy} />
+        </View>
+      );
+    }
+    if (
+      isNewMessage &&
+      !draftStarted &&
+      !isReadOnly &&
+      !createMutation.isPending &&
+      !canCreate("legacy_messages")
+    ) {
+      return (
+        <QuotaReachedNotice
+          title={`Your free plan includes ${messageLimit} legacy ${messageLimit === 1 ? "message" : "messages"}`}
+          description="Upgrade to write as many as you like. The messages you've already written stay just as they are."
+          placement="messages_limit_reached"
+          accentColor={colors.featureLegacy}
+        />
+      );
+    }
+
     return (
       <>
         <FormComponent
@@ -629,6 +728,9 @@ export default function LegacyTaskScreen() {
           />
         )}
         {!isReadOnly && <KeyboardDoneButton accentColor={colors.featureLegacy} />}
+        {isBlocked && !autoSave.recordId && (
+          <DraftNotSavedPill onPress={() => setShowUpgradePrompt(true)} />
+        )}
         <UpgradePrompt
           visible={showUpgradePrompt}
           onClose={() => setShowUpgradePrompt(false)}
@@ -636,10 +738,10 @@ export default function LegacyTaskScreen() {
           message={
             isViewingSharedPlan
               ? `This plan has reached its limit. Contact ${sharedPlanInfo?.ownerFirstName ?? "the plan owner"} for more information.`
-              : "You've made great progress with your legacy messages. Upgrade your plan to add more."
+              : "You've used all the legacy messages on your plan. Upgrade to write more."
           }
           hideUpgradeAction={isViewingSharedPlan}
-          placement="pillar_locked_messages"
+          placement="messages_limit_reached"
         />
         <UpgradePrompt
           visible={showStorageUpgradePrompt}

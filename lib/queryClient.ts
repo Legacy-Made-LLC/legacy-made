@@ -8,6 +8,7 @@ import { MutationCache, QueryClient } from '@tanstack/react-query';
 import * as Sentry from '@sentry/react-native';
 
 import { ApiClientError } from '@/api/errors';
+import { isEntitlementError } from '@/lib/entitlementHelpers';
 
 /**
  * Skip retries for server-confirmed 401/403 errors — these indicate real auth
@@ -19,6 +20,11 @@ import { ApiClientError } from '@/api/errors';
  * then Clerk can refresh the token and the request succeeds.
  */
 function shouldRetry(failureCount: number, error: Error, maxRetries: number): boolean {
+  // Plan-limit refusals, including server 403s that mutations translate into
+  // QuotaExceededError-style errors, would only be refused again.
+  if ((error as { code?: unknown }).code === 'QUOTA_EXCEEDED') {
+    return false;
+  }
   if (error instanceof ApiClientError && (error.statusCode === 401 || error.statusCode === 403)) {
     // originalError is set only when the server responded with 401/403.
     // No originalError means the client threw before the request was sent
@@ -66,7 +72,12 @@ export function createQueryClient() {
             error: error.message,
           },
         });
-        Sentry.captureException(error);
+        // Plan-limit refusals (server 403 or the client-side check) are
+        // expected and handled in the UI; they aren't bugs.
+        const isPlanLimit =
+          isEntitlementError(error) ||
+          (error as { code?: unknown }).code === 'QUOTA_EXCEEDED';
+        if (!isPlanLimit) Sentry.captureException(error);
       },
     }),
     defaultOptions: {

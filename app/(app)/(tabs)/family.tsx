@@ -20,6 +20,7 @@ import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import { useTranslations } from "@/contexts/LocaleContext";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
+import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import {
   useAcceptSharedPlan,
   useDeclineSharedPlan,
@@ -32,7 +33,15 @@ import { toast } from "@/hooks/useToast";
 export default function FamilyScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { isLockedPillar, isViewOnlyPillar } = useEntitlements();
+  const {
+    isLockedPillar,
+    isViewOnlyPillar,
+    canCreate,
+    getQuotaInfo,
+    isLoading: isLoadingEntitlements,
+    error: entitlementsError,
+  } = useEntitlements();
+  const { showUpgradePrompt: openUpgradePrompt } = useUpgradePrompt();
   const { isViewingSharedPlan, isReadOnly } = usePlan();
   const { switchToSharedPlan } = usePlanSwitching();
   const { data: contacts, isLoading } = useTrustedContactsQuery();
@@ -77,6 +86,26 @@ export default function FamilyScreen() {
   }, [sharedPlans]);
 
   const [showUpgradePrompt, setShowUpgradePrompt] = React.useState(false);
+
+  // Trusted-contact slots: pending and accepted contacts use one; declined and
+  // revoked ones don't. At the limit, Add opens the upgrade instead of the form.
+  const contactQuota = getQuotaInfo("trusted_contacts");
+  // Hidden until entitlements load: the Free defaults would show a paid
+  // user "0 of 1".
+  const contactLimitCaption =
+    contactQuota &&
+    !contactQuota.unlimited &&
+    !isLoadingEntitlements &&
+    !entitlementsError
+      ? `${contactQuota.current} of ${contactQuota.limit} trusted ${contactQuota.limit === 1 ? "contact" : "contacts"} on your plan`
+      : null;
+  const handleAddContact = () => {
+    if (!canCreate("trusted_contacts")) {
+      openUpgradePrompt({ placement: "trusted_limit_reached" });
+      return;
+    }
+    router.push("/family/contacts/new");
+  };
 
   // Track which plan is currently being actioned
   const [actioningPlanId, setActioningPlanId] = React.useState<string | null>(
@@ -198,7 +227,7 @@ export default function FamilyScreen() {
               {/* Add button below list */}
               {showAddContact && (
                 <Pressable
-                  onPress={() => router.push("/family/contacts/new")}
+                  onPress={handleAddContact}
                   style={({ pressed }) => [
                     styles.addButton,
                     pressed && styles.addButtonPressed,
@@ -207,6 +236,9 @@ export default function FamilyScreen() {
                   <Ionicons name="add" size={20} color={colors.featureFamily} />
                   <Text style={styles.addButtonText}>Add Trusted Contact</Text>
                 </Pressable>
+              )}
+              {showAddContact && contactLimitCaption && (
+                <Text style={styles.limitCaption}>{contactLimitCaption}</Text>
               )}
             </View>
           ) : (
@@ -222,7 +254,7 @@ export default function FamilyScreen() {
               <Text style={styles.emptyTitle}>{t.emptyTitle}</Text>
               <Text style={styles.emptyDescription}>{t.emptyDescription}</Text>
               <Pressable
-                onPress={() => router.push("/family/contacts/new")}
+                onPress={handleAddContact}
                 style={({ pressed }) => [
                   styles.emptyButton,
                   pressed && styles.emptyButtonPressed,
@@ -293,6 +325,12 @@ export default function FamilyScreen() {
 }
 
 const styles = StyleSheet.create({
+  limitCaption: {
+    fontSize: typography.sizes.caption,
+    color: colors.textTertiary,
+    textAlign: "center",
+    marginTop: spacing.xs,
+  },
   container: {
     flex: 1,
     backgroundColor: colors.background,

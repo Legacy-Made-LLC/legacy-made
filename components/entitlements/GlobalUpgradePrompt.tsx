@@ -21,6 +21,7 @@ export function GlobalUpgradePrompt() {
       message={options.message}
       onUpgrade={options.onUpgrade}
       placement={options.placement}
+      paidPlan={options.paidPlan}
     />
   );
 }

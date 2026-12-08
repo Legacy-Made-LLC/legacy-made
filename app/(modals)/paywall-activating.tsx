@@ -10,13 +10,13 @@
  *
  * The screen polls `entitlements.current()` on a 1s cadence by
  * invalidating the query. As soon as the tier flips away from "free",
- * it replaces the route with the app root. After a grace window the
+ * it shows the welcome (after a purchase) or returns home (after a restore). After a grace window the
  * screen surfaces a "Continue" escape hatch so the user isn't trapped
  * — the AppState foreground listener picks up the tier change whenever
  * it lands.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -53,6 +53,11 @@ function goHome() {
 
 export default function PaywallActivatingScreen() {
   const insets = useSafeAreaInsets();
+  // Set only after a purchase; a restore has no period and skips the welcome.
+  const { placement, period } = useLocalSearchParams<{
+    placement?: string;
+    period?: string;
+  }>();
   const queryClient = useQueryClient();
   const { entitlements } = useApi();
   const { tier, isFree } = useEntitlements();
@@ -66,9 +71,16 @@ export default function PaywallActivatingScreen() {
     if (finishedRef.current) return;
     if (!isFree) {
       finishedRef.current = true;
-      goHome();
+      if (period) {
+        router.replace({
+          pathname: "/paywall-welcome",
+          params: { placement: placement ?? "", period },
+        });
+      } else {
+        goHome();
+      }
     }
-  }, [isFree, tier]);
+  }, [isFree, tier, placement, period]);
 
   // Poll by invalidating the entitlements + plan queries. TanStack
   // dedupes in-flight refetches, so issuing invalidations faster than

@@ -15,13 +15,22 @@ import {
 } from "@gorhom/bottom-sheet";
 import * as WebBrowser from "expo-web-browser";
 import React, { useCallback, useEffect, useRef } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  Alert,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
 import { EXTERNAL_LINKS } from "@/constants/links";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
+import { useOptionalEntitlements } from "@/data/EntitlementsProvider";
 import { logger } from "@/lib/logger";
+import { paidLimitCopy } from "@/lib/paidLimit";
 import { useRevenueCat } from "@/providers/RevenueCatProvider";
 
 interface UpgradePromptProps {
@@ -38,18 +47,43 @@ interface UpgradePromptProps {
    * Drives which offering (and therefore which paywall variant) is fetched.
    */
   placement?: string;
+  /**
+   * Whether the viewer already pays. Read from entitlements when omitted
+   * (the global prompt renders outside the provider, so it passes this).
+   * A paid viewer gets an info sheet, never the paywall.
+   */
+  paidPlan?: boolean;
 }
 
 export function UpgradePrompt({
   visible,
   onClose,
-  title = "Unlock More Features",
-  message = "You've made great progress organizing your legacy. Upgrade to continue adding more and unlock additional features.",
+  title: titleProp = "Unlock More Features",
+  message:
+    messageProp = "You've made great progress organizing your legacy. Upgrade to continue adding more and unlock additional features.",
   onUpgrade,
-  hideUpgradeAction = false,
+  hideUpgradeAction: hideUpgradeActionProp = false,
   placement,
+  paidPlan,
 }: UpgradePromptProps) {
   const insets = useSafeAreaInsets();
+  const entitlements = useOptionalEntitlements();
+  const isPaid =
+    paidPlan ??
+    (entitlements ? !entitlements.isLoading && !entitlements.isFree : false);
+  // Shared-plan copy (hideUpgradeAction) already explains the limit; a paid
+  // viewer's own limit gets wording about freeing space instead.
+  const paidCopy =
+    isPaid && !hideUpgradeActionProp && paidPlan === undefined
+      ? paidLimitCopy(placement, {
+          trustedContactsLimit:
+            entitlements?.getQuotaInfo("trusted_contacts")?.limit,
+          storageLimitMB: entitlements?.getStorageLimitMB(),
+        })
+      : null;
+  const hideUpgradeAction = hideUpgradeActionProp || isPaid;
+  const title = paidCopy?.title ?? titleProp;
+  const message = paidCopy?.message ?? messageProp;
   const bottomSheetModalRef = useRef<BottomSheetModal>(null);
   const { presentPaywall, isDisabled: rcDisabled } = useRevenueCat();
 
@@ -67,6 +101,15 @@ export function UpgradePrompt({
     }
     if (handledVisibleRef.current) return;
     handledVisibleRef.current = true;
+
+    // A paid viewer at their own plan's limit: the paywall only sells the
+    // plan they have, so explain the limit instead. A native alert, so it
+    // shows the same from the root-level prompt and from screens.
+    if (isPaid && !hideUpgradeActionProp) {
+      Alert.alert(title, message, [{ text: "OK" }]);
+      onClose();
+      return;
+    }
 
     // For the standard upgrade path (non-shared-plan), skip the intermediary
     // sheet and go straight to the paywall. Only shared-plan viewers —
@@ -87,6 +130,10 @@ export function UpgradePrompt({
     bottomSheetModalRef.current?.present();
   }, [
     visible,
+    isPaid,
+    hideUpgradeActionProp,
+    title,
+    message,
     hideUpgradeAction,
     onUpgrade,
     rcDisabled,
@@ -159,7 +206,11 @@ export function UpgradePrompt({
       >
         {/* Sparkles icon - positive framing */}
         <View style={styles.iconContainer}>
-          <Ionicons name="sparkles" size={32} color={colors.primary} />
+          <Ionicons
+            name={isPaid ? "information-circle-outline" : "sparkles"}
+            size={32}
+            color={colors.primary}
+          />
         </View>
 
         {/* Title */}
