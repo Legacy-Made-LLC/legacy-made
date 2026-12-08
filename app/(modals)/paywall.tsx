@@ -11,7 +11,7 @@
 
 import { useUser } from "@clerk/expo";
 import { useQueryClient } from "@tanstack/react-query";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useRef, useState } from "react";
 import { BackHandler, Platform, View } from "react-native";
@@ -343,8 +343,6 @@ export default function PaywallScreen() {
   // even when presented outside a modal (e.g. first-open).
   return (
     <View style={{ flex: 1 }}>
-      {/* No swipe-to-dismiss while a purchase or restore is in flight. */}
-      <Stack.Screen options={{ gestureEnabled: !busy }} />
       <VariantComponent
         plans={plans}
         selectedPeriod={period}

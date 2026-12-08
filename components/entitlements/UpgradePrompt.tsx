@@ -15,7 +15,14 @@ import {
 } from "@gorhom/bottom-sheet";
 import * as WebBrowser from "expo-web-browser";
 import React, { useCallback, useEffect, useRef } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  Alert,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
@@ -95,6 +102,15 @@ export function UpgradePrompt({
     if (handledVisibleRef.current) return;
     handledVisibleRef.current = true;
 
+    // A paid viewer at their own plan's limit: the paywall only sells the
+    // plan they have, so explain the limit instead. A native alert, so it
+    // shows the same from the root-level prompt and from screens.
+    if (isPaid && !hideUpgradeActionProp) {
+      Alert.alert(title, message, [{ text: "OK" }]);
+      onClose();
+      return;
+    }
+
     // For the standard upgrade path (non-shared-plan), skip the intermediary
     // sheet and go straight to the paywall. Only shared-plan viewers —
     // who can't purchase this plan themselves — still see the info sheet.
@@ -114,6 +130,10 @@ export function UpgradePrompt({
     bottomSheetModalRef.current?.present();
   }, [
     visible,
+    isPaid,
+    hideUpgradeActionProp,
+    title,
+    message,
     hideUpgradeAction,
     onUpgrade,
     rcDisabled,

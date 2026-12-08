@@ -20,6 +20,11 @@ import { isEntitlementError } from '@/lib/entitlementHelpers';
  * then Clerk can refresh the token and the request succeeds.
  */
 function shouldRetry(failureCount: number, error: Error, maxRetries: number): boolean {
+  // Plan-limit refusals, including server 403s that mutations translate into
+  // QuotaExceededError-style errors, would only be refused again.
+  if ((error as { code?: unknown }).code === 'QUOTA_EXCEEDED') {
+    return false;
+  }
   if (error instanceof ApiClientError && (error.statusCode === 401 || error.statusCode === 403)) {
     // originalError is set only when the server responded with 401/403.
     // No originalError means the client threw before the request was sent
