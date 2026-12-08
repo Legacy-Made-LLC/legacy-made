@@ -8,6 +8,7 @@ import { MutationCache, QueryClient } from '@tanstack/react-query';
 import * as Sentry from '@sentry/react-native';
 
 import { ApiClientError } from '@/api/errors';
+import { isEntitlementError } from '@/lib/entitlementHelpers';
 
 /**
  * Skip retries for server-confirmed 401/403 errors — these indicate real auth
@@ -66,7 +67,12 @@ export function createQueryClient() {
             error: error.message,
           },
         });
-        Sentry.captureException(error);
+        // Plan-limit refusals (server 403 or the client-side check) are
+        // expected and handled in the UI; they aren't bugs.
+        const isPlanLimit =
+          isEntitlementError(error) ||
+          (error as { code?: unknown }).code === 'QUOTA_EXCEEDED';
+        if (!isPlanLimit) Sentry.captureException(error);
       },
     }),
     defaultOptions: {

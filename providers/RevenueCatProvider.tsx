@@ -82,9 +82,11 @@ const RevenueCatContext = createContext<RevenueCatContextValue | null>(null);
 function getApiKey(): string | undefined {
   const extra = Constants.expoConfig?.extra;
   // Development variant with a Test Store key: use it on every platform.
-  // app.config.ts leaves it out of production builds.
+  // app.config.ts leaves it out of production builds, and __DEV__ keeps it
+  // out of any other release build (a preview, say): the RC SDK crashes a
+  // release build that carries a test key.
   const testStoreKey = extra?.rcTestStoreApiKey as string | undefined;
-  if (testStoreKey) return testStoreKey;
+  if (testStoreKey && __DEV__) return testStoreKey;
   if (Platform.OS === "ios") {
     return extra?.rcIosApiKey as string | undefined;
   }
