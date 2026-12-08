@@ -116,6 +116,10 @@ export default function PaywallWelcomeScreen() {
     limitPhrase("storage_mb", pro.storage_mb, "secure storage"),
   ];
 
+  // Hold the screen until its wording is known. Mounting the badge and card
+  // first made both jump down when the headline arrived mid-entrance.
+  if (!copy) return <View style={styles.container} />;
+
   return (
     <View
       style={[
@@ -135,18 +139,16 @@ export default function PaywallWelcomeScreen() {
           <Ionicons name="checkmark" size={36} color={PAYWALL_COLORS.white} />
         </Animated.View>
 
-        {copy && (
-          <Animated.View entering={FadeInDown.duration(400).delay(250)}>
-            <Text style={styles.eyebrow}>{copy.eyebrow}</Text>
-            <EmphasisText
-              text={copy.headline}
-              style={styles.title}
-              emphasisStyle={styles.titleAccent}
-              accessibilityRole="header"
-            />
-            <Text style={styles.lede}>{copy.body}</Text>
-          </Animated.View>
-        )}
+        <Animated.View entering={FadeInDown.duration(400).delay(250)}>
+          <Text style={styles.eyebrow}>{copy.eyebrow}</Text>
+          <EmphasisText
+            text={copy.headline}
+            style={styles.title}
+            emphasisStyle={styles.titleAccent}
+            accessibilityRole="header"
+          />
+          <Text style={styles.lede}>{copy.body}</Text>
+        </Animated.View>
 
         <Animated.View
           entering={FadeIn.duration(400).delay(450)}
@@ -168,7 +170,17 @@ export default function PaywallWelcomeScreen() {
         </Animated.View>
 
         <Animated.View entering={FadeIn.duration(400).delay(600)}>
-          {planLine && <Text style={styles.planLine}>{planLine}</Text>}
+          {/* Its line is kept while the renewal date loads, so it can't shift
+              the screen when it arrives. */}
+          <Text
+            style={styles.planLine}
+            accessibilityElementsHidden={!planLine}
+            importantForAccessibility={
+              planLine ? "auto" : "no-hide-descendants"
+            }
+          >
+            {planLine ?? " "}
+          </Text>
           <Text style={styles.manage}>{MANAGE_NOTE}</Text>
         </Animated.View>
       </ScrollView>
