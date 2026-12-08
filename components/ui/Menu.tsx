@@ -1,22 +1,20 @@
 import type { QuotaFeature } from "@/api/types";
-import { useApi } from "@/api/useApi";
 import { QuotaIndicator, TierBadge } from "@/components/entitlements";
 import { EXTERNAL_LINKS } from "@/constants/links";
 import { colors, spacing, typography } from "@/constants/theme";
-import { useKeyValue } from "@/contexts/KeyValueContext";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import {
-  endPushRegistration,
-  PUSH_TOKEN_STORAGE_KEY,
-  resumePushRegistration,
-} from "@/hooks/usePushNotifications";
+  isOfflineForSignOut,
+  SIGN_OUT_OFFLINE_MESSAGE,
+  useIsOfflineForSignOut,
+  useSignOut,
+} from "@/hooks/useSignOut";
 import { logger } from "@/lib/logger";
 import { formatStorageMB } from "@/lib/quota";
 import { useRevenueCat } from "@/providers/RevenueCatProvider";
-import { useAuth, useUser } from "@clerk/expo";
+import { useUser } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
-import { useQueryClient } from "@tanstack/react-query";
 import Constants from "expo-constants";
 import * as FileSystem from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
@@ -157,16 +155,33 @@ function MenuItem({ label, onPress, icon, isExternal }: MenuItemProps) {
   );
 }
 
+const SIGN_OUT_FAILED_MESSAGE = "Couldn't log out. Please try again.";
+
+/** Log Out's icon, replaced by a spinner while signing out. */
+function SignOutIcon({ signingOut }: { signingOut: boolean }) {
+  return signingOut ? (
+    <ActivityIndicator size="small" color={colors.error} />
+  ) : (
+    <Ionicons name="log-out-outline" size={20} color={colors.error} />
+  );
+}
+
 // Account View Component
 function AccountView({
   onBack,
   onClose,
   onSignOut,
+  signingOut,
+  signOutNotice,
   bottomInset,
 }: {
   onBack: () => void;
   onClose: () => void;
   onSignOut: () => void;
+  /** True while a sign-out runs: Log Out shows a spinner and ignores taps */
+  signingOut: boolean;
+  /** Shown under Log Out when sign-out didn't happen (offline or failed) */
+  signOutNotice: string | null;
   bottomInset: number;
 }) {
   const { user } = useUser();
@@ -625,14 +640,23 @@ function AccountView({
       >
         <Pressable
           onPress={onSignOut}
+          disabled={signingOut}
+          accessibilityRole="button"
+          accessibilityLabel={signingOut ? "Logging out" : "Log Out"}
+          accessibilityState={{ busy: signingOut, disabled: signingOut }}
           style={({ pressed }) => [
             styles.signOutButton,
             pressed && styles.signOutButtonPressed,
           ]}
         >
-          <Ionicons name="log-out-outline" size={20} color={colors.error} />
+          <SignOutIcon signingOut={signingOut} />
           <Text style={styles.signOutText}>Log Out</Text>
         </Pressable>
+        {signOutNotice && (
+          <Text style={styles.signOutNotice} accessibilityLiveRegion="polite">
+            {signOutNotice}
+          </Text>
+        )}
         <Pressable
           onPress={() =>
             WebBrowser.openBrowserAsync(
@@ -660,11 +684,8 @@ function AccountView({
 // Main Menu Component
 export function Menu({ visible, onClose }: MenuProps) {
   const insets = useSafeAreaInsets();
-  const { signOut, sessionId } = useAuth();
-  const { userStorage } = useKeyValue();
-  const queryClient = useQueryClient();
+  const signOutAndCleanUp = useSignOut();
   const router = useRouter();
-  const { pushTokens } = useApi();
   const [modalVisible, setModalVisible] = useState(false);
   const [currentView, setCurrentView] = useState<MenuView>("main");
   const [buildInfoVisible, setBuildInfoVisible] = useState(false);
@@ -700,30 +721,36 @@ export function Menu({ visible, onClose }: MenuProps) {
     },
   ];
 
-  const handleSignOut = async () => {
-    onClose();
-    try {
-      // Best-effort: unregister push token before clearing auth. End this
-      // session's registration first so an in-flight one can't land after
-      // the unregister.
-      try {
-        await endPushRegistration(sessionId);
-        const token = userStorage.getString(PUSH_TOKEN_STORAGE_KEY);
-        if (token) {
-          await pushTokens.unregister(token);
-          userStorage.remove(PUSH_TOKEN_STORAGE_KEY);
-        }
-      } catch (tokenErr) {
-        logger.error("Push token cleanup failed", tokenErr);
-      }
+  // The menu stays open while signing out, with a spinner on Log Out. Once
+  // signed out, the signed-in layout (and this menu with it) unmounts and the
+  // welcome screen shows.
+  // - Offline, sign-out is refused (see useSignOut): the notice shows only
+  //   while still offline.
+  // - If Clerk's sign-out fails, say so and let the person try again.
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutRefused, setSignOutRefused] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  const isOffline = useIsOfflineForSignOut();
+  const signOutNotice =
+    signOutRefused && isOffline
+      ? SIGN_OUT_OFFLINE_MESSAGE
+      : signOutFailed
+        ? SIGN_OUT_FAILED_MESSAGE
+        : null;
 
-      queryClient.clear();
-      await signOut();
-    } catch (err) {
-      logger.error("Sign-out failed", err);
-      // Still signed in: let this session register its token again
-      resumePushRegistration(sessionId);
+  const handleSignOut = async () => {
+    setSignOutFailed(false);
+    if (isOfflineForSignOut()) {
+      setSignOutRefused(true);
+      return;
     }
+    setSignOutRefused(false);
+    setSigningOut(true);
+    const result = await signOutAndCleanUp();
+    if (result === "signed_out") return;
+    setSigningOut(false);
+    setSignOutRefused(result === "offline");
+    setSignOutFailed(result === "failed");
   };
 
   const handleNavigation = (route: string) => {
@@ -890,16 +917,19 @@ export function Menu({ visible, onClose }: MenuProps) {
               >
                 <Pressable
                   onPress={handleSignOut}
+                  disabled={signingOut}
+                  accessibilityRole="button"
+                  accessibilityLabel={signingOut ? "Logging out" : "Log Out"}
+                  accessibilityState={{
+                    busy: signingOut,
+                    disabled: signingOut,
+                  }}
                   style={({ pressed }) => [
                     styles.mainSignOutButton,
                     pressed && styles.mainSignOutButtonPressed,
                   ]}
                 >
-                  <Ionicons
-                    name="log-out-outline"
-                    size={20}
-                    color={colors.error}
-                  />
+                  <SignOutIcon signingOut={signingOut} />
                   <Text style={styles.mainSignOutText}>Log Out</Text>
                 </Pressable>
                 <Pressable
@@ -918,6 +948,14 @@ export function Menu({ visible, onClose }: MenuProps) {
                     color={colors.textTertiary}
                   />
                 </Pressable>
+                {signOutNotice && (
+                  <Text
+                    style={[styles.signOutNotice, styles.mainSignOutNotice]}
+                    accessibilityLiveRegion="polite"
+                  >
+                    {signOutNotice}
+                  </Text>
+                )}
               </View>
             </View>
 
@@ -930,6 +968,8 @@ export function Menu({ visible, onClose }: MenuProps) {
                 onBack={navigateToMain}
                 onClose={onClose}
                 onSignOut={handleSignOut}
+                signingOut={signingOut}
+                signOutNotice={signOutNotice}
                 bottomInset={insets.bottom}
               />
             </View>
@@ -1245,6 +1285,7 @@ const styles = StyleSheet.create({
   // Main Menu Footer — Log Out + version on a single compact row
   mainMenuFooter: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: spacing.lg,
@@ -1259,6 +1300,10 @@ const styles = StyleSheet.create({
   },
   mainSignOutButtonPressed: {
     opacity: 0.7,
+  },
+  // Wraps onto its own line under the Log Out + version row
+  mainSignOutNotice: {
+    width: "100%",
   },
   mainSignOutText: {
     fontSize: typography.sizes.body,
@@ -1406,6 +1451,12 @@ const styles = StyleSheet.create({
     fontFamily: typography.fontFamily.medium,
     color: colors.error,
     marginLeft: spacing.sm,
+  },
+  signOutNotice: {
+    fontSize: typography.sizes.bodySmall,
+    fontFamily: typography.fontFamily.regular,
+    color: colors.error,
+    marginTop: spacing.xs,
   },
   deleteAccountLink: {
     flexDirection: "row",

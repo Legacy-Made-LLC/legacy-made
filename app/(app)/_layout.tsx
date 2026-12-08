@@ -29,6 +29,7 @@ import { ReminderEnablePrompt } from "@/components/notifications/ReminderEnableP
 import { useAutoMigration } from "@/hooks/useAutoMigration";
 import { usePendingInvitation } from "@/hooks/usePendingInvitation";
 import { usePreferences } from "@/hooks/queries/usePreferencesQuery";
+import { useNotificationListeners } from "@/hooks/useNotificationListeners";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useReminderPrompt } from "@/hooks/useReminderPrompt";
 import { useSharedPlanStatusPolling } from "@/hooks/useSharedPlanStatusPolling";
@@ -148,6 +149,7 @@ const AppContent = React.memo(function AppContent() {
 
   // Initialize push notification listeners and auto-register token
   usePushNotifications();
+  useNotificationListeners();
 
   // Sync device timezone with backend once per app launch (fire-and-forget)
   const { preferences: preferencesService } = useApi();
