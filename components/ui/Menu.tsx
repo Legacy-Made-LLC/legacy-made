@@ -4,7 +4,12 @@ import { EXTERNAL_LINKS } from "@/constants/links";
 import { colors, spacing, typography } from "@/constants/theme";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { useUpgradePrompt } from "@/data/UpgradePromptContext";
-import { useSignOut } from "@/hooks/useSignOut";
+import {
+  isOfflineForSignOut,
+  SIGN_OUT_OFFLINE_MESSAGE,
+  useIsOfflineForSignOut,
+  useSignOut,
+} from "@/hooks/useSignOut";
 import { logger } from "@/lib/logger";
 import { formatStorageMB } from "@/lib/quota";
 import { useRevenueCat } from "@/providers/RevenueCatProvider";
@@ -155,11 +160,14 @@ function AccountView({
   onBack,
   onClose,
   onSignOut,
+  signOutNotice,
   bottomInset,
 }: {
   onBack: () => void;
   onClose: () => void;
   onSignOut: () => void;
+  /** Shown under Log Out when sign-out was refused (e.g. offline) */
+  signOutNotice: string | null;
   bottomInset: number;
 }) {
   const { user } = useUser();
@@ -626,6 +634,11 @@ function AccountView({
           <Ionicons name="log-out-outline" size={20} color={colors.error} />
           <Text style={styles.signOutText}>Log Out</Text>
         </Pressable>
+        {signOutNotice && (
+          <Text style={styles.signOutNotice} accessibilityLiveRegion="polite">
+            {signOutNotice}
+          </Text>
+        )}
         <Pressable
           onPress={() =>
             WebBrowser.openBrowserAsync(
@@ -690,7 +703,19 @@ export function Menu({ visible, onClose }: MenuProps) {
     },
   ];
 
+  // Offline, sign-out is refused (see useSignOut): say so next to Log Out and
+  // keep the menu open. The notice only shows while still offline.
+  const [signOutRefused, setSignOutRefused] = useState(false);
+  const isOffline = useIsOfflineForSignOut();
+  const signOutNotice =
+    signOutRefused && isOffline ? SIGN_OUT_OFFLINE_MESSAGE : null;
+
   const handleSignOut = async () => {
+    if (isOfflineForSignOut()) {
+      setSignOutRefused(true);
+      return;
+    }
+    setSignOutRefused(false);
     onClose();
     await signOutAndCleanUp();
   };
@@ -887,6 +912,14 @@ export function Menu({ visible, onClose }: MenuProps) {
                     color={colors.textTertiary}
                   />
                 </Pressable>
+                {signOutNotice && (
+                  <Text
+                    style={[styles.signOutNotice, styles.mainSignOutNotice]}
+                    accessibilityLiveRegion="polite"
+                  >
+                    {signOutNotice}
+                  </Text>
+                )}
               </View>
             </View>
 
@@ -899,6 +932,7 @@ export function Menu({ visible, onClose }: MenuProps) {
                 onBack={navigateToMain}
                 onClose={onClose}
                 onSignOut={handleSignOut}
+                signOutNotice={signOutNotice}
                 bottomInset={insets.bottom}
               />
             </View>
@@ -1214,6 +1248,7 @@ const styles = StyleSheet.create({
   // Main Menu Footer — Log Out + version on a single compact row
   mainMenuFooter: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: spacing.lg,
@@ -1228,6 +1263,10 @@ const styles = StyleSheet.create({
   },
   mainSignOutButtonPressed: {
     opacity: 0.7,
+  },
+  // Wraps onto its own line under the Log Out + version row
+  mainSignOutNotice: {
+    width: "100%",
   },
   mainSignOutText: {
     fontSize: typography.sizes.body,
@@ -1375,6 +1414,12 @@ const styles = StyleSheet.create({
     fontFamily: typography.fontFamily.medium,
     color: colors.error,
     marginLeft: spacing.sm,
+  },
+  signOutNotice: {
+    fontSize: typography.sizes.bodySmall,
+    fontFamily: typography.fontFamily.regular,
+    color: colors.error,
+    marginTop: spacing.xs,
   },
   deleteAccountLink: {
     flexDirection: "row",
