@@ -11,7 +11,12 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Purchases from "react-native-purchases";
-import Animated, { FadeIn, FadeInDown, ZoomIn } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeInDown,
+  Keyframe,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EmphasisText } from "@/components/paywall/shared/EmphasisText";
@@ -30,6 +35,22 @@ import {
 } from "@/lib/paywall";
 import { resolvePaywallOffering } from "@/lib/paywallOffering";
 import { RC_ENTITLEMENT_INDIVIDUAL } from "@/providers/RevenueCatProvider";
+
+/**
+ * The check badge fades in while growing slightly to full size. It never grows
+ * past full size: the scroll view clips anything wider than its content, and the
+ * badge sits on its left edge.
+ */
+const BADGE_ENTERING = new Keyframe({
+  0: { opacity: 0, transform: [{ scale: 0.8 }] },
+  100: {
+    opacity: 1,
+    transform: [{ scale: 1 }],
+    easing: Easing.out(Easing.cubic),
+  },
+})
+  .duration(400)
+  .delay(100);
 
 const MANAGE_NOTE = "You can manage your plan anytime from your account.";
 
@@ -120,7 +141,7 @@ export default function PaywallWelcomeScreen() {
         showsVerticalScrollIndicator={false}
       >
         <Animated.View
-          entering={ZoomIn.springify().damping(14).delay(100)}
+          entering={BADGE_ENTERING}
           style={styles.badge}
           accessible={false}
         >
