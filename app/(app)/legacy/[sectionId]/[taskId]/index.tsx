@@ -247,7 +247,15 @@ export default function LegacyTaskScreen() {
 
   // Update autoSave when existingMessage changes
   useEffect(() => {
-    if (existingMessage?.id && autoSave.recordId !== existingMessage.id) {
+    // Skip the optimistic placeholder a create adds while in flight: if the
+    // server refuses, the list rolls back and autosave must not keep the fake
+    // id (later saves would become updates of a message that doesn't exist,
+    // and the page would think the refused draft was saved). Same as wishes.
+    if (
+      existingMessage?.id &&
+      !existingMessage.id.startsWith("temp-") &&
+      autoSave.recordId !== existingMessage.id
+    ) {
       autoSave.reset(existingMessage.id);
     }
   }, [existingMessage?.id, autoSave]);
