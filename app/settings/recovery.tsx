@@ -14,7 +14,8 @@ import { EncryptionBadge } from "@/components/ui/EncryptionBadge";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
-import { useAuth, useUser } from "@clerk/expo";
+import { useSignOut } from "@/hooks/useSignOut";
+import { useUser } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -68,6 +69,35 @@ type AutoRecoveryState =
   | "failed" // Escrow recovery failed
   | "manual"; // No escrow — show manual options
 
+/** A sign-out link that shows a spinner and ignores taps while signing out. */
+function SignOutLink({
+  label,
+  signingOut,
+  onPress,
+}: {
+  label: string;
+  signingOut: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={signingOut}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={signingOut ? "Signing out" : label}
+      accessibilityState={{ busy: signingOut, disabled: signingOut }}
+      style={styles.signOutButton}
+    >
+      {signingOut ? (
+        <ActivityIndicator size="small" color={colors.primary} />
+      ) : (
+        <Text style={styles.signOutLink}>{label}</Text>
+      )}
+    </Pressable>
+  );
+}
+
 export default function RecoveryScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -76,7 +106,7 @@ export default function RecoveryScreen() {
   const { myPlanId: planId } = usePlan();
 
   const { user } = useUser();
-  const { signOut } = useAuth();
+  const signOutAndCleanUp = useSignOut();
 
   const [autoState, setAutoState] = useState<AutoRecoveryState>("checking");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -85,9 +115,14 @@ export default function RecoveryScreen() {
 
   const userEmail = user?.primaryEmailAddress?.emailAddress;
 
+  // Sign-out can take a few seconds (push token cleanup first): show progress
+  // on the link. Repeat taps reuse the running sign-out (see useSignOut).
+  const [signingOut, setSigningOut] = useState(false);
   const handleSignOut = useCallback(async () => {
-    await signOut();
-  }, [signOut]);
+    setSigningOut(true);
+    // On success this screen unmounts (the settings layout redirects)
+    if (!(await signOutAndCleanUp())) setSigningOut(false);
+  }, [signOutAndCleanUp]);
 
   const attemptEscrowRecovery = useCallback(async () => {
     setAutoState("recovering");
@@ -173,9 +208,11 @@ export default function RecoveryScreen() {
         {userEmail && (
           <View style={styles.signOutFooter}>
             <Text style={styles.signedInAs}>Signed in as {userEmail}</Text>
-            <Pressable onPress={handleSignOut} hitSlop={8}>
-              <Text style={styles.signOutLink}>Not you? Sign out</Text>
-            </Pressable>
+            <SignOutLink
+              label="Not you? Sign out"
+              signingOut={signingOut}
+              onPress={handleSignOut}
+            />
           </View>
         )}
       </View>
@@ -246,14 +283,18 @@ export default function RecoveryScreen() {
         {userEmail ? (
           <>
             <Text style={styles.signedInAs}>Signed in as {userEmail}</Text>
-            <Pressable onPress={handleSignOut} hitSlop={8}>
-              <Text style={styles.signOutLink}>Not you? Sign out</Text>
-            </Pressable>
+            <SignOutLink
+              label="Not you? Sign out"
+              signingOut={signingOut}
+              onPress={handleSignOut}
+            />
           </>
         ) : (
-          <Pressable onPress={handleSignOut} hitSlop={8}>
-            <Text style={styles.signOutLink}>Back to login</Text>
-          </Pressable>
+          <SignOutLink
+            label="Back to login"
+            signingOut={signingOut}
+            onPress={handleSignOut}
+          />
         )}
       </View>
     </ScrollView>
@@ -393,6 +434,11 @@ const styles = StyleSheet.create({
     fontFamily: "DMSans_400Regular",
     fontSize: typography.sizes.bodySmall,
     color: colors.textTertiary,
+  },
+  signOutButton: {
+    minHeight: 44,
+    paddingHorizontal: spacing.sm,
+    justifyContent: "center",
   },
   signOutLink: {
     fontFamily: "DMSans_600SemiBold",

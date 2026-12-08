@@ -5,16 +5,16 @@
  * 1. Configure the notification handler (foreground display)
  * 2. Request / check permission
  * 3. Obtain Expo push token and register with backend
- * 4. Foreground listener → show in-app toast + invalidate relevant query caches
- * 5. Tap handler → navigate based on notification type
- * 6. Persist token in AsyncStorage for sign-out cleanup
+ * 4. Persist token in AsyncStorage for sign-out cleanup
+ *
+ * Notification received/tap listeners live in useNotificationListeners,
+ * mounted once; this hook is used on several screens at once.
  */
 
 import { useAuth } from "@clerk/expo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
-import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { AppState, Platform } from "react-native";
 
@@ -22,42 +22,7 @@ import Constants from "expo-constants";
 
 import { useApi } from "@/api/useApi";
 import { useKeyValue } from "@/contexts/KeyValueContext";
-import { toast } from "@/hooks/useToast";
 import { logger } from "@/lib/logger";
-import { queryKeys } from "@/lib/queryKeys";
-
-// ── Notification data types ─────────────────────────────────────────────────
-type InvitationAcceptedData = {
-  type: "invitation_accepted";
-  planId: string;
-  dekShared: boolean;
-};
-
-type InvitationDeclinedData = {
-  type: "invitation_declined";
-  planId: string;
-};
-
-type InvitationReceivedData = {
-  type: "invitation_received";
-  planId: string;
-};
-
-type DekSharedData = {
-  type: "dek_shared";
-  planId: string;
-};
-
-type ReminderData = {
-  type: "reminder";
-};
-
-type NotificationData =
-  | InvitationAcceptedData
-  | InvitationDeclinedData
-  | InvitationReceivedData
-  | DekSharedData
-  | ReminderData;
 
 const EAS_PROJECT_ID = Constants.expoConfig?.extra?.eas?.projectId;
 
@@ -105,13 +70,18 @@ const SIGN_OUT_WAIT_MS = 3_000;
 // first failure to Sentry; log later ones at info level.
 let registrationFailureReported = false;
 
-/** Resolve with `promise`'s value, or reject after `ms` milliseconds. */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+/** Rejection from `withTimeout` when the wrapped promise took too long. */
+export class TimeoutError extends Error {
+  constructor(ms: number) {
+    super(`Timed out after ${ms} ms`);
+    this.name = "TimeoutError";
+  }
+}
+
+/** Resolve with `promise`'s value, or reject with TimeoutError after `ms`. */
+export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`Timed out after ${ms} ms`)),
-      ms,
-    );
+    const timer = setTimeout(() => reject(new TimeoutError(ms)), ms);
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -171,7 +141,6 @@ export function usePushNotifications() {
   const { isSignedIn, sessionId } = useAuth();
   const { userStorage } = useKeyValue();
   const { pushTokens } = useApi();
-  const router = useRouter();
   const queryClient = useQueryClient();
 
   const { data: permission, refetch: refetchPermissionStatus } = useQuery({
@@ -313,90 +282,6 @@ export function usePushNotifications() {
     });
     return () => subscription.remove();
   }, [refetchPermissionStatus, registerIfNeeded]);
-
-  // ── Invalidate query caches based on notification type ──────────────────
-  const invalidateCachesForNotification = useCallback(
-    (data: NotificationData) => {
-      logger.debug("Invalidating caches for push notification", {
-        type: data.type,
-      });
-
-      switch (data.type) {
-        case "invitation_accepted":
-        case "invitation_declined":
-          // Owner received update about a trusted contact — refresh the list
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.trustedContacts.all(data.planId),
-          });
-          break;
-
-        case "invitation_received":
-          // Invitee received a new invitation — refresh shared plans so it appears
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.sharedPlans.all(),
-          });
-          break;
-
-        case "dek_shared":
-          // Trusted contact now has decryption access — refresh shared plans
-          // and crypto state so the UI reflects the new access
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.sharedPlans.all(),
-          });
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.crypto.all(),
-          });
-          break;
-
-        case "reminder":
-          // Reminders are generic nudges — no cache invalidation needed
-          break;
-      }
-    },
-    [queryClient],
-  );
-
-  // ── Foreground notification listener → show toast + invalidate caches ───
-  useEffect(() => {
-    const subscription = Notifications.addNotificationReceivedListener(
-      (notification) => {
-        const { title, body, data } = notification.request.content;
-        toast.info({ title: title ?? undefined, message: body ?? undefined });
-
-        // Invalidate relevant caches if the notification has typed data
-        if (data && typeof data === "object" && "type" in data) {
-          invalidateCachesForNotification(data as NotificationData);
-        }
-      },
-    );
-
-    return () => subscription.remove();
-  }, [invalidateCachesForNotification]);
-
-  // ── Tap handler → navigate based on notification type + invalidate caches
-  useEffect(() => {
-    const subscription = Notifications.addNotificationResponseReceivedListener(
-      (response) => {
-        const data = response.notification.request.content.data;
-
-        // Invalidate caches on tap as well (covers background notifications
-        // where the foreground listener didn't fire)
-        if (data && typeof data === "object" && "type" in data) {
-          invalidateCachesForNotification(data as NotificationData);
-        }
-
-        // Route based on notification type
-        const notifData = data as NotificationData | undefined;
-        if (notifData?.type === "reminder") {
-          router.push("/(app)/(tabs)/home");
-        } else {
-          router.push("/(app)/(tabs)/family");
-        }
-      },
-    );
-
-    return () => subscription.remove();
-  }, [router, invalidateCachesForNotification]);
 
   return {
     permissionStatus,
