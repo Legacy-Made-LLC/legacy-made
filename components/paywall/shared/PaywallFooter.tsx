@@ -56,7 +56,10 @@ export function PaywallFooter({
   onOpenTerms,
   onOpenPrivacy,
 }: PaywallFooterProps) {
-  const disabled = loading || purchasing;
+  // A purchase and a restore must never run at once: both sync entitlements
+  // and navigate away when they finish.
+  const busy = purchasing || restoring;
+  const disabled = loading || busy;
 
   return (
     <View
@@ -144,13 +147,13 @@ export function PaywallFooter({
         <View style={styles.footerDot} />
         <Pressable
           onPress={onRestore}
-          disabled={restoring}
+          disabled={busy}
           hitSlop={6}
           accessibilityRole="button"
         >
           <Text
             maxFontSizeMultiplier={FOOTER_MAX_FONT_SCALE}
-            style={[styles.footerLink, restoring && styles.footerLinkDisabled]}
+            style={[styles.footerLink, busy && styles.footerLinkDisabled]}
           >
             {restoring ? "Restoring…" : "Restore Purchases"}
           </Text>

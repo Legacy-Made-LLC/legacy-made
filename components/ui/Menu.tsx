@@ -579,9 +579,16 @@ function AccountView({
               <>
                 <View style={styles.accountFieldDivider} />
                 <Pressable
-                  onPress={() =>
-                    showUpgradePrompt({ placement: "settings_upgrade" })
-                  }
+                  onPress={() => {
+                    // Close the menu Modal first, as for Manage
+                    // subscription. Presenting the paywall over it on iOS
+                    // dismisses the Modal natively while `visible` stays
+                    // true, so the menu button can't reopen it afterwards.
+                    onClose();
+                    setTimeout(() => {
+                      showUpgradePrompt({ placement: "settings_upgrade" });
+                    }, 300);
+                  }}
                   style={({ pressed }) => [
                     styles.accountField,
                     pressed && styles.upgradeFieldPressed,

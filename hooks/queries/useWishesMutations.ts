@@ -18,7 +18,11 @@ import type {
   Wish,
 } from "@/api/types";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
-import { encryptForCreate, encryptForUpdate } from "@/lib/crypto/entryEncryption";
+import {
+  decryptIfEncrypted,
+  encryptForCreate,
+  encryptForUpdate,
+} from "@/lib/crypto/entryEncryption";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
 import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
@@ -26,6 +30,7 @@ import {
   isQuotaExceededFor,
   parseEntitlementError,
 } from "@/lib/entitlementHelpers";
+import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
 
 /**
@@ -155,10 +160,12 @@ export function useCreateWish<T = Record<string, unknown>>(
           { title: data.title, notes: data.notes, metadata: data.metadata },
           crypto.activeDEK,
         );
-        return wishes.create({
-          ...baseRequest,
-          ...encrypted,
-        } as unknown as CreateWishRequest).catch(rethrowWishQuota);
+        return wishes
+          .create({
+            ...baseRequest,
+            ...encrypted,
+          } as unknown as CreateWishRequest)
+          .catch(rethrowWishQuota);
       }
 
       return wishes.create<T>(baseRequest).catch(rethrowWishQuota);
@@ -213,7 +220,9 @@ export function useCreateWish<T = Record<string, unknown>>(
     onError: (
       _err,
       _data,
-      context: { previousWishes?: Wish<T>[]; previousEntitlements?: EntitlementInfo } | undefined,
+      context:
+        | { previousWishes?: Wish<T>[]; previousEntitlements?: EntitlementInfo }
+        | undefined,
     ) => {
       if (!planId || !taskKey) return;
 
@@ -233,19 +242,43 @@ export function useCreateWish<T = Record<string, unknown>>(
         );
       }
     },
-    onSuccess: (newWish) => {
+    onSuccess: async (newWish) => {
       if (!planId || !taskKey) return;
 
-      // Replace optimistic wish (with temp ID) with real server response
-      const typedWish = newWish as Wish<T>;
-      queryClient.setQueryData<Wish<T>[]>(
-        queryKeys.wishes.byTaskKey(planId, taskKey),
-        (old) => {
-          if (!old) return [typedWish];
-          // Remove temp wish and add real one
-          return [...old.filter((w) => !w.id.startsWith("temp-")), typedWish];
-        },
-      );
+      // Replace optimistic wish (with temp ID) with the real one. The server
+      // returns encrypted fields while this cache holds decrypted wishes, so
+      // decrypt first; caching ciphertext made the form show no saved
+      // choices until a refetch. If decryption fails, refetch instead (the
+      // counts below are still updated).
+      let cachedWish: Wish<T> | null = null;
+      try {
+        cachedWish = await decryptIfEncrypted(
+          newWish as Wish<T>,
+          crypto?.activeDEK,
+        );
+      } catch (error) {
+        logger.error("Failed to decrypt created wish for cache", error);
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.wishes.byTaskKey(planId, taskKey),
+        });
+      }
+      const decryptedWish = cachedWish;
+      if (decryptedWish) {
+        queryClient.setQueryData<Wish<T>[]>(
+          queryKeys.wishes.byTaskKey(planId, taskKey),
+          (old) => {
+            if (!old) return [decryptedWish];
+            // Remove the temp wish (and any copy a refetch already added),
+            // then add the real one
+            return [
+              ...old.filter(
+                (w) => !w.id.startsWith("temp-") && w.id !== decryptedWish.id,
+              ),
+              decryptedWish,
+            ];
+          },
+        );
+      }
 
       // Update counts cache directly
       queryClient.setQueryData<Record<string, number>>(
@@ -256,7 +289,8 @@ export function useCreateWish<T = Record<string, unknown>>(
         },
       );
 
-      // Update all wishes cache (cast to base Wish type)
+      // Update all wishes cache. It holds raw server wishes (its query
+      // function doesn't decrypt), so the raw response belongs here.
       queryClient.setQueryData<Wish[]>(queryKeys.wishes.all(planId), (old) => {
         if (!old) return [newWish as Wish];
         return [
@@ -391,7 +425,11 @@ export function useUpdateWish<T = Record<string, unknown>>(
 
       return { previousWishes };
     },
-    onError: (_err, _variables, context: { previousWishes?: Wish<T>[] } | undefined) => {
+    onError: (
+      _err,
+      _variables,
+      context: { previousWishes?: Wish<T>[] } | undefined,
+    ) => {
       if (!planId || !taskKey || !context?.previousWishes) return;
 
       // Rollback on error
@@ -400,26 +438,44 @@ export function useUpdateWish<T = Record<string, unknown>>(
         context.previousWishes,
       );
     },
-    onSuccess: (updatedWish, variables) => {
+    onSuccess: async (updatedWish, variables) => {
       if (!planId || !taskKey) return;
 
-      // Update the cache with the real server response
-      const typedWish = updatedWish as Wish<T>;
+      // Update the task and single-wish caches with the server response. The
+      // server returns encrypted fields while these caches hold decrypted
+      // wishes, so decrypt first; caching ciphertext made the form show no
+      // saved choices until a refetch. If decryption fails, refetch instead.
+      let cachedWish: Wish<T>;
+      try {
+        cachedWish = await decryptIfEncrypted(
+          updatedWish as Wish<T>,
+          crypto?.activeDEK,
+        );
+      } catch (error) {
+        logger.error("Failed to decrypt updated wish for cache", error);
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.wishes.byTaskKey(planId, taskKey),
+        });
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.wishes.single(planId, variables.wishId),
+        });
+        return;
+      }
       queryClient.setQueryData<Wish<T>[]>(
         queryKeys.wishes.byTaskKey(planId, taskKey),
         (old) => {
-          if (!old) return [typedWish];
-          return old.map((w) => (w.id === variables.wishId ? typedWish : w));
+          if (!old) return [cachedWish];
+          return old.map((w) => (w.id === variables.wishId ? cachedWish : w));
         },
       );
 
-      // Update single wish cache
       queryClient.setQueryData(
         queryKeys.wishes.single(planId, variables.wishId),
-        updatedWish,
+        cachedWish,
       );
 
-      // Update all wishes cache (cast to base Wish type)
+      // Update all wishes cache. It holds raw server wishes (its query
+      // function doesn't decrypt), so the raw response belongs here.
       queryClient.setQueryData<Wish[]>(queryKeys.wishes.all(planId), (old) => {
         if (!old) return [updatedWish as Wish];
         return old.map((w) =>

@@ -19,8 +19,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       : "com.mylegacymade.legacymadedev",
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
-      NSPhotoLibraryUsageDescription: "Select a photo for your profile picture",
-      NSCameraUsageDescription: "Record video messages for your loved ones",
+      NSPhotoLibraryUsageDescription:
+        "Choose photos and videos to attach to your plan, like statements, documents, and family photos.",
+      NSCameraUsageDescription:
+        "Take photos of documents and record video messages for your loved ones.",
       NSMicrophoneUsageDescription: "Record audio with your video messages",
     },
     appleTeamId: "LQ7UL43SY2",
@@ -71,7 +73,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     [
       "expo-camera",
       {
-        cameraPermission: "Record video messages for your loved ones",
+        cameraPermission:
+          "Take photos of documents and record video messages for your loved ones.",
         microphonePermission: "Record audio with your video messages",
         recordAudioAndroid: {
           audioEncoder: "aac",
@@ -104,6 +107,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         ios: {
           deploymentTarget: "17.0",
+          // Clerk links Google Sign-In, which pulls AppCheckCore >= 11.3 (June
+          // 2026). That Swift pod imports GoogleUtilities and RecaptchaInterop,
+          // which need module maps under static linking, or pod install fails.
+          // Upstream workaround; no version pins, so CocoaPods still resolves
+          // what Google Sign-In needs. Drop once @clerk/expo 4 (which makes the
+          // Google pod opt-in) is adopted.
+          extraPods: [
+            { name: "GoogleUtilities/Environment", modular_headers: true },
+            { name: "GoogleUtilities/UserDefaults", modular_headers: true },
+            { name: "RecaptchaInterop", modular_headers: true },
+          ],
         },
         android: {
           // Optional: Additional memory optimizations
