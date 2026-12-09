@@ -31,6 +31,17 @@ import {
 import { resolvePaywallOffering } from "@/lib/paywallOffering";
 import { RC_ENTITLEMENT_INDIVIDUAL } from "@/providers/RevenueCatProvider";
 
+/**
+ * The check badge pops in: it grows from nothing, overshoots full size by about
+ * 10% once, and settles. Damping ratio 0.6 gives that single pop; Reanimated 4's
+ * stiffer default spring made the old `.damping(14)` overshoot by about 70% and
+ * keep bouncing. The scroll content's side padding leaves room for the overshoot.
+ */
+const BADGE_ENTERING = ZoomIn.springify(600).dampingRatio(0.6).delay(100);
+
+/** How long the screen waits for the offering's wording before using its own. */
+const COPY_FALLBACK_MS = 1500;
+
 const MANAGE_NOTE = "You can manage your plan anytime from your account.";
 
 /** Built-in wording; each line can be replaced by the offering's `welcome`. */
@@ -53,9 +64,15 @@ export default function PaywallWelcomeScreen() {
   // before an override replaces them.
   const [copy, setCopy] = useState<Required<WelcomeCopy> | null>(null);
 
-  // The offering the person bought from may reword this screen.
+  // The offering the person bought from may reword this screen. The screen
+  // stays empty until the wording is known, so a slow lookup falls back to the
+  // built-in wording after a moment; whichever arrives first is kept.
   useEffect(() => {
     let cancelled = false;
+    const fallback = setTimeout(
+      () => setCopy((current) => current ?? DEFAULT_WELCOME),
+      COPY_FALLBACK_MS,
+    );
     resolvePaywallOffering(placement || undefined)
       .then((offering) => parsePaywallCopy(offering?.metadata).welcome)
       .catch((err) => {
@@ -63,10 +80,13 @@ export default function PaywallWelcomeScreen() {
         return undefined;
       })
       .then((welcome) => {
-        if (!cancelled) setCopy({ ...DEFAULT_WELCOME, ...welcome });
+        if (cancelled) return;
+        clearTimeout(fallback);
+        setCopy((current) => current ?? { ...DEFAULT_WELCOME, ...welcome });
       });
     return () => {
       cancelled = true;
+      clearTimeout(fallback);
     };
   }, [placement]);
 
@@ -108,6 +128,10 @@ export default function PaywallWelcomeScreen() {
     limitPhrase("storage_mb", pro.storage_mb, "secure storage"),
   ];
 
+  // Hold the screen until its wording is known. Mounting the badge and card
+  // first made both jump down when the headline arrived mid-entrance.
+  if (!copy) return <View style={styles.container} />;
+
   return (
     <View
       style={[
@@ -120,25 +144,23 @@ export default function PaywallWelcomeScreen() {
         showsVerticalScrollIndicator={false}
       >
         <Animated.View
-          entering={ZoomIn.springify().damping(14).delay(100)}
+          entering={BADGE_ENTERING}
           style={styles.badge}
           accessible={false}
         >
           <Ionicons name="checkmark" size={36} color={PAYWALL_COLORS.white} />
         </Animated.View>
 
-        {copy && (
-          <Animated.View entering={FadeInDown.duration(400).delay(250)}>
-            <Text style={styles.eyebrow}>{copy.eyebrow}</Text>
-            <EmphasisText
-              text={copy.headline}
-              style={styles.title}
-              emphasisStyle={styles.titleAccent}
-              accessibilityRole="header"
-            />
-            <Text style={styles.lede}>{copy.body}</Text>
-          </Animated.View>
-        )}
+        <Animated.View entering={FadeInDown.duration(400).delay(250)}>
+          <Text style={styles.eyebrow}>{copy.eyebrow}</Text>
+          <EmphasisText
+            text={copy.headline}
+            style={styles.title}
+            emphasisStyle={styles.titleAccent}
+            accessibilityRole="header"
+          />
+          <Text style={styles.lede}>{copy.body}</Text>
+        </Animated.View>
 
         <Animated.View
           entering={FadeIn.duration(400).delay(450)}
@@ -160,12 +182,25 @@ export default function PaywallWelcomeScreen() {
         </Animated.View>
 
         <Animated.View entering={FadeIn.duration(400).delay(600)}>
-          {planLine && <Text style={styles.planLine}>{planLine}</Text>}
+          {/* Its line is kept while the renewal date loads, so it can't shift
+              the screen when it arrives. */}
+          <Text
+            style={styles.planLine}
+            accessibilityElementsHidden={!planLine}
+            importantForAccessibility={
+              planLine ? "auto" : "no-hide-descendants"
+            }
+          >
+            {planLine ?? " "}
+          </Text>
           <Text style={styles.manage}>{MANAGE_NOTE}</Text>
         </Animated.View>
       </ScrollView>
 
-      <Animated.View entering={FadeIn.duration(400).delay(700)}>
+      <Animated.View
+        entering={FadeIn.duration(400).delay(700)}
+        style={styles.footer}
+      >
         <Pressable
           onPress={handleContinue}
           accessibilityRole="button"
@@ -182,12 +217,17 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: PAYWALL_COLORS.bg,
-    paddingHorizontal: 24,
   },
+  // Side padding lives inside the scroll view (not on the container) so the
+  // badge's pop isn't clipped at the scroll view's edge.
   scroll: {
     flexGrow: 1,
     justifyContent: "center",
+    paddingHorizontal: 24,
     paddingVertical: 32,
+  },
+  footer: {
+    paddingHorizontal: 24,
   },
   badge: {
     width: 72,
