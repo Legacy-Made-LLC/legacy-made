@@ -37,7 +37,7 @@ import { RC_ENTITLEMENT_INDIVIDUAL } from "@/providers/RevenueCatProvider";
  * stiffer default spring made the old `.damping(14)` overshoot by about 70% and
  * keep bouncing. The scroll content's side padding leaves room for the overshoot.
  */
-const BADGE_ENTERING = ZoomIn.springify(500).dampingRatio(0.6).delay(100);
+const BADGE_ENTERING = ZoomIn.springify(600).dampingRatio(0.6).delay(100);
 
 const MANAGE_NOTE = "You can manage your plan anytime from your account.";
 
