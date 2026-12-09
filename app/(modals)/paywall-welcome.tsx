@@ -39,6 +39,9 @@ import { RC_ENTITLEMENT_INDIVIDUAL } from "@/providers/RevenueCatProvider";
  */
 const BADGE_ENTERING = ZoomIn.springify(600).dampingRatio(0.6).delay(100);
 
+/** How long the screen waits for the offering's wording before using its own. */
+const COPY_FALLBACK_MS = 1500;
+
 const MANAGE_NOTE = "You can manage your plan anytime from your account.";
 
 /** Built-in wording; each line can be replaced by the offering's `welcome`. */
@@ -61,9 +64,15 @@ export default function PaywallWelcomeScreen() {
   // before an override replaces them.
   const [copy, setCopy] = useState<Required<WelcomeCopy> | null>(null);
 
-  // The offering the person bought from may reword this screen.
+  // The offering the person bought from may reword this screen. The screen
+  // stays empty until the wording is known, so a slow lookup falls back to the
+  // built-in wording after a moment; whichever arrives first is kept.
   useEffect(() => {
     let cancelled = false;
+    const fallback = setTimeout(
+      () => setCopy((current) => current ?? DEFAULT_WELCOME),
+      COPY_FALLBACK_MS,
+    );
     resolvePaywallOffering(placement || undefined)
       .then((offering) => parsePaywallCopy(offering?.metadata).welcome)
       .catch((err) => {
@@ -71,10 +80,13 @@ export default function PaywallWelcomeScreen() {
         return undefined;
       })
       .then((welcome) => {
-        if (!cancelled) setCopy({ ...DEFAULT_WELCOME, ...welcome });
+        if (cancelled) return;
+        clearTimeout(fallback);
+        setCopy((current) => current ?? { ...DEFAULT_WELCOME, ...welcome });
       });
     return () => {
       cancelled = true;
+      clearTimeout(fallback);
     };
   }, [placement]);
 
