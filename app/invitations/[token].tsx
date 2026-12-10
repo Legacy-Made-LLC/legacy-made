@@ -44,7 +44,7 @@ import {
   useSharedPlansQuery,
 } from "@/hooks/queries";
 import { PENDING_INVITATION_TOKEN_KEY } from "@/hooks/usePendingInvitation";
-import { usePlanSwitching } from "@/hooks/usePlanSwitching";
+import { usePlanSwitching, useShowTab } from "@/hooks/usePlanSwitching";
 import { toast } from "@/hooks/useToast";
 import { logger } from "@/lib/logger";
 
@@ -77,6 +77,31 @@ const ACCESS_LEVEL_INFO: Record<
   },
 };
 
+/**
+ * Log why accepting or declining an invitation failed.
+ *
+ * A 4xx answer is the API saying no for a reason this screen can't change
+ * (the invitation expired, was already used, or was withdrawn). That is
+ * expected, so it is logged without raising an issue. Anything else is an
+ * error.
+ * @param action what the person was doing
+ * @param error what the request rejected with
+ */
+function logInvitationFailure(action: "accept" | "decline", error: unknown) {
+  if (
+    error instanceof ApiClientError &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500
+  ) {
+    logger.info(`Invitation ${action} was refused`, {
+      statusCode: error.statusCode,
+      message: error.message,
+    });
+    return;
+  }
+  logger.error(`Couldn't ${action} the invitation`, error);
+}
+
 type ScreenState =
   | { kind: "loading" }
   | { kind: "loaded"; invitation: InvitationDetails }
@@ -100,6 +125,7 @@ export default function InvitationScreen() {
   const declineMutation = useDeclineAccessInvitation();
   const { data: sharedPlans } = useSharedPlansQuery();
   const { switchToSharedPlan } = usePlanSwitching();
+  const showTab = useShowTab();
 
   const [state, setState] = useState<ScreenState>({ kind: "loading" });
 
@@ -191,7 +217,7 @@ export default function InvitationScreen() {
       setState({ kind: "done", outcome: "accepted", invitation: inv });
       toast.success({ title: "Invitation accepted" });
     } catch (err) {
-      logger.error("Couldn't accept the invitation", err);
+      logInvitationFailure("accept", err);
       const message =
         err instanceof ApiClientError
           ? err.message
@@ -216,7 +242,7 @@ export default function InvitationScreen() {
               await declineMutation.mutateAsync(token);
               setState({ kind: "done", outcome: "declined" });
             } catch (err) {
-              logger.error("Couldn't decline the invitation", err);
+              logInvitationFailure("decline", err);
               const message =
                 err instanceof ApiClientError
                   ? err.message
@@ -231,7 +257,11 @@ export default function InvitationScreen() {
 
   const handleGoHome = () => {
     if (isSignedIn) {
-      router.replace("/(app)/(tabs)/home");
+      // Not a link: with this screen in front a link is resolved against the
+      // root stack, which can leave a second copy of the signed-in app or of
+      // the tabs under it. showTab closes this screen and whatever is open
+      // over the tabs.
+      showTab("/(app)/(tabs)/home");
     } else {
       // Leaving for the sign-in screens without accepting anything.
       // Whatever an earlier trip through onboarding or an earlier invitation
@@ -253,15 +283,13 @@ export default function InvitationScreen() {
       (sp) => sp.planId === state.invitation!.planId,
     );
     if (plan) {
-      // Dismiss the modal first, then switch plans.
-      // switchToSharedPlan uses router.push, which would layer on top of
-      // this modal. By dismissing first we return to the (app) stack.
-      router.dismiss();
+      // Opens the plan on the Home tab. That closes this screen too, whether
+      // or not the signed-in app is under it (see useShowTab).
       switchToSharedPlan(plan);
     } else {
-      // Plan data hasn't loaded yet — dismiss modal and go to the Plans tab
-      router.dismiss();
-      router.replace("/(app)/(tabs)/plans");
+      // The shared plans haven't loaded yet: show the Plans tab, where the
+      // plan appears once they have.
+      showTab("/(app)/(tabs)/plans");
     }
   };
 

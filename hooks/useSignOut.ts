@@ -13,7 +13,9 @@
  * 2. Unregister this device's push token on the server, so it stops getting
  *    the signed-out account's notifications. Best-effort: waits at most 5 s,
  *    and a failure is logged and sign-out continues.
- * 3. Clear cached server data and sign out of Clerk.
+ * 3. Clear cached server data and sign out of Clerk. QueryProvider clears
+ *    the cache again once the session has ended; that second clear is the
+ *    one that also covers a session that ends without this hook.
  * 4. Drop onboarding answers that are still waiting (the first plan to
  *    create, the contact to add), so they can't apply to whoever signs in
  *    on this device next.

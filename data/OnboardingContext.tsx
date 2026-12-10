@@ -17,6 +17,7 @@ import {
   PENDING_PLAN_INTENT_KEY,
   serializePlanIntent,
 } from "@/lib/planIntent";
+import { signedInUserChange } from "@/lib/signedInUser";
 
 const ONBOARDING_COMPLETE_KEY = "legacy_made_onboarding_complete";
 
@@ -77,6 +78,14 @@ interface OnboardingContextType {
   pendingPlanIntent: PlanIntent | null;
   setPendingPlanIntent: (intent: PlanIntent | null) => void;
   clearPendingPlanIntent: () => void;
+  /**
+   * Call when a plan was created some other way than from the onboarding
+   * answer. While that answer is still waiting, it and the pending contact
+   * are dropped: the contact belongs on the plan onboarding asked for.
+   * Does nothing once the answer has been used or dropped, so a contact
+   * still on its way to the onboarding plan is left alone.
+   */
+  dropUnusedPlanAnswers: () => void;
 
   // "What brought you here?" and "About them" state
   planningFor: PlanningFor | null;
@@ -155,8 +164,7 @@ function SignedInUserWatcher({
     const currentUserId = userId ?? null;
     lastUserId.current = currentUserId;
 
-    const hadSignedInUser = typeof previousUserId === "string";
-    if (hadSignedInUser && previousUserId !== currentUserId) {
+    if (signedInUserChange(previousUserId, currentUserId) !== "none") {
       onUserReplaced();
     }
   }, [isLoaded, userId, onUserReplaced]);
@@ -182,9 +190,13 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
       }
     });
 
+  // The answer as it stands right now, for code that runs outside a render.
+  const pendingPlanIntentRef = useRef(pendingPlanIntent);
+
   // Keeps device storage in step with the answer held in memory.
   const setPendingPlanIntent = useCallback(
     (intent: PlanIntent | null) => {
+      pendingPlanIntentRef.current = intent;
       setPendingPlanIntentState(intent);
       try {
         if (intent) {
@@ -253,6 +265,13 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
     setPendingPlanIntent(null);
   }, [setPendingPlanIntent]);
 
+  const dropUnusedPlanAnswers = useCallback(() => {
+    if (!pendingPlanIntentRef.current) return;
+    logger.info("Plan created another way: dropping the onboarding answers");
+    setPendingPlanIntent(null);
+    setPendingContact(null);
+  }, [setPendingPlanIntent]);
+
   // The pending answers belong to whoever was about to sign up. They are
   // dropped when the signed-in user is replaced, so one account's answers
   // can't become another account's plan or contact. useSignOut clears them
@@ -297,6 +316,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         pendingPlanIntent,
         setPendingPlanIntent,
         clearPendingPlanIntent,
+        dropUnusedPlanAnswers,
         planningFor,
         setPlanningFor,
         subjectFirstName,

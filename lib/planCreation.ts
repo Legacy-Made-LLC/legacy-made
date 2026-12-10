@@ -93,3 +93,60 @@ export function findCreatedPlan({
     plan.createdAt > newest.createdAt ? plan : newest,
   );
 }
+
+/** A request for a plan that failed, kept so a later step can check for it. */
+export interface FailedPlanCreate {
+  /** What the request rejected with */
+  error: unknown;
+  /** The plan that was asked for */
+  requested: NewPlanDetails;
+}
+
+/**
+ * Which failure to keep when a request for the same plan has failed again.
+ *
+ * A failure that left the outcome unknown is kept over a later one that is
+ * certain: the first request may still have made the plan (the server can
+ * finish after the owned plans were read), and a later refusal says nothing
+ * about that.
+ * @param earlier the failure kept so far, or null on the first failure
+ * @param latest the failure that just happened
+ */
+export function failureToRemember(
+  earlier: FailedPlanCreate | null,
+  latest: FailedPlanCreate,
+): FailedPlanCreate {
+  if (!earlier) return latest;
+  const earlierIsUnknown = mayHaveCreatedPlan(earlier.error, earlier.requested);
+  const latestIsUnknown = mayHaveCreatedPlan(latest.error, latest.requested);
+  return earlierIsUnknown && !latestIsUnknown ? earlier : latest;
+}
+
+/** Where an account's first plan stands after the request for it failed. */
+export type FirstPlanAfterFailure =
+  /** The account still owns no plan: asking again can't repeat a plan seen here */
+  | { kind: "none" }
+  /** The request did make the plan */
+  | { kind: "created"; plan: Plan }
+  /** The account owns a plan, but not one the request made */
+  | { kind: "other" };
+
+/**
+ * Work out where an account's first plan stands, from the plans it owns now.
+ * The account owned no plan when the request was sent.
+ * @param failure the failed request for the first plan
+ * @param ownedNow the plans the account owns now, read after the failure
+ */
+export function firstPlanAfterFailure(
+  failure: FailedPlanCreate,
+  ownedNow: readonly Plan[],
+): FirstPlanAfterFailure {
+  if (ownedNow.length === 0) return { kind: "none" };
+  const plan = findCreatedPlan({
+    error: failure.error,
+    input: failure.requested,
+    planIdsBefore: [],
+    ownedNow,
+  });
+  return plan ? { kind: "created", plan } : { kind: "other" };
+}

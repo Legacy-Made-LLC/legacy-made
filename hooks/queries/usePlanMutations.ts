@@ -12,6 +12,7 @@ import { ApiClientError } from "@/api/errors";
 import type { KeysService } from "@/api/keys";
 import type { PlansService } from "@/api/plans";
 import type { NewPlanDetails, Plan, UpdatePlanRequest } from "@/api/types";
+import { useOnboardingContext } from "@/data/OnboardingContext";
 import { storePlanDEK } from "@/lib/crypto/keys";
 import { type PlanContentApi, prepareNewPlanDEK } from "@/lib/crypto/planKeys";
 import { escrowPlanKeys } from "./useKeyBackupMutations";
@@ -21,6 +22,15 @@ import { queryKeys } from "@/lib/queryKeys";
 
 /** What the caller supplies for a new plan; the key copies are added here. */
 export type CreatePlanInput = NewPlanDetails;
+
+interface CreatePlanMutationOptions {
+  /**
+   * True only for first-plan setup, which creates the plan onboarding asked
+   * for. A plan created any other way ends what onboarding left waiting
+   * (see "Onboarding answers" on useCreatePlanMutation).
+   */
+  isOnboardingPlan?: boolean;
+}
 
 /**
  * If the user has Legacy Made recovery (escrow) turned on, put the new
@@ -97,13 +107,20 @@ async function lookForCreatedPlan(
  *   came back, or a gateway answered for it), or the server says the user's
  *   own plan exists, the owned plans are read once and a plan that matches
  *   is returned as the result.
+ * - Onboarding answers: the contact typed in onboarding belongs on the plan
+ *   onboarding asked for and no other. When a plan is created some other
+ *   way while that answer is still waiting (its request failed, and the
+ *   user used a form instead), the answer and the contact are dropped.
  *
  * Rejects with an entitlement error (QUOTA_EXCEEDED) at the plan limit.
  */
-export function useCreatePlanMutation() {
+export function useCreatePlanMutation({
+  isOnboardingPlan = false,
+}: CreatePlanMutationOptions = {}) {
   const queryClient = useQueryClient();
   const { plans, keys, entries, wishes, messages } = useApi();
   const { userId } = useAuth();
+  const { dropUnusedPlanAnswers } = useOnboardingContext();
 
   return useMutation({
     // See "Never sent twice" above. The default retries once.
@@ -112,7 +129,7 @@ export function useCreatePlanMutation() {
       if (!userId) throw new Error("Not signed in");
 
       const planIdsBefore = queryClient
-        .getQueryData<Plan[]>(queryKeys.plan.owned())
+        .getQueryData<Plan[]>(queryKeys.plan.ownedBy(userId))
         ?.map((plan) => plan.id);
 
       const prepared = await prepareNewPlanDEK(userId, keys);
@@ -161,12 +178,19 @@ export function useCreatePlanMutation() {
       return plan;
     },
     onSuccess: (plan) => {
-      queryClient.setQueryData<Plan[]>(queryKeys.plan.owned(), (owned) => {
-        if (!owned) return [plan];
-        return owned.some((ownedPlan) => ownedPlan.id === plan.id)
-          ? owned
-          : [...owned, plan];
-      });
+      // Before the list below changes, and in the same step: nothing then
+      // renders with the new plan and an onboarding answer that could claim
+      // it.
+      if (!isOnboardingPlan) dropUnusedPlanAnswers();
+      queryClient.setQueryData<Plan[]>(
+        queryKeys.plan.ownedBy(userId),
+        (owned) => {
+          if (!owned) return [plan];
+          return owned.some((ownedPlan) => ownedPlan.id === plan.id)
+            ? owned
+            : [...owned, plan];
+        },
+      );
       // Plan count is part of the user's entitlements (plan limit).
       queryClient.invalidateQueries({ queryKey: queryKeys.entitlements.all() });
       // The new plan changes which plans each backup covers.
@@ -186,6 +210,7 @@ export function useCreatePlanMutation() {
 export function useUpdatePlanMutation() {
   const queryClient = useQueryClient();
   const { plans } = useApi();
+  const { userId } = useAuth();
 
   return useMutation({
     mutationFn: ({
@@ -196,8 +221,10 @@ export function useUpdatePlanMutation() {
       data: UpdatePlanRequest;
     }): Promise<Plan> => plans.update(planId, data),
     onSuccess: (updated) => {
-      queryClient.setQueryData<Plan[]>(queryKeys.plan.owned(), (owned) =>
-        owned?.map((plan) => (plan.id === updated.id ? updated : plan)),
+      queryClient.setQueryData<Plan[]>(
+        queryKeys.plan.ownedBy(userId),
+        (owned) =>
+          owned?.map((plan) => (plan.id === updated.id ? updated : plan)),
       );
       queryClient.invalidateQueries({ queryKey: queryKeys.plan.owned() });
     },

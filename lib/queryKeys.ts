@@ -19,8 +19,12 @@ export const queryKeys = {
   plan: {
     // Everything about the user's plans (use for invalidation)
     all: () => ['plan'] as const,
-    // Plans the current user owns
+    // The owned-plans list, whoever it was fetched for (use for invalidation)
     owned: () => ['plan', 'owned'] as const,
+    // The plans one user owns. The user id is part of the key so a list
+    // fetched for one account is never read as another account's.
+    ownedBy: (userId: string | null | undefined) =>
+      ['plan', 'owned', userId ?? null] as const,
   },
   files: {
     // Files for a specific entry
