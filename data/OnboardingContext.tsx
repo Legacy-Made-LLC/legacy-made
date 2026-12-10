@@ -13,8 +13,9 @@ import type { PlanRelationship } from "@/api/types";
 import { useGlobalStorageValue, useKeyValue } from "@/contexts/KeyValueContext";
 import { logger } from "@/lib/logger";
 import {
-  parseStoredPlanIntent,
+  claimStoredPlanIntent,
   PENDING_PLAN_INTENT_KEY,
+  readStoredPlanIntent,
   serializePlanIntent,
 } from "@/lib/planIntent";
 import { signedInUserChange } from "@/lib/signedInUser";
@@ -78,6 +79,20 @@ interface OnboardingContextType {
   pendingPlanIntent: PlanIntent | null;
   setPendingPlanIntent: (intent: PlanIntent | null) => void;
   clearPendingPlanIntent: () => void;
+  /**
+   * Id of the signed-in user the pending plan answer belongs to; null while
+   * nobody has claimed it (it is given while signed out). Only that user
+   * may use the answer: see isPlanIntentUsableBy in lib/planIntent.
+   */
+  pendingPlanIntentUserId: string | null;
+  /**
+   * Call with the signed-in user before the pending plan answer is used.
+   * - Unclaimed: it becomes theirs, in memory and in device storage.
+   * - Another user's: it is dropped, with the pending contact.
+   * - Theirs already, or no answer: nothing happens.
+   * @param userId the signed-in user's id
+   */
+  claimPendingPlanIntent: (userId: string) => void;
   /**
    * Call when a plan was created some other way than from the onboarding
    * answer. While that answer is still waiting, it and the pending contact
@@ -183,27 +198,42 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
     null,
   );
   const { globalStorage } = useKeyValue();
+  // The stored answer and who it belongs to, read once when this mounts.
+  const [storedAtMount] = useState(() => {
+    try {
+      return readStoredPlanIntent(
+        globalStorage.getString(PENDING_PLAN_INTENT_KEY),
+        Date.now(),
+      );
+    } catch (error) {
+      logger.error("Couldn't read the stored onboarding answer", error);
+      return null;
+    }
+  });
   const [pendingPlanIntent, setPendingPlanIntentState] =
-    useState<PlanIntent | null>(() => {
-      try {
-        return parseStoredPlanIntent(
-          globalStorage.getString(PENDING_PLAN_INTENT_KEY),
-          Date.now(),
-        );
-      } catch (error) {
-        logger.error("Couldn't read the stored onboarding answer", error);
-        return null;
-      }
-    });
+    useState<PlanIntent | null>(storedAtMount?.intent ?? null);
+  const [pendingPlanIntentUserId, setPendingPlanIntentUserIdState] = useState<
+    string | null
+  >(storedAtMount?.userId ?? null);
 
-  // The answer as it stands right now, for code that runs outside a render.
+  // The answer and its user as they stand right now, for code that runs
+  // outside a render.
   const pendingPlanIntentRef = useRef(pendingPlanIntent);
+  const pendingPlanIntentUserIdRef = useRef(pendingPlanIntentUserId);
 
-  // Keeps device storage in step with the answer held in memory.
+  /** Record who the answer in memory belongs to; null for nobody yet. */
+  const setPendingPlanIntentUserId = useCallback((userId: string | null) => {
+    pendingPlanIntentUserIdRef.current = userId;
+    setPendingPlanIntentUserIdState(userId);
+  }, []);
+
+  // Keeps device storage in step with the answer held in memory. An answer
+  // set here is new, so nobody has claimed it.
   const setPendingPlanIntent = useCallback(
     (intent: PlanIntent | null) => {
       pendingPlanIntentRef.current = intent;
       setPendingPlanIntentState(intent);
+      setPendingPlanIntentUserId(null);
       try {
         if (intent) {
           globalStorage.set(
@@ -218,7 +248,44 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         logger.error("Couldn't store the onboarding answer", error);
       }
     },
-    [globalStorage],
+    [globalStorage, setPendingPlanIntentUserId],
+  );
+
+  const claimPendingPlanIntent = useCallback(
+    (userId: string) => {
+      if (!pendingPlanIntentRef.current) return;
+      const claimedBy = pendingPlanIntentUserIdRef.current;
+      if (claimedBy === userId) return;
+
+      // Step 1: tie the stored answer to this user. Skipped when the answer
+      // in memory is already known to be someone else's.
+      let isAnotherUsers = claimedBy !== null;
+      if (!isAnotherUsers) {
+        try {
+          const outcome = claimStoredPlanIntent(
+            globalStorage,
+            userId,
+            Date.now(),
+          );
+          isAnotherUsers = outcome === "removed";
+        } catch (error) {
+          // The claim still holds for this run of the app.
+          logger.error("Couldn't store whose onboarding answer this is", error);
+        }
+      }
+
+      // Step 2a: another user's answer. It, and the contact typed with it,
+      // are not for this account.
+      if (isAnotherUsers) {
+        logger.info("Onboarding answers were another user's: dropping them");
+        setPendingPlanIntent(null);
+        setPendingContact(null);
+        return;
+      }
+      // Step 2b: this user's from now on.
+      setPendingPlanIntentUserId(userId);
+    },
+    [globalStorage, setPendingPlanIntent, setPendingPlanIntentUserId],
   );
 
   // Read from globalStorage — this is a device-level flag, not per-user.
@@ -284,7 +351,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   // - This clears the copies held in memory, when this provider is still
   //   mounted after the change (see SignedInUserWatcher).
   // - The stored answer is dropped above this provider, for every way a
-  //   session ends (SignedInUserCacheReset). useSignOut clears both too.
+  //   session ends (SignedInUserCacheReset).
   const dropPendingAnswers = useCallback(() => {
     logger.info("Signed-in user replaced: dropping pending onboarding answers");
     setPendingPlanIntent(null);
@@ -325,6 +392,8 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         pendingPlanIntent,
         setPendingPlanIntent,
         clearPendingPlanIntent,
+        pendingPlanIntentUserId,
+        claimPendingPlanIntent,
         dropUnusedPlanAnswers,
         planningFor,
         setPlanningFor,

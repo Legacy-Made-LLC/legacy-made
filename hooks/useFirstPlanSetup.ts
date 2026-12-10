@@ -33,7 +33,7 @@ import {
   failureToRemember,
   firstPlanAfterFailure,
 } from "@/lib/planCreation";
-import { planDetailsForIntent } from "@/lib/planIntent";
+import { isPlanIntentUsableBy, planDetailsForIntent } from "@/lib/planIntent";
 import { queryKeys } from "@/lib/queryKeys";
 
 export type FirstPlanSetupStatus =
@@ -115,8 +115,13 @@ export function useFirstPlanSetup(): FirstPlanSetup {
     isLoading: isPlanLoading,
     switchToOwnedPlan,
   } = usePlan();
-  const { pendingPlanIntent, clearPendingPlanIntent, clearPendingContact } =
-    useOnboardingContext();
+  const {
+    pendingPlanIntent,
+    pendingPlanIntentUserId,
+    claimPendingPlanIntent,
+    clearPendingPlanIntent,
+    clearPendingContact,
+  } = useOnboardingContext();
   const createPlanAsync = useCreatePlanMutation({
     isOnboardingPlan: true,
   }).mutateAsync;
@@ -134,9 +139,15 @@ export function useFirstPlanSetup(): FirstPlanSetup {
   const isCreateInFlight = useRef(false);
   const deviceKeyEnsuredFor = useRef<string | null>(null);
 
+  // The onboarding answer asks for a plan only for the user it belongs to.
+  // One claimed by another account (their plan couldn't be created, and
+  // their session ended while the app was closed) asks for nothing here.
   const requestedPlan = useMemo(
-    () => planDetailsForIntent(pendingPlanIntent),
-    [pendingPlanIntent],
+    () =>
+      isPlanIntentUsableBy(pendingPlanIntentUserId, userId)
+        ? planDetailsForIntent(pendingPlanIntent)
+        : null,
+    [pendingPlanIntent, pendingPlanIntentUserId, userId],
   );
   const ownsAPlan = !isPlanLoading && ownedPlans.length > 0;
 
@@ -165,6 +176,21 @@ export function useFirstPlanSetup(): FirstPlanSetup {
         }),
     [createPlanAsync, switchToOwnedPlan, clearPendingPlanIntent],
   );
+
+  // Tie the onboarding answer to this user before it is used, or drop it
+  // when it is another user's. QueryProvider does the same for the stored
+  // answer when the session starts; this covers the copy held in memory,
+  // and an answer stored after that.
+  useEffect(() => {
+    if (!userId || !pendingPlanIntent) return;
+    if (pendingPlanIntentUserId === userId) return;
+    claimPendingPlanIntent(userId);
+  }, [
+    userId,
+    pendingPlanIntent,
+    pendingPlanIntentUserId,
+    claimPendingPlanIntent,
+  ]);
 
   // Create the plan onboarding asked for, once. The answer is kept when the
   // request fails, so a retry (now or after a restart) asks for the same

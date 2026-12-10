@@ -16,10 +16,16 @@
  * 3. Clear cached server data and sign out of Clerk. QueryProvider clears
  *    the cache again once the session has ended; that second clear is the
  *    one that also covers a session that ends without this hook.
- * 4. Drop onboarding answers that are still waiting (the first plan to
- *    create, the contact to add), so they can't apply to whoever signs in
- *    on this device next. QueryProvider drops the stored answer as well,
- *    which covers a session that ends without this hook.
+ * 4. Onboarding answers that are still waiting (the first plan to create,
+ *    the contact to add) can't apply to whoever signs in on this device
+ *    next. They are dropped the moment the session ends, by QueryProvider
+ *    (the stored answer) and OnboardingProvider (the copies in memory),
+ *    which also covers a session that ends without this hook. As a second
+ *    check, a stored answer that carries this user's id is removed here.
+ *    - Nothing else is cleared here: Clerk shows the welcome screen before
+ *      its server call answers, so by the time this step runs the next
+ *      person may have given answers of their own. Theirs carry no user id
+ *      yet, and are left alone.
  *
  * If Clerk's sign-out fails the session is still active, so its push
  * registration is resumed.
@@ -37,7 +43,6 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 
 import { useApi } from "@/api/useApi";
 import { useKeyValue } from "@/contexts/KeyValueContext";
-import { useOnboardingContext } from "@/data/OnboardingContext";
 import {
   endPushRegistration,
   PUSH_TOKEN_STORAGE_KEY,
@@ -46,6 +51,7 @@ import {
   withTimeout,
 } from "@/hooks/usePushNotifications";
 import { logger } from "@/lib/logger";
+import { dropStoredPlanIntentClaimedBy } from "@/lib/planIntent";
 
 // Sign-out shouldn't hang on a slow unregister call
 const UNREGISTER_WAIT_MS = 5_000;
@@ -76,12 +82,10 @@ export type SignOutResult = "signed_out" | "offline" | "failed";
 
 /** @returns an async function that signs out and resolves how it went. */
 export function useSignOut(): () => Promise<SignOutResult> {
-  const { signOut, sessionId } = useAuth();
-  const { userStorage } = useKeyValue();
+  const { signOut, sessionId, userId } = useAuth();
+  const { userStorage, globalStorage } = useKeyValue();
   const { pushTokens } = useApi();
   const queryClient = useQueryClient();
-  const { clearPendingPlanIntent, clearPendingContact } =
-    useOnboardingContext();
 
   const inFlight = useRef<Promise<SignOutResult> | null>(null);
 
@@ -105,23 +109,30 @@ export function useSignOut(): () => Promise<SignOutResult> {
     try {
       queryClient.clear();
       await signOut();
-      clearPendingPlanIntent();
-      clearPendingContact();
-      return "signed_out";
     } catch (err) {
       logger.error("Sign-out failed", err);
       // Still signed in: let this session register its token again
       resumePushRegistration(sessionId);
       return "failed";
     }
+
+    // Only the answer of the user who just signed out (see step 4).
+    try {
+      if (userId) {
+        dropStoredPlanIntentClaimedBy(globalStorage, userId, Date.now());
+      }
+    } catch (storageErr) {
+      logger.error("Couldn't remove the stored onboarding answer", storageErr);
+    }
+    return "signed_out";
   }, [
     sessionId,
+    userId,
     userStorage,
+    globalStorage,
     pushTokens,
     queryClient,
     signOut,
-    clearPendingPlanIntent,
-    clearPendingContact,
   ]);
 
   return useCallback(() => {
