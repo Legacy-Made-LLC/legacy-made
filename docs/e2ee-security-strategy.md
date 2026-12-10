@@ -260,10 +260,10 @@ After the pre-1.5.0 DEK is adopted, the device uploads its own `device` copy (`u
 **Backups and recovery cover plans one by one:**
 
 - Escrow (Legacy Made recovery) is set plan by plan. Each owned plan has its own switch: on means escrow holds a copy of that plan's DEK, off means it holds none.
-  - The switch is on the Legacy Made recovery screen (one row per owned plan; an account with one plan sees a single on/off) and on the plan's page. Both use `PlanRecoverySwitch` and `usePlanEscrowSwitch`. Only the plan's owner sees it; a trusted contact never does.
+  - The switch is on the Legacy Made recovery screen (one row per owned plan; an account with one plan sees a single on/off) and on the plan's page. The per-plan rows and the plan's page use `PlanRecoverySwitch` and `usePlanEscrowSwitch`; the one-plan layout of the recovery screen calls `useEnableEscrowMutation` and `useRevokeEscrowMutation` directly. A row reads a change's progress and failure from the mutation cache by plan (`mutationKeys.crypto.planEscrow`), so every mounted row for a plan agrees, also about a change paused while offline. Only the plan's owner sees it; a trusted contact never does.
   - A plan with the switch off is the owner's choice. The app never reports it as a gap, and backup status has no "not covered" list for escrow (`escrow.plans` gives each plan's setting and the date it was turned on).
-  - Turning a plan on needs its DEK, so it can only be done on a device that unlocks the plan. Turning it off needs no key, and asks for confirmation because it removes a way back in.
-  - A new plan starts with the setting of the user's own plan, or of the oldest plan the account owns when it has no own plan (`newPlanStartsWithEscrow` in `lib/escrowPlans.ts`). Best effort: a failure is logged and leaves the new plan's switch off. An account's first plan starts off.
+  - Turning a plan on needs its DEK, so it can only be done on a device that unlocks the plan. Turning it off needs no key, and asks for confirmation because it removes a way back in: the same question from a plan's switch and from the one-plan layout (`confirmTurnOffPlanRecovery`).
+  - A new plan starts with the setting of the user's own plan, or of the oldest plan the account owns when it has no own plan (`newPlanStartsWithEscrow` in `lib/escrowPlans.ts`, applied by `startNewPlanEscrow` in `lib/crypto/planEscrow.ts`). An account's first plan starts off. The default is skipped, and the plan starts off, in two cases: a plan found after a create request whose answer was lost (the app can't tell it is the plan it made a key for, so that key isn't used), and an account with no active device key (the plan is created without a DEK). Otherwise it is best effort: a failure is logged and leaves the new plan's switch off, where the owner can turn it on.
   - The API sends one security email for each plan turned on or off.
 - A recovery document wraps every plan's DEK that exists when it is made, under one set of 12 words. The words aren't kept, so a plan added later is not covered until the user makes a new document. Backup status lists the plans the document doesn't cover (`recoveryPhrase.uncoveredPlanIds`).
 - Recovery (escrow, document, device linking) restores every plan it can. Escrow recovery is offered when at least one owned plan has it on, and restores only the plans that do; a plan that stays locked brings up the recovery screen when it is opened, with the other ways to restore it. Recovery keeps the device's key pair when the server still lists it as active, so plans the device already unlocks keep working, and registers a new key pair only otherwise.
@@ -403,7 +403,7 @@ When sharing files via the iOS share sheet, encrypted files are downloaded, decr
 
 ### Option A — Legacy Made Escrow (Optional Opt-In)
 
-**Implementation:** The user's plaintext DEK is sent over TLS to the backend, where it is encrypted with AWS KMS and stored in Neon. On recovery, the backend decrypts the DEK via KMS and returns it over TLS to the new device.
+**Implementation:** The device encrypts the plan's DEK with the escrow RSA public key (RSA-OAEP, SHA-256; the public half of an asymmetric AWS KMS key, fetched from `GET /encryption/escrow/public-key`) and uploads only that ciphertext to `POST /encryption/escrow` (`escrowPlanKeys` in `lib/crypto/planEscrow.ts`). The plaintext DEK is not sent at enrollment. The backend trial-decrypts the ciphertext via KMS to confirm it can be recovered, discards the result, and stores the ciphertext in Neon. On recovery, the backend decrypts the DEK via KMS and returns the plaintext DEK over TLS to the new device.
 
 **Recovery flow (`CryptoProvider.recoverFromEscrow()`):**
 
@@ -419,9 +419,13 @@ When sharing files via the iOS share sheet, encrypted files are downloaded, decr
 
 **Recovery UI:** `app/settings/recover-escrow.tsx` — a simple screen that calls `recoverFromEscrow()` then `completeRecovery()` on success, with error handling for cases where escrow was never enabled.
 
-**Disclosure shown to user at opt-in:**
+**What the app tells the user at opt-in** (there is no separate disclosure text):
 
-> _"Enabling Legacy Made account recovery allows us to decrypt and retrieve your plan data if you lose access to all your devices. Your data is protected by industry-standard security practices and our recovery key is stored in a dedicated hardware security system. This is optional — you can use a personal backup instead."_
+- Key backup overview (`app/settings/key-backup.tsx`), on the card that leads to the setting: _"Legacy Made safeguards a backup of your key so we can help restore access if you lose your device."_
+- Account with one owned plan (`app/settings/key-backup-escrow.tsx`): _"Legacy Made can securely store a protected recovery backup."_ and, on the "Turn On Recovery" card, _"Legacy Made stores a protected recovery backup used only if you request help restoring your account."_
+- Account with several owned plans (same screen): _"Legacy Made can securely store a protected recovery backup for each plan. Choose the plans you’d like it for."_
+- A plan's page, beside its switch: _"Legacy Made can store a protected recovery backup for this plan, used only if you request help restoring access."_
+- Under both layouts of the recovery screen: _"Your recovery backup is only used if you request help restoring your account. Legacy Made will never access your information without your permission."_
 
 **UI:** `app/settings/key-backup-escrow.tsx`, and the same switch on each owned plan's page (`components/plans/PlanRecoverySwitch.tsx`)
 
@@ -751,9 +755,9 @@ The replacement uses `@scure/bip39` (audited library) with a fundamentally diffe
 
 The recovery document is generated as a branded PDF with an embedded QR code, entirely on-device via `expo-print`. The mnemonic never leaves the device.
 
-### Escrow sends plaintext DEK over TLS (not double-encrypted)
+### Escrow recovery returns the plaintext DEK over TLS
 
-The original spec described encrypting the DEK with a KMS public key client-side. The implementation sends the **plaintext DEK over TLS** to the backend, which encrypts it via KMS. This was a pragmatic simplification — the TLS channel provides transport encryption, and the KMS encryption at rest protects the stored copy. The tradeoff is that the DEK is briefly visible to the server process during the escrow operation.
+The original spec described encrypting the DEK with a KMS public key client-side, and enrollment does that: the device encrypts the DEK with the escrow RSA public key (RSA-OAEP, SHA-256) and uploads only the ciphertext (`hooks/queries/useKeyBackupMutations.ts`, `lib/crypto/planEscrow.ts`). The plaintext DEK is not sent to the backend at enrollment. The DEK is still briefly visible to the server process at two points: at enrollment the backend trial-decrypts the ciphertext via KMS to confirm it can be recovered, then discards the result; and on recovery it decrypts the DEK via KMS and returns the **plaintext DEK over TLS** to the new device (`dekPlaintext` in the `POST /encryption/recovery` response), which is not wrapped for the new device's public key. TLS protects it in transit and KMS protects the stored copy.
 
 ---
 
