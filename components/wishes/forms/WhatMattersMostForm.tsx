@@ -11,7 +11,7 @@ import type { WhatMattersMostMetadata } from "@/api/types";
 import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { TextArea } from "@/components/ui/TextArea";
 import { colors, spacing } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { whatMattersMostValues } from "@/constants/wishes";
 import { Ionicons } from "@expo/vector-icons";
 import { useForm } from "@tanstack/react-form";
@@ -32,13 +32,24 @@ const formText = {
     question: "Select anything that resonates with you:",
     context: "You can choose as many or as few as feel right.",
     notesLabel: "Anything else you'd want those closest to you to understand?",
-    notesPlaceholder: "In your own words, what does a meaningful life look like to you?",
+    notesPlaceholder:
+      "In your own words, what does a meaningful life look like to you?",
   },
   family: {
     question: "Values that resonate with them:",
     context: "They could choose as many or as few as felt right.",
-    notesLabel: "Anything else they wanted those closest to them to understand?",
-    notesPlaceholder: "In their own words, what a meaningful life looks like to them.",
+    notesLabel:
+      "Anything else they wanted those closest to them to understand?",
+    notesPlaceholder:
+      "In their own words, what a meaningful life looks like to them.",
+  },
+  caregiver: {
+    question: "Select anything that matters to {name}:",
+    context: "Choose as many or as few as fit. If you're not sure, ask {name}.",
+    notesLabel:
+      "Anything else {name} would want those closest to them to understand?",
+    notesPlaceholder:
+      "In {name's} own words, what does a meaningful life look like?",
   },
 };
 
@@ -57,20 +68,18 @@ export function WhatMattersMostForm({
 }: WishFormProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { perspective } = usePerspective();
-  const t = formText[perspective];
+  const t = usePerspectiveText(formText);
 
   // Extract initial values from initialData
   const initialMetadata = initialData?.metadata as
-    | WhatMattersMostMetadata
-    | undefined;
+    WhatMattersMostMetadata | undefined;
 
   const defaultValues = useMemo<WhatMattersMostFormValues>(
     () => ({
       selectedValues: initialMetadata?.values ?? [],
       notes: initialData?.notes ?? "",
     }),
-    [initialMetadata, initialData?.notes]
+    [initialMetadata, initialData?.notes],
   );
 
   const form = useForm({
@@ -115,7 +124,7 @@ export function WhatMattersMostForm({
         : [...currentValues, id];
       form.setFieldValue("selectedValues", newValues);
     },
-    [form]
+    [form],
   );
 
   return (
@@ -143,10 +152,7 @@ export function WhatMattersMostForm({
         />
       )}
 
-      <ReflectionPrompt
-        question={t.question}
-        context={t.context}
-      />
+      <ReflectionPrompt question={t.question} context={t.context} />
 
       <form.Field name="selectedValues">
         {(field) => (

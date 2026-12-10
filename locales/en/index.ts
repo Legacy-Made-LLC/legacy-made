@@ -5,6 +5,11 @@
  */
 
 import type { Translations } from "../types";
+import { caregiverCommon } from "./caregiver/common";
+import { caregiverLegacy } from "./caregiver/legacy";
+import { caregiverPages } from "./caregiver/pages";
+import { caregiverVault } from "./caregiver/vault";
+import { caregiverWishes } from "./caregiver/wishes";
 import { familyPastCommon } from "./family-past/common";
 import { familyPastLegacy } from "./family-past/legacy";
 import { familyPastPages } from "./family-past/pages";
@@ -30,6 +35,18 @@ export const ownerTranslations: Translations = {
   legacy: ownerLegacy,
   pages: ownerPages,
   common: ownerCommon,
+};
+
+/**
+ * Caregiver perspective translations (a plan the user manages for someone
+ * else). Strings carry {name} / {name's} tokens; see ../subjectName.ts.
+ */
+export const caregiverTranslations: Translations = {
+  vault: caregiverVault,
+  wishes: caregiverWishes,
+  legacy: caregiverLegacy,
+  pages: caregiverPages,
+  common: caregiverCommon,
 };
 
 /**

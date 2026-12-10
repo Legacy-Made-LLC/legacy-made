@@ -5,7 +5,13 @@
  * across all locale files.
  */
 
-export type Perspective = "owner" | "family";
+/**
+ * Whose plan is open, which decides the wording:
+ * - owner: the user's own plan ("you/your")
+ * - caregiver: a plan the user manages for someone else, who is named
+ * - family: a plan shared with the user ("they/their")
+ */
+export type Perspective = "owner" | "family" | "caregiver";
 export type FamilyTense = "present" | "past";
 export type Locale = "en"; // Add 'es' | 'fr' | etc. later
 

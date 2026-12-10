@@ -12,7 +12,7 @@ import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { Select } from "@/components/ui/Select";
 import { TextArea } from "@/components/ui/TextArea";
 import { colors, spacing } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { Ionicons } from "@expo/vector-icons";
 import { useForm } from "@tanstack/react-form";
 import { useNavigation } from "expo-router";
@@ -40,6 +40,14 @@ const formText = {
       "Who would they want nearby? Anyone they'd prefer not to have there?",
     notesPlaceholder:
       "Anything else about their end-of-life setting preferences...",
+  },
+  caregiver: {
+    settingLabel: "Where would {name} want to be?",
+    settingNotesPlaceholder: "What makes this setting feel right for {name}?",
+    visitorsPlaceholder:
+      "Who would {name} want nearby? Anyone they'd prefer not to have there?",
+    notesPlaceholder:
+      "Anything else about {name's} end-of-life setting preferences...",
   },
 };
 
@@ -69,12 +77,10 @@ export function EndOfLifeSettingForm({
 }: WishFormProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { perspective } = usePerspective();
-  const t = formText[perspective];
+  const t = usePerspectiveText(formText);
 
   const initialMetadata = initialData?.metadata as
-    | EndOfLifeSettingMetadata
-    | undefined;
+    EndOfLifeSettingMetadata | undefined;
 
   const defaultValues = useMemo<EndOfLifeSettingFormValues>(
     () => ({

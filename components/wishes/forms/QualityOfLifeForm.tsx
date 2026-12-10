@@ -12,7 +12,7 @@ import type { QualityOfLifeMetadata } from "@/api/types";
 import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { TextArea } from "@/components/ui/TextArea";
 import { colors, spacing } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { qualityOfLifeConditions } from "@/constants/wishes";
 import { Ionicons } from "@expo/vector-icons";
 import { useForm } from "@tanstack/react-form";
@@ -31,11 +31,17 @@ import { wishesFormStyles } from "./formStyles";
 const formText = {
   owner: {
     question: "I would not want aggressive treatment if I were...",
-    context: "Select any that feel true for you. Leave blank if you're not sure.",
+    context:
+      "Select any that feel true for you. Leave blank if you're not sure.",
   },
   family: {
     question: "They would not want aggressive treatment if they were...",
     context: "These are the conditions they selected. Left blank if unsure.",
+  },
+  caregiver: {
+    question: "{name} would not want aggressive treatment if they were...",
+    context:
+      "Select any that feel true for {name}. If you're not sure, leave this blank and ask them.",
   },
 };
 
@@ -54,19 +60,17 @@ export function QualityOfLifeForm({
 }: WishFormProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { perspective } = usePerspective();
-  const t = formText[perspective];
+  const t = usePerspectiveText(formText);
 
   const initialMetadata = initialData?.metadata as
-    | QualityOfLifeMetadata
-    | undefined;
+    QualityOfLifeMetadata | undefined;
 
   const defaultValues = useMemo<QualityOfLifeFormValues>(
     () => ({
       selectedConditions: initialMetadata?.conditions ?? [],
       notes: initialData?.notes ?? "",
     }),
-    [initialMetadata, initialData?.notes]
+    [initialMetadata, initialData?.notes],
   );
 
   const form = useForm({
@@ -111,7 +115,7 @@ export function QualityOfLifeForm({
         : [...currentValues, id];
       form.setFieldValue("selectedConditions", newValues);
     },
-    [form]
+    [form],
   );
 
   return (
@@ -139,10 +143,7 @@ export function QualityOfLifeForm({
         />
       )}
 
-      <ReflectionPrompt
-        question={t.question}
-        context={t.context}
-      />
+      <ReflectionPrompt question={t.question} context={t.context} />
 
       <form.Field name="selectedConditions">
         {(field) => (

@@ -4,12 +4,13 @@
  * Cards with tap-to-select behavior for expressing values/preferences.
  * Selected cards show "This matters to me" with checkmark.
  * Unselected cards show "Tap if this resonates" with dashed circle.
+ * Both lines follow the perspective (see cardText).
  *
  * Unique to the Wishes pillar for reflective value selection.
  */
 
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback } from "react";
 import {
@@ -25,6 +26,26 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from "react-native-reanimated";
+
+// ============================================================================
+// Wording
+// ============================================================================
+
+/** Indicator text under each card, per perspective. */
+const cardText = {
+  owner: {
+    selected: "This matters to me",
+    unselected: "Tap if this resonates",
+  },
+  family: {
+    selected: "This matters to them",
+    unselected: "Tap if this resonates",
+  },
+  caregiver: {
+    selected: "This matters to {name}",
+    unselected: "Tap if this matters to {name}",
+  },
+};
 
 // ============================================================================
 // Types
@@ -122,8 +143,13 @@ interface ReflectionCardProps {
   disabled?: boolean;
 }
 
-function ReflectionCard({ choice, isSelected, onPress, disabled }: ReflectionCardProps) {
-  const { isFamily } = usePerspective();
+function ReflectionCard({
+  choice,
+  isSelected,
+  onPress,
+  disabled,
+}: ReflectionCardProps) {
+  const t = usePerspectiveText(cardText);
   const scale = useSharedValue(1);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -181,14 +207,12 @@ function ReflectionCard({ choice, isSelected, onPress, disabled }: ReflectionCar
               <View style={styles.checkCircle}>
                 <Ionicons name="checkmark" size={12} color="#fff" />
               </View>
-              <Text style={styles.selectedText}>
-                {isFamily ? "This matters to them" : "This matters to me"}
-              </Text>
+              <Text style={styles.selectedText}>{t.selected}</Text>
             </>
           ) : !disabled ? (
             <>
               <View style={styles.dashedCircle} />
-              <Text style={styles.unselectedText}>Tap if this resonates</Text>
+              <Text style={styles.unselectedText}>{t.unselected}</Text>
             </>
           ) : null}
         </View>

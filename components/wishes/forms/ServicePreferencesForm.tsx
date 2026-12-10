@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { TextArea } from "@/components/ui/TextArea";
 import { colors, spacing } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { Ionicons } from "@expo/vector-icons";
 import { useForm } from "@tanstack/react-form";
 import { useNavigation } from "expo-router";
@@ -29,14 +29,24 @@ const formText = {
   owner: {
     serviceTypeLabel: "What type of service would you want?",
     readingsPlaceholder: "Scripture, poems, or passages that matter to you",
-    speakersPlaceholder: "Anyone you'd want to give a eulogy or share memories?",
+    speakersPlaceholder:
+      "Anyone you'd want to give a eulogy or share memories?",
     notesPlaceholder: "Any other wishes for how you want to be remembered...",
   },
   family: {
     serviceTypeLabel: "What type of service would they want?",
     readingsPlaceholder: "Scripture, poems, or passages that matter to them",
-    speakersPlaceholder: "Anyone they'd want to give a eulogy or share memories?",
+    speakersPlaceholder:
+      "Anyone they'd want to give a eulogy or share memories?",
     notesPlaceholder: "Any other wishes for how they want to be remembered...",
+  },
+  caregiver: {
+    serviceTypeLabel: "What type of service would {name} want?",
+    readingsPlaceholder: "Scripture, poems, or passages that matter to {name}",
+    speakersPlaceholder:
+      "Anyone {name} would want to give a eulogy or share memories?",
+    notesPlaceholder:
+      "Any other wishes for how {name} wants to be remembered...",
   },
 };
 
@@ -79,12 +89,10 @@ export function ServicePreferencesForm({
 }: WishFormProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { perspective } = usePerspective();
-  const t = formText[perspective];
+  const t = usePerspectiveText(formText);
 
   const initialMetadata = initialData?.metadata as
-    | ServicePreferencesMetadata
-    | undefined;
+    ServicePreferencesMetadata | undefined;
 
   const defaultValues = useMemo<ServicePreferencesFormValues>(
     () => ({

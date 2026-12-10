@@ -9,7 +9,7 @@ import type { MetadataSchema } from "@/api/types";
 import { contactSchemaWithRequiredPhone, FilePicker } from "@/components/forms";
 import { ContactFormFieldsWithForm } from "@/components/forms/ContactFormFields";
 import { colors, spacing, typography } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { toast } from "@/hooks/useToast";
 import { Ionicons } from "@expo/vector-icons";
 import { revalidateLogic, useForm } from "@tanstack/react-form";
@@ -26,6 +26,9 @@ const formText = {
   },
   family: {
     photoHelp: "A photo helps identify who to contact",
+  },
+  caregiver: {
+    photoHelp: "Adding a photo helps others identify who to contact",
   },
 };
 
@@ -83,14 +86,12 @@ export function ContactForm({
 }: EntryFormProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { perspective } = usePerspective();
-  const t = formText[perspective];
+  const t = usePerspectiveText(formText);
   const isNew = !entryId;
 
   // Extract initial values from initialData
   const initialMetadata = initialData?.metadata as unknown as
-    | ContactMetadata
-    | undefined;
+    ContactMetadata | undefined;
 
   const showPriorityToggle = taskKey === "contacts.primary";
 

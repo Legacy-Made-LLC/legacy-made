@@ -12,7 +12,7 @@ import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { Select } from "@/components/ui/Select";
 import { TextArea } from "@/components/ui/TextArea";
 import { colors, spacing } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { Ionicons } from "@expo/vector-icons";
 import { useForm } from "@tanstack/react-form";
 import { useNavigation } from "expo-router";
@@ -36,6 +36,12 @@ const formText = {
     registryLabel: "Are they on their state's donor registry?",
     registryInfo:
       "Being on the registry helps, but families are still asked. Their wishes are recorded here so everyone knows what they want.",
+  },
+  caregiver: {
+    decisionLabel: "What are {name's} wishes on organ donation?",
+    registryLabel: "Is {name} on their state's donor registry?",
+    registryInfo:
+      "Being on the registry helps, but those closest to {name} will still be asked. Recording these wishes here helps everyone know what {name} wants.",
   },
 };
 
@@ -70,12 +76,10 @@ export function OrganDonationForm({
 }: WishFormProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { perspective } = usePerspective();
-  const t = formText[perspective];
+  const t = usePerspectiveText(formText);
 
   const initialMetadata = initialData?.metadata as
-    | OrganDonationMetadata
-    | undefined;
+    OrganDonationMetadata | undefined;
 
   const defaultValues = useMemo<OrganDonationFormValues>(
     () => ({
@@ -207,9 +211,7 @@ export function OrganDonationForm({
         {(onRegistry) =>
           onRegistry === "no" ? (
             <View style={wishesFormStyles.infoCard}>
-              <Text style={wishesFormStyles.infoText}>
-                {t.registryInfo}
-              </Text>
+              <Text style={wishesFormStyles.infoText}>{t.registryInfo}</Text>
             </View>
           ) : null
         }

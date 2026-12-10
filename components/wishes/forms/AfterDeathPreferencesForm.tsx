@@ -12,7 +12,7 @@ import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { Select } from "@/components/ui/Select";
 import { TextArea } from "@/components/ui/TextArea";
 import { colors, spacing } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { Ionicons } from "@expo/vector-icons";
 import { useForm } from "@tanstack/react-form";
 import { useNavigation } from "expo-router";
@@ -34,6 +34,11 @@ const formText = {
     dispositionLabel: "What are their wishes for their body?",
     prearrangedLabel: "Have they made any pre-arrangements?",
     notesPlaceholder: "Anything else those closest to them should know...",
+  },
+  caregiver: {
+    dispositionLabel: "What are {name's} wishes for their body?",
+    prearrangedLabel: "Has {name} made any pre-arrangements?",
+    notesPlaceholder: "Anything else those closest to {name} should know...",
   },
 };
 
@@ -70,12 +75,10 @@ export function AfterDeathPreferencesForm({
 }: WishFormProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { perspective } = usePerspective();
-  const t = formText[perspective];
+  const t = usePerspectiveText(formText);
 
   const initialMetadata = initialData?.metadata as
-    | AfterDeathMetadata
-    | undefined;
+    AfterDeathMetadata | undefined;
 
   const defaultValues = useMemo<AfterDeathPreferencesFormValues>(
     () => ({
