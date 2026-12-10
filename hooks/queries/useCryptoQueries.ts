@@ -349,7 +349,7 @@ function showPlanAsNeedingRecovery(
  */
 export function useKeySyncMutation() {
   const queryClient = useQueryClient();
-  const { keys } = useApi();
+  const { keys, entries, wishes, messages } = useApi();
 
   return useMutation({
     mutationFn: async ({
@@ -364,7 +364,15 @@ export function useKeySyncMutation() {
       logger.info(
         "E2EE: Key sync — local keys not found on server, re-registering...",
       );
-      await setUpPlanEncryption({ userId, planId, keys, existingDEK: dek });
+      await setUpPlanEncryption({
+        userId,
+        planId,
+        keys,
+        existingDEK: dek,
+        // So a DEK this device holds isn't replaced by a different server
+        // copy when it opens the plan's data.
+        content: { entries, wishes, messages },
+      });
       logger.info("E2EE: Key sync complete");
     },
     onSuccess: (_data, { userId }) => {
@@ -464,7 +472,7 @@ export function useSetupKeysMutation() {
  */
 export function useRetrySetupMutation() {
   const queryClient = useQueryClient();
-  const { keys } = useApi();
+  const { keys, entries, wishes, messages } = useApi();
 
   return useMutation({
     mutationFn: async ({
@@ -476,7 +484,15 @@ export function useRetrySetupMutation() {
       planId: string;
       userId: string;
     }) => {
-      await setUpPlanEncryption({ userId, planId, keys, existingDEK: dek });
+      await setUpPlanEncryption({
+        userId,
+        planId,
+        keys,
+        existingDEK: dek,
+        // So a DEK this device holds isn't replaced by a different server
+        // copy when it opens the plan's data.
+        content: { entries, wishes, messages },
+      });
       logger.info("E2EE: Setup retry succeeded");
     },
     onSuccess: (_data, { userId, planId }) => {

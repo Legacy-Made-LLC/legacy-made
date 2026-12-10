@@ -536,6 +536,12 @@ interface SetUpPlanEncryptionParams {
    * of setup is missing. Omit to generate one.
    */
   existingDEK?: CryptoKey;
+  /**
+   * The plan's entries, wishes and messages. With `existingDEK`, lets the
+   * plan's data decide when the server's copy for this device holds a
+   * different key (step 5). Omit to let the server's copy win.
+   */
+  content?: PlanContentApi;
 }
 
 /**
@@ -548,7 +554,10 @@ interface SetUpPlanEncryptionParams {
  *   (POST /encryption/setup refuses a plan that already has one), and this
  *   device never uploads a key over one another device established.
  * - A copy the server already holds for this device's key wins over the DEK
- *   on the device: that copy is the plan's DEK.
+ *   on the device: that copy is the plan's DEK. The one exception is a DEK
+ *   the device already held (`existingDEK`) that opens one of the plan's
+ *   items: it stays, and the server's copy is replaced. As everywhere, that
+ *   check isn't authentication (see resolveOwnedPlanDEK).
  * - The DEK is stored on this device first, so the plan is usable even if
  *   the upload fails; the caller retries later with `existingDEK`.
  *
@@ -564,6 +573,7 @@ export async function setUpPlanEncryption({
   planId,
   keys,
   existingDEK,
+  content,
 }: SetUpPlanEncryptionParams): Promise<CryptoKey> {
   // Step 1: the DEK, kept on this device.
   const dek = existingDEK ?? (await generateDEK());
@@ -667,12 +677,36 @@ export async function setUpPlanEncryption({
     ? findDeviceCopy(copies, keyRecord.keyVersion)
     : undefined;
   if (ownCopy && keyRecord) {
+    let serverDEK: CryptoKey | null = null;
     try {
-      const planDEK = await unwrapDEK(ownCopy.encryptedDek, keyPair.privateKey);
-      await storePlanDEK(planDEK, userId, planId);
-      return await finish(planDEK, keyRecord.keyVersion, copies);
+      serverDEK = await unwrapDEK(ownCopy.encryptedDek, keyPair.privateKey);
     } catch (error) {
       logger.error("E2EE: Couldn't unwrap this device's plan key copy", error);
+    }
+    if (serverDEK) {
+      // 5a. The device already held a different DEK for the plan, and that
+      // DEK opens one of the plan's items: it is the plan's. Keep it and
+      // put its copy in place of the server's.
+      const heldDEKIsThePlans =
+        existingDEK !== undefined &&
+        content !== undefined &&
+        !(await isSameDEK(serverDEK, existingDEK)) &&
+        (await checkDEKAgainstItems(
+          existingDEK,
+          await listEncryptedItems(planId, content),
+        )) === "opens";
+      if (existingDEK && heldDEKIsThePlans) {
+        logger.error(
+          "E2EE: The server's key copy for this device isn't the key the device holds for the plan",
+        );
+        await replaceOwnDeviceCopy({ userId, planId, dek: existingDEK, keys });
+        await keys.enablePlanE2EE(planId);
+        return existingDEK;
+      }
+
+      // 5b. Otherwise the server's copy is the plan's DEK.
+      await storePlanDEK(serverDEK, userId, planId);
+      return finish(serverDEK, keyRecord.keyVersion, copies);
     }
   }
 
@@ -894,6 +928,25 @@ export async function prepareDeviceKeyForRecovery(
 }
 
 /**
+ * Whether the server has deactivated the key this device holds (the device
+ * was removed or reported lost from another device).
+ *
+ * @returns false when the device has no key, or the server no longer lists
+ *   its key at all
+ * @throws when the server can't be reached
+ */
+export async function isDeviceKeyDeactivated(
+  userId: string,
+  keys: Pick<KeysService, "getMyKeys">,
+): Promise<boolean> {
+  const keyVersion = await getKeyVersion(userId);
+  if (keyVersion == null) return false;
+  const myKeys = await keys.getMyKeys();
+  const record = myKeys.find((key) => key.keyVersion === keyVersion);
+  return record !== undefined && !record.isActive;
+}
+
+/**
  * Make sure this device has a key pair that the server knows.
  *
  * For an account that owns no plan. Plan setup is what normally creates the
@@ -914,11 +967,8 @@ export async function ensureDeviceKey(
   userId: string,
   keys: Pick<KeysService, "getMyKeys" | "registerKey">,
 ): Promise<DeviceKey> {
-  const keyVersion = await getKeyVersion(userId);
-  if (keyVersion != null) {
-    const myKeys = await keys.getMyKeys();
-    const record = myKeys.find((key) => key.keyVersion === keyVersion);
-    if (record && !record.isActive) throw new DeviceKeyRevokedError();
+  if (await isDeviceKeyDeactivated(userId, keys)) {
+    throw new DeviceKeyRevokedError();
   }
 
   // An empty suffix leaves the device label as the plain device name.

@@ -27,6 +27,7 @@ import { useApi } from "@/api";
 import type { DekRecord } from "@/api/keys";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
+import { useSharedPlansQuery } from "@/hooks/queries/useSharedPlansQuery";
 import { useShowTab } from "@/hooks/usePlanSwitching";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import {
@@ -43,6 +44,7 @@ import {
   resolveOwnedPlanDEKs,
   uploadOwnDeviceCopy,
 } from "@/lib/crypto/planKeys";
+import { takeLinkReceiveStart } from "@/lib/linkReceiveStart";
 import { logger } from "@/lib/logger";
 import {
   formatNameList,
@@ -95,6 +97,12 @@ interface LinkOutcome {
   failedPlanIds: string[];
   /** New device: owned plans it still can't unlock */
   stillLockedPlanIds: string[];
+  /**
+   * New device: owned plans whose key arrived but couldn't be checked
+   * against the plan's data just now. The key is checked, and kept, when
+   * the plan is next opened.
+   */
+  uncheckedPlanIds: string[];
   /** New device: the plan opened because the one in use is still locked */
   openedPlanId: string | null;
 }
@@ -103,6 +111,7 @@ const NOTHING_LEFT_OUT: LinkOutcome = {
   notIncludedPlanIds: [],
   failedPlanIds: [],
   stillLockedPlanIds: [],
+  uncheckedPlanIds: [],
   openedPlanId: null,
 };
 
@@ -111,6 +120,10 @@ const NOTHING_LEFT_OUT: LinkOutcome = {
  * plan has none to move; a plan shared with it opens on another device once
  * its owner shares the key again.
  */
+/** Shown when linking is started before the account's plans have loaded. */
+const PLANS_NOT_LOADED_MESSAGE =
+  "Your plans haven\u2019t loaded yet. Please check your connection and try again.";
+
 const NO_OWNED_PLAN_MESSAGE =
   "Linking a device moves the encryption keys for plans you own, and this account doesn\u2019t own one yet.";
 
@@ -126,10 +139,12 @@ export default function DeviceLinkingScreen() {
   const queryClient = useQueryClient();
   const {
     ownedPlans,
+    hasLoadedOwnedPlans,
     activeOwnedPlanId,
     oldestOwnedPlanId,
     switchToOwnedPlan,
   } = usePlan();
+  const { data: sharedPlans } = useSharedPlansQuery();
   const { userId } = useAuth();
   const { completeRecovery } = useCrypto();
   const showTab = useShowTab();
@@ -212,6 +227,8 @@ export default function DeviceLinkingScreen() {
 
     try {
       if (!userId) throw new Error("No user available");
+      // An empty list that hasn't loaded would read as "nothing to link".
+      if (!hasLoadedOwnedPlans) throw new Error(PLANS_NOT_LOADED_MESSAGE);
 
       // 1. The plans to link: owned plans this device can't unlock. With
       // none, an earlier attempt already brought every key over (the UI
@@ -350,6 +367,7 @@ export default function DeviceLinkingScreen() {
         //   its copy stays on the server and is checked when the plan is
         //   next opened (see resolveOwnedPlanDEK).
         const receivedPlanIds: string[] = [];
+        const uncheckedPlanIds: string[] = [];
         for (const [planId, copy] of copiesByPlanId) {
           let dek: CryptoKey;
           try {
@@ -377,6 +395,7 @@ export default function DeviceLinkingScreen() {
               checkError,
               { planId },
             );
+            uncheckedPlanIds.push(planId);
             continue;
           }
           await storePlanDEK(dek, userId, planId);
@@ -412,8 +431,11 @@ export default function DeviceLinkingScreen() {
         setOutcome({
           ...NOTHING_LEFT_OUT,
           stillLockedPlanIds: ownedPlanIds.filter(
-            (planId) => !unlockedPlanIds.includes(planId),
+            (planId) =>
+              !unlockedPlanIds.includes(planId) &&
+              !uncheckedPlanIds.includes(planId),
           ),
+          uncheckedPlanIds,
           openedPlanId,
         });
         setExpiresAt(null);
@@ -466,6 +488,9 @@ export default function DeviceLinkingScreen() {
           if (!hasEveryPlan && !noMoreComing) return;
 
           if (pollRef.current) clearInterval(pollRef.current);
+          // The keys have arrived, so the code's countdown no longer matters.
+          setExpiresAt(null);
+          setStatusMessage("Finishing up...");
           await finishReceiving(arrived);
         } catch (finishError) {
           // Polling has stopped by now. Go back to the start so the user can
@@ -494,6 +519,7 @@ export default function DeviceLinkingScreen() {
     content,
     queryClient,
     ownedPlanIds,
+    hasLoadedOwnedPlans,
     oldestOwnedPlanId,
     activeOwnedPlanId,
     switchToOwnedPlan,
@@ -501,11 +527,20 @@ export default function DeviceLinkingScreen() {
     completeRecovery,
   ]);
 
-  // Auto-start receive when navigated from recovery context
+  // Start receiving without a tap only when a screen in the app asked for
+  // it (the recovery screen's "Link from Another Device"), and only once
+  // the account's plans have loaded. Receiving registers a device key, so a
+  // link from outside the app that opens this screen waits for the button.
+  const startWasRequested = useRef<boolean | null>(null);
   const autoStarted = useRef(false);
   useEffect(() => {
+    if (params.mode !== "receive") return;
+    if (startWasRequested.current === null) {
+      startWasRequested.current = takeLinkReceiveStart();
+    }
     if (
-      params.mode === "receive" &&
+      startWasRequested.current &&
+      hasLoadedOwnedPlans &&
       !sessionCode &&
       !isComplete &&
       !isLoading &&
@@ -514,7 +549,14 @@ export default function DeviceLinkingScreen() {
       autoStarted.current = true;
       handleStartReceive();
     }
-  }, [params.mode, sessionCode, isComplete, isLoading, handleStartReceive]);
+  }, [
+    params.mode,
+    hasLoadedOwnedPlans,
+    sessionCode,
+    isComplete,
+    isLoading,
+    handleStartReceive,
+  ]);
 
   /**
    * SEND MODE (Device A — source):
@@ -726,6 +768,22 @@ export default function DeviceLinkingScreen() {
         ? `${stillLocked.names} aren\u2019t available on this device yet. Your other device may not have access to them, or it may need an app update.`
         : `${stillLocked.names} isn\u2019t available on this device yet. Your other device may not have access to it, or it may need an app update.`) +
         opened,
+    );
+  }
+
+  const unchecked = namePlans(outcome.uncheckedPlanIds);
+  if (unchecked) {
+    outcomeNotes.push(
+      unchecked.several
+        ? `${unchecked.names} couldn\u2019t be checked just now. They will unlock when you open them.`
+        : `${unchecked.names} couldn\u2019t be checked just now. It will unlock when you open it.`,
+    );
+  }
+  // Linking moves the keys of plans the account owns. A plan someone else
+  // shared needs its owner to share the key with this device.
+  if (mode === "receive" && (sharedPlans?.length ?? 0) > 0) {
+    outcomeNotes.push(
+      "A plan someone shared with you may stay locked on this device until they share it with you again.",
     );
   }
 
@@ -951,11 +1009,13 @@ export default function DeviceLinkingScreen() {
                   <Text style={styles.tokenFallback} selectable>
                     {sessionCode}
                   </Text>
-                  <Text style={styles.tokenTimer}>
-                    {secondsLeft <= 0
-                      ? "Expired"
-                      : `Expires in ${secondsLeft}s`}
-                  </Text>
+                  {expiresAt && (
+                    <Text style={styles.tokenTimer}>
+                      {secondsLeft <= 0
+                        ? "Expired"
+                        : `Expires in ${secondsLeft}s`}
+                    </Text>
+                  )}
                 </View>
 
                 {statusMessage && (
@@ -980,10 +1040,11 @@ export default function DeviceLinkingScreen() {
               <Pressable
                 style={[
                   styles.primaryButton,
-                  isLoading && styles.primaryButtonDisabled,
+                  (isLoading || !hasLoadedOwnedPlans) &&
+                    styles.primaryButtonDisabled,
                 ]}
                 onPress={handleStartReceive}
-                disabled={isLoading}
+                disabled={isLoading || !hasLoadedOwnedPlans}
                 accessibilityRole="button"
                 accessibilityLabel="Generate session code"
               >

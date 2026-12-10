@@ -28,7 +28,11 @@ import { EncryptionBadge } from "@/components/ui/EncryptionBadge";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
-import { resolveOwnedPlanDEKs } from "@/lib/crypto/planKeys";
+import { requestLinkReceiveStart } from "@/lib/linkReceiveStart";
+import {
+  isDeviceKeyDeactivated,
+  resolveOwnedPlanDEKs,
+} from "@/lib/crypto/planKeys";
 import { logger } from "@/lib/logger";
 import { getOwnedPlanName } from "@/lib/planDisplay";
 import {
@@ -172,8 +176,12 @@ export default function RecoveryScreen() {
   );
   // Owned plans this device can unlock
   const [unlockedPlanIds, setUnlockedPlanIds] = useState<string[]>([]);
-  // True when Legacy Made recovery (escrow) holds a copy of an owned plan
-  const [hasEscrowCopy, setHasEscrowCopy] = useState(false);
+  // Whether Legacy Made recovery (escrow) holds a copy of an owned plan
+  // (null: couldn't check)
+  const [hasEscrowCopy, setHasEscrowCopy] = useState<boolean | null>(false);
+  // True when the server deactivated this device's key. Recovery then never
+  // starts by itself: the person picks a method, as in setting up again.
+  const [isDeviceDeactivated, setIsDeviceDeactivated] = useState(false);
   // True when escrow recovery worked here but left the open plan locked
   const [escrowMissedOpenPlan, setEscrowMissedOpenPlan] = useState(false);
   const attemptedRef = useRef(false);
@@ -311,23 +319,37 @@ export default function RecoveryScreen() {
           return;
         }
 
-        // Step 4: try escrow by itself when it can unlock a plan that is
-        // still locked. Skipped once escrow has given all it has, so coming
-        // back to this screen doesn't repeat it.
+        // Step 4: what escrow could still unlock here.
         const escrowCanUnlockMore = ownedPlanCopies.some(
           (record) =>
             record.dekType === "escrow" && !unlocked.includes(record.planId),
         );
+
+        // Step 5: a device whose key the server deactivated doesn't recover
+        // by itself, since that registers a new key for it. Escrow becomes
+        // one of the options the person can pick.
+        if (userId && (await isDeviceKeyDeactivated(userId, keys))) {
+          setIsDeviceDeactivated(true);
+          setHasEscrowCopy(escrowCanUnlockMore);
+          setAutoState("manual");
+          return;
+        }
+
+        // Step 6: try escrow by itself when it can unlock a plan that is
+        // still locked. Skipped once escrow has given all it has, so coming
+        // back to this screen doesn't repeat it.
         if (escrowCanUnlockMore) {
           await attemptEscrowRecovery();
         } else {
           setAutoState("manual");
         }
       } catch (error) {
-        // Can't check DEK status — fall through to manual options.
-        // Default to showing recovery doc option since we can't confirm either way.
+        // The copies, or this device's key, couldn't be checked: fall through
+        // to the manual options. The recovery document and Legacy Made
+        // recovery are both offered, since neither can be ruled out.
         logger.error("E2EE: Couldn't check the recovery options", error);
         setRecoveryDocPlanIds(null);
+        setHasEscrowCopy(null);
         setAutoState("manual");
       }
     }
@@ -336,6 +358,7 @@ export default function RecoveryScreen() {
   }, [
     keys,
     isPlanLoading,
+    userId,
     isSettingUpAgain,
     ownedPlanIds,
     openPlanId,
@@ -361,6 +384,13 @@ export default function RecoveryScreen() {
     recoveryDocPlanIds.some(
       (planId) => isSettingUpAgain || !unlockedPlanIds.includes(planId),
     );
+
+  // Legacy Made recovery is one of the options when it didn't run by itself:
+  // the device is being set up again or its key was deactivated (and escrow
+  // has a copy), or what exists couldn't be checked.
+  const offersEscrow =
+    hasEscrowCopy === null ||
+    (hasEscrowCopy && (isSettingUpAgain || isDeviceDeactivated));
 
   // Other owned plans that are unlocked on this device while the open one
   // isn't: a recovery didn't include the open plan, or the plan was added
@@ -494,7 +524,7 @@ export default function RecoveryScreen() {
         </View>
       )}
 
-      {isSettingUpAgain && hasEscrowCopy && (
+      {offersEscrow && (
         <RecoveryOption
           icon="shield-checkmark-outline"
           title="Use Legacy Made Recovery"
@@ -516,9 +546,11 @@ export default function RecoveryScreen() {
         icon="phone-portrait-outline"
         title="Link from Another Device"
         description="If you have another phone or tablet that's already set up"
-        onPress={() =>
-          router.push("/settings/device-linking?mode=receive" as never)
-        }
+        onPress={() => {
+          // The person chose linking, so the screen may start by itself
+          requestLinkReceiveStart();
+          router.push("/settings/device-linking?mode=receive" as never);
+        }}
       />
 
       {openPlanLeftOut &&
