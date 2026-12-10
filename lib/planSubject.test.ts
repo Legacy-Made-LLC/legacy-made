@@ -1,5 +1,19 @@
+// planKeys is imported only for its error class. Its native modules and the
+// logger (which loads Sentry) can't load under Jest, so they are stubbed;
+// nothing here calls them.
+jest.mock("react-native-quick-crypto", () => ({
+  __esModule: true,
+  default: {},
+}));
+jest.mock("expo-secure-store", () => ({ __esModule: true }));
+jest.mock("@/lib/crypto/deviceLabel", () => ({ getDeviceLabel: () => "" }));
+jest.mock("@/lib/logger", () => ({
+  logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+}));
+
 import { ApiClientError } from "@/api/errors";
 import type { Plan } from "@/api/types";
+import { DeviceKeyRevokedError } from "@/lib/crypto/planKeys";
 
 import {
   calledNameExample,
@@ -10,8 +24,10 @@ import {
   getRelationshipLabel,
   isBlankName,
   isDeviceRemovedError,
+  isOwnEmailRefusal,
   isPlanRelationship,
   isPlanSubjectValid,
+  OWN_EMAIL_MESSAGE,
   PLAN_RELATIONSHIP_OPTIONS,
   planSubjectValuesFrom,
   planDetailsErrorMessage,
@@ -62,7 +78,7 @@ describe("validatePlanSubject", () => {
   it("flags names the API would reject", () => {
     expect(
       validatePlanSubject(values({ firstName: "www.example.com" })).firstName,
-    ).toMatch(/web or email address/);
+    ).toMatch(/web link or an email address/);
     expect(
       validatePlanSubject(values({ lastName: "a".repeat(61) })).lastName,
     ).toMatch(/60 characters/);
@@ -118,6 +134,7 @@ describe("validatePlanSubject", () => {
     const ownEmail = "sam@example.com";
     const message =
       "That’s your own email. You can leave this blank if they don’t have one.";
+    expect(OWN_EMAIL_MESSAGE).toBe(message);
     for (const email of ["sam@example.com", " Sam@Example.COM "]) {
       expect(validatePlanSubject(values({ email }), ownEmail).email).toBe(
         message,
@@ -172,7 +189,7 @@ describe("names with nothing to see in an optional field", () => {
     expect(validateOptionalName("\u200B", 60)).toBeUndefined();
     expect(validateOptionalName("\u200D", 60)).toBeUndefined();
     expect(validateOptionalName("www.example.com", 60)).toMatch(
-      /web or email address/,
+      /web link or an email address/,
     );
     // A lone accent can be seen, so it is still checked
     expect(validateOptionalName("\u0301", 60)).toMatch(/at least one letter/);
@@ -233,10 +250,10 @@ describe("validateDisplayName", () => {
     );
     // A link split by a hidden character is still a link
     expect(validateDisplayName("exam\u200Bple.com", 60)).toMatch(
-      /web or email address/,
+      /web link or an email address/,
     );
     expect(validateDisplayName("www\u2060.example", 60)).toMatch(
-      /web or email address/,
+      /web link or an email address/,
     );
   });
 
@@ -274,7 +291,20 @@ describe("validateDisplayName", () => {
       "1.2.3.4/x",
     ];
     for (const name of links) {
-      expect(validateDisplayName(name, 60)).toMatch(/web or email address/);
+      expect(validateDisplayName(name, 60)).toMatch(
+        /web link or an email address/,
+      );
+    }
+  });
+
+  it("gives advice that holds for a link with no period in it", () => {
+    // "Add a space after the period" was no help for these
+    for (const name of ["tel:5550100", "skype:someone", "mailto:sam"]) {
+      const message = validateDisplayName(name, 60);
+      expect(message).toBe(
+        "This looks like a web link or an email address. Please write it a different way.",
+      );
+      expect(message).not.toMatch(/period|space/i);
     }
   });
 
@@ -321,19 +351,46 @@ describe("validateDisplayName, names with nothing to see", () => {
 });
 
 describe("planDetailsErrorMessage", () => {
-  it("explains a removed device instead of asking to try again", () => {
-    const removed = new Error("This device's key has been deactivated");
-    removed.name = "DeviceKeyRevokedError";
-    expect(isDeviceRemovedError(removed)).toBe(true);
+  it("explains a deactivated device instead of asking to try again", () => {
+    // The error plan setup really throws, so renaming the class can't
+    // quietly turn this message off (it is matched by name).
+    const deactivated = new DeviceKeyRevokedError();
+    expect(isDeviceRemovedError(deactivated)).toBe(true);
     expect(isDeviceRemovedError(new Error("offline"))).toBe(false);
-    expect(planDetailsErrorMessage(removed, "Try again.")).toBe(
+    expect(planDetailsErrorMessage(deactivated, "Try again.")).toBe(
       DEVICE_REMOVED_MESSAGE,
     );
     expect(DEVICE_REMOVED_MESSAGE).toBe(
-      "This device was removed from your account, so it can’t add a plan. To use it again, link it from another device in Settings.",
+      "This device was deactivated, so it can’t add a plan. To set it up again, open the menu and choose My Devices.",
     );
-    // Signing out and back in doesn't bring a removed device back
+    // Signing out and back in doesn't bring a deactivated device back
     expect(DEVICE_REMOVED_MESSAGE).not.toMatch(/sign out|sign back in/i);
+  });
+
+  it("uses the form's own words when the API refuses the user's own email", () => {
+    // The API's sentence, with the straight apostrophes it sends
+    const refusal = new ApiClientError(
+      "That's your own email. Leave it blank if they don't have one.",
+      400,
+    );
+    expect(isOwnEmailRefusal(refusal)).toBe(true);
+    expect(planDetailsErrorMessage(refusal, "Try again.")).toBe(
+      OWN_EMAIL_MESSAGE,
+    );
+    // Curly apostrophes match too
+    expect(
+      isOwnEmailRefusal(new ApiClientError("That’s your own email.", 400)),
+    ).toBe(true);
+  });
+
+  it("doesn't take another refusal for the own-email one", () => {
+    expect(isOwnEmailRefusal(new ApiClientError("Bad Request", 400))).toBe(
+      false,
+    );
+    expect(
+      isOwnEmailRefusal(new ApiClientError("That's your own email.", 500)),
+    ).toBe(false);
+    expect(isOwnEmailRefusal(new Error("That's your own email."))).toBe(false);
   });
 
   const fallback = "Please try again in a moment.";

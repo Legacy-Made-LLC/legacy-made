@@ -7,9 +7,10 @@
 
 import { colors, spacing, typography } from "@/constants/theme";
 import { useDocumentRecovery } from "@/hooks/useDocumentRecovery";
+import { useShowTab } from "@/hooks/usePlanSwitching";
 import { Ionicons } from "@expo/vector-icons";
 import { CameraView } from "expo-camera";
-import { Stack, useRouter } from "expo-router";
+import { Stack } from "expo-router";
 import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
@@ -23,7 +24,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function RecoverDocumentScanScreen() {
   const insets = useSafeAreaInsets();
-  const router = useRouter();
+  // Leaves one copy of the app whether or not it is under this screen
+  // (the recovery prompt replaces it; My Devices opens over it).
+  const showTab = useShowTab();
   const { recoverFromMnemonic, isRecovering, error, setError, isComplete } =
     useDocumentRecovery();
 
@@ -71,7 +74,7 @@ export default function RecoverDocumentScanScreen() {
             </Text>
             <Pressable
               style={styles.doneButton}
-              onPress={() => router.replace("/(app)")}
+              onPress={() => showTab("/(app)/(tabs)/home")}
             >
               <Text style={styles.doneButtonText}>Continue</Text>
             </Pressable>

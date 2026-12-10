@@ -300,6 +300,40 @@ describe("planLimitsFrom", () => {
     expect(limits.individual.trusted_contacts).toBe(5);
     expect(limits.free).toEqual(FALLBACK_TIERS[0].quotas);
   });
+
+  it("falls back per quota when the API leaves one out or sends no number", () => {
+    // An older API's answer, without the quota for plans in the account
+    const { family_profiles: _left_out, ...olderQuotas } = {
+      ...FALLBACK_TIERS[1].quotas,
+      trusted_contacts: 5,
+    };
+    const olderIndividual = JSON.parse(
+      JSON.stringify({ ...FALLBACK_TIERS[1], quotas: olderQuotas }),
+    );
+    const limits = planLimitsFrom([olderIndividual]);
+    expect(limits.individual.trusted_contacts).toBe(5);
+    expect(limits.individual.family_profiles).toBe(
+      FALLBACK_TIERS[1].quotas.family_profiles,
+    );
+
+    const notANumber = JSON.parse(
+      JSON.stringify({
+        ...FALLBACK_TIERS[1],
+        quotas: { ...FALLBACK_TIERS[1].quotas, family_profiles: null },
+      }),
+    );
+    expect(planLimitsFrom([notANumber]).individual.family_profiles).toBe(
+      FALLBACK_TIERS[1].quotas.family_profiles,
+    );
+  });
+
+  it("keeps -1, the API's number for no limit", () => {
+    const unlimited = {
+      ...FALLBACK_TIERS[1],
+      quotas: { ...FALLBACK_TIERS[1].quotas, family_profiles: -1 },
+    };
+    expect(planLimitsFrom([unlimited]).individual.family_profiles).toBe(-1);
+  });
 });
 
 describe("formatLimit", () => {

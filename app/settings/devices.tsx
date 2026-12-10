@@ -3,6 +3,8 @@
  *
  * Lists all registered devices (active + deactivated).
  * Allows users to report a device as lost (deactivate its key).
+ * On a device whose own key was deactivated, offers the way to set it up
+ * again: the recovery choices, where a new key is registered.
  */
 
 import { useApi } from "@/api";
@@ -92,6 +94,13 @@ export default function DevicesScreen() {
     );
   };
 
+  // This device's own key, when the server has deactivated it. The device
+  // still opens the plans it holds, but it can't add one (see
+  // DeviceKeyRevokedError) until the person sets it up again.
+  const isThisDeviceDeactivated = (deviceKeys ?? []).some(
+    (device) => device.keyVersion === localKeyVersion && !device.isActive,
+  );
+
   // Sort: active first, then by createdAt descending
   const sortedDevices = [...(deviceKeys ?? [])].sort((a, b) => {
     if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
@@ -135,6 +144,29 @@ export default function DevicesScreen() {
         These are the devices linked to your account. Each device has its own
         encryption key.
       </Text>
+
+      {/* Never done for the person: a deactivated device registers a new key
+          only inside a recovery or linking flow they start from here. */}
+      {isThisDeviceDeactivated && (
+        <View style={styles.deactivatedCard}>
+          <Text style={styles.deactivatedText}>
+            This device was deactivated, so it can’t add a plan. You can set it
+            up again here.
+          </Text>
+          <Pressable
+            onPress={() =>
+              router.push("/settings/recovery?reason=deactivated" as never)
+            }
+            style={({ pressed }) => [
+              styles.setUpAgainButton,
+              pressed && styles.reportLostButtonPressed,
+            ]}
+            accessibilityRole="button"
+          >
+            <Text style={styles.setUpAgainText}>Set Up This Device Again</Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* Linking moves the keys of plans the account owns, so it is only
           offered once there is one. */}
@@ -380,6 +412,27 @@ const styles = StyleSheet.create({
   },
   linkDeviceText: {
     flex: 1,
+    fontFamily: typography.fontFamily.medium,
+    fontSize: typography.sizes.body,
+    color: colors.primary,
+  },
+  deactivatedCard: {
+    gap: spacing.xs,
+    backgroundColor: colors.surfaceSecondary,
+    borderRadius: 12,
+    padding: spacing.md,
+  },
+  deactivatedText: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.bodySmall,
+    color: colors.textSecondary,
+    lineHeight: typography.sizes.bodySmall * typography.lineHeights.relaxed,
+  },
+  setUpAgainButton: {
+    minHeight: 44,
+    justifyContent: "center",
+  },
+  setUpAgainText: {
     fontFamily: typography.fontFamily.medium,
     fontSize: typography.sizes.body,
     color: colors.primary,

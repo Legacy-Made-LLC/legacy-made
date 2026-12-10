@@ -144,7 +144,9 @@ const countPlans = (count: number) =>
 
 /**
  * The note for a Free account that owns as many plans as the subscription
- * on sale includes, or more.
+ * on sale includes, or more. It says that another plan can't be added, and
+ * why subscribing wouldn't change that. "Would include" keeps it from
+ * reading as if the account already subscribes.
  * @param ownedPlanCount plans the account owns
  * @param plansOnSale plans the subscription on sale includes
  */
@@ -152,9 +154,7 @@ export function plansOnSaleReachedNote(
   ownedPlanCount: number,
   plansOnSale: number,
 ): string {
-  return ownedPlanCount > plansOnSale
-    ? `You have ${countPlans(ownedPlanCount)}, which is more than a subscription includes.`
-    : `You have ${countPlans(ownedPlanCount)}, which is as many as a subscription includes.`;
+  return `You can\u2019t add another plan. You have ${countPlans(ownedPlanCount)}, and a subscription would include up to ${plansOnSale}.`;
 }
 
 /**
@@ -163,10 +163,20 @@ export function plansOnSaleReachedNote(
  * so the account may be on Free.
  * @param plansIncluded plans the server says the account includes, counting
  *   the first; null when it sent no number
+ * @param ownedPlanCount plans the account owns, when known. An account that
+ *   owns more than it includes (plans kept after a subscription ended) is
+ *   told both numbers, since "reached that number" wouldn't match the list
+ *   on screen.
  */
-export function planLimitRefusalNote(plansIncluded: number | null): string {
+export function planLimitRefusalNote(
+  plansIncluded: number | null,
+  ownedPlanCount: number | null = null,
+): string {
   if (plansIncluded === null || plansIncluded < 1) {
     return PLAN_LIMIT_NOTE_TIER_UNKNOWN;
+  }
+  if (ownedPlanCount !== null && ownedPlanCount > plansIncluded) {
+    return `Your account includes ${countPlans(plansIncluded)}, and you already have ${ownedPlanCount}.`;
   }
   return `Your account includes ${countPlans(plansIncluded)}, and you\u2019ve reached that number.`;
 }
@@ -175,7 +185,8 @@ export function planLimitRefusalNote(plansIncluded: number | null): string {
  * The plain note for an account that can't add a plan and isn't shown the
  * paywall (see planLimitResponse).
  * 1. Owns as many plans as the subscription on sale includes: say so.
- * 2. The server refused a create: its numbers, or wording without a number.
+ * 2. The server refused a create: its numbers (with the plan count when
+ *    the account owns more than it includes), or wording without a number.
  * 3. Subscription not loaded, or Free: wording that names no subscription.
  * 4. A subscriber: how many plans the subscription includes.
  * @param account the account's subscription and plan counts
@@ -196,9 +207,53 @@ export function planLimitNoteFor(
       account.plansOnSale,
     );
   }
-  if (refusal) return planLimitRefusalNote(refusal.plansIncluded);
+  if (refusal) {
+    return planLimitRefusalNote(
+      refusal.plansIncluded,
+      ownedPlanCountOf(account, refusal),
+    );
+  }
   if (!account.isKnown || account.isFree) return PLAN_LIMIT_NOTE_TIER_UNKNOWN;
   return planLimitNote(account.plansIncluded);
+}
+
+/** Why a note is showing under an action that adds a plan. */
+export type AddPlanNoticeKind =
+  /** The action failed */
+  | "error"
+  /** The plan limit, worded from the numbers the app had loaded */
+  | "limit"
+  /** The plan limit, after the server refused the action */
+  | "refusal";
+
+/**
+ * Whether a note under "add a plan" is dropped when the account's plan
+ * limit numbers change.
+ * - "limit": yes. Its sentence was built from the old numbers and may no
+ *   longer be true.
+ * - "refusal": no. Showing it is what refreshes the numbers, so they change
+ *   a moment later; dropping it then would leave the person with no answer.
+ *   It stays until their next action.
+ * - "error": no. It stays until the next try.
+ * @param kind why the note is showing
+ */
+export function isDroppedWhenLimitChanges(kind: AddPlanNoticeKind): boolean {
+  return kind === "limit";
+}
+
+/**
+ * Whether a note under "add a plan" already says what the plan-limit note in
+ * its usual place would, so that one steps aside and the limit is never on
+ * screen twice.
+ * @param notice the note under the action, or null when there is none
+ * @param limitNote the plan-limit note for the account as it stands now
+ */
+export function coversLimitNote(
+  notice: { kind: AddPlanNoticeKind; message: string } | null,
+  limitNote: string,
+): boolean {
+  if (!notice) return false;
+  return notice.kind === "refusal" || notice.message === limitNote;
 }
 
 /**

@@ -258,6 +258,14 @@ After the pre-1.5.0 DEK is adopted, the device uploads its own `device` copy (`u
 - Recovery (escrow, document, device linking) restores every plan it can. It keeps the device's key pair when the server still lists it as active, so plans the device already unlocks keep working, and registers a new key pair only otherwise.
 - Device linking: the existing device wraps every owned plan's DEK for the new device's key.
 
+**A device whose key the server deactivated** (reported lost from another device in My Devices):
+
+- It keeps the DEKs it holds, so the plans it already unlocks still open. It can't add a plan, and it never registers a new key by itself (`DeviceKeyRevokedError`).
+- The way back is started by the person: My Devices shows "Set Up This Device Again" on that device, which opens the recovery choices (`/settings/recovery?reason=deactivated`). Nothing is tried automatically there.
+- Each choice registers a new key pair for the device. Legacy Made recovery and the recovery document also upload the device's copy of each plan they cover; the copy of any other plan the device unlocks is uploaded the next time that plan is opened (`uploadOwnDeviceCopy`).
+- Device linking in receive mode, on a device that already unlocks every owned plan (or an account that owns none), has nothing to receive: it registers the new key and uploads the device's own copies, and no second device takes part.
+- **What this means for "Report Lost".** Deactivating a key stops new DEK copies being stored for it. It does not lock out a device that is still signed in and still holds its DEKs: that device can read what it could before, and whoever holds it can set it up again. Keeping such a device out takes ending its session, which My Devices doesn't do.
+
 ### SecureStore Key Names
 
 | Key                               | Contents                                                         |

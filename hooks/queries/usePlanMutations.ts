@@ -228,5 +228,12 @@ export function useUpdatePlanMutation() {
       );
       queryClient.invalidateQueries({ queryKey: queryKeys.plan.owned() });
     },
+    // A 404 means the plan is gone (removed on another device). Refresh the
+    // list of owned plans, so no screen goes on offering it.
+    onError: (error) => {
+      if (error instanceof ApiClientError && error.statusCode === 404) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.plan.owned() });
+      }
+    },
   });
 }

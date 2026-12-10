@@ -1,4 +1,6 @@
 import {
+  coversLimitNote,
+  isDroppedWhenLimitChanges,
   paidLimitCopy,
   PLAN_LIMIT_NOTE_TIER_UNKNOWN,
   planLimitNote,
@@ -175,16 +177,21 @@ describe("planLimitRefusalFrom", () => {
 });
 
 describe("plansOnSaleReachedNote", () => {
-  it("says the account has as many plans as a subscription includes", () => {
+  it("says another plan can\u2019t be added, and why subscribing wouldn\u2019t help", () => {
     expect(plansOnSaleReachedNote(3, 3)).toBe(
-      "You have 3 plans, which is as many as a subscription includes.",
+      "You can\u2019t add another plan. You have 3 plans, and a subscription would include up to 3.",
     );
   });
 
-  it("says so when the account has more", () => {
+  it("gives both numbers when the account has more", () => {
     expect(plansOnSaleReachedNote(5, 3)).toBe(
-      "You have 5 plans, which is more than a subscription includes.",
+      "You can\u2019t add another plan. You have 5 plans, and a subscription would include up to 3.",
     );
+  });
+
+  it("never reads as if a Free account already subscribes", () => {
+    const note = plansOnSaleReachedNote(4, 3);
+    expect(note).not.toMatch(/your subscription|a subscription includes/i);
   });
 
   it("uses the singular for one plan", () => {
@@ -201,9 +208,26 @@ describe("planLimitRefusalNote", () => {
     expect(planLimitRefusalNote(3)).not.toMatch(/subscri|upgrade/i);
   });
 
+  it("gives both numbers when the account owns more than it includes", () => {
+    expect(planLimitRefusalNote(1, 3)).toBe(
+      "Your account includes 1 plan, and you already have 3.",
+    );
+    expect(planLimitRefusalNote(3, 5)).toBe(
+      "Your account includes 3 plans, and you already have 5.",
+    );
+  });
+
+  it("says the number is reached when the count matches or is unknown", () => {
+    const reached =
+      "Your account includes 3 plans, and you\u2019ve reached that number.";
+    expect(planLimitRefusalNote(3, 3)).toBe(reached);
+    expect(planLimitRefusalNote(3, null)).toBe(reached);
+  });
+
   it("falls back to the wording without a number", () => {
     expect(planLimitRefusalNote(null)).toBe(PLAN_LIMIT_NOTE_TIER_UNKNOWN);
     expect(planLimitRefusalNote(0)).toBe(PLAN_LIMIT_NOTE_TIER_UNKNOWN);
+    expect(planLimitRefusalNote(null, 4)).toBe(PLAN_LIMIT_NOTE_TIER_UNKNOWN);
   });
 });
 
@@ -226,13 +250,37 @@ describe("planLimitNoteFor", () => {
 
   it("uses the real plan count for a Free account that owns every plan on sale", () => {
     expect(planLimitNoteFor(account({ ownedPlanCount: 3 }))).toBe(
-      "You have 3 plans, which is as many as a subscription includes.",
+      "You can\u2019t add another plan. You have 3 plans, and a subscription would include up to 3.",
     );
     expect(
       planLimitNoteFor(account({ ownedPlanCount: 5, plansOnSale: 5 })),
-    ).toBe("You have 5 plans, which is as many as a subscription includes.");
+    ).toBe(
+      "You can\u2019t add another plan. You have 5 plans, and a subscription would include up to 5.",
+    );
     expect(planLimitNoteFor(account({ ownedPlanCount: 4 }))).toBe(
-      "You have 4 plans, which is more than a subscription includes.",
+      "You can\u2019t add another plan. You have 4 plans, and a subscription would include up to 3.",
+    );
+  });
+
+  it("tells a known Free account the server refused what its account includes", () => {
+    // Reached only if a screen asks for the note; the paywall opens first.
+    const free = account({ ownedPlanCount: 1 });
+    const refusal = { plansIncluded: 1, ownedPlanCount: 1 };
+    expect(planLimitResponse(free, refusal)).toBe("paywall");
+    expect(planLimitNoteFor(free, refusal)).toBe(
+      "Your account includes 1 plan, and you\u2019ve reached that number.",
+    );
+  });
+
+  it("uses the server's numbers when it refuses a known Free account", () => {
+    // The app had loaded two plans; the server counts four, and says the
+    // account includes one. A subscription on sale includes three, so the
+    // paywall has nothing to offer and the note takes over.
+    const free = account({ ownedPlanCount: 2 });
+    const refusal = { plansIncluded: 1, ownedPlanCount: 4 };
+    expect(planLimitResponse(free, refusal)).toBe("note");
+    expect(planLimitNoteFor(free, refusal)).toBe(
+      "You can\u2019t add another plan. You have 4 plans, and a subscription would include up to 3.",
     );
   });
 
@@ -246,13 +294,12 @@ describe("planLimitNoteFor", () => {
   });
 
   it("uses the server's numbers after a refusal, not the ones loaded before", () => {
-    // The app had loaded a subscription with three plans; the server now
-    // says the account includes one.
+    // The app had loaded a subscription with three plans, all in use; the
+    // server now says the account includes one. Three plans are still on
+    // the list, so the note gives both numbers.
     expect(
       planLimitNoteFor(subscriber, { plansIncluded: 1, ownedPlanCount: 1 }),
-    ).toBe(
-      "Your account includes 1 plan, and you\u2019ve reached that number.",
-    );
+    ).toBe("Your account includes 1 plan, and you already have 3.");
     expect(
       planLimitNoteFor(account({ isKnown: false }), {
         plansIncluded: 3,
@@ -270,5 +317,54 @@ describe("planLimitNoteFor", () => {
         ownedPlanCount: null,
       }),
     ).toBe(PLAN_LIMIT_NOTE_TIER_UNKNOWN);
+  });
+});
+
+describe("isDroppedWhenLimitChanges", () => {
+  it("drops only the note worded from numbers the app had loaded", () => {
+    expect(isDroppedWhenLimitChanges("limit")).toBe(true);
+  });
+
+  it("keeps a refusal note, whose own refresh is what changes the numbers", () => {
+    expect(isDroppedWhenLimitChanges("refusal")).toBe(false);
+  });
+
+  it("keeps an error until the next try", () => {
+    expect(isDroppedWhenLimitChanges("error")).toBe(false);
+  });
+});
+
+describe("coversLimitNote", () => {
+  const limitNote = planLimitNote(3);
+
+  it("is false with no note under the action", () => {
+    expect(coversLimitNote(null, limitNote)).toBe(false);
+  });
+
+  it("lets a refusal note stand in for the usual one, whatever its words", () => {
+    const refusal = {
+      kind: "refusal" as const,
+      message: planLimitRefusalNote(1, 3),
+    };
+    expect(refusal.message).not.toBe(limitNote);
+    expect(coversLimitNote(refusal, limitNote)).toBe(true);
+  });
+
+  it("covers the usual note when the words are the same", () => {
+    expect(
+      coversLimitNote({ kind: "limit", message: limitNote }, limitNote),
+    ).toBe(true);
+  });
+
+  it("leaves the usual note showing beside an unrelated message", () => {
+    expect(
+      coversLimitNote(
+        { kind: "error", message: "Please try again in a moment." },
+        limitNote,
+      ),
+    ).toBe(false);
+    expect(
+      coversLimitNote({ kind: "limit", message: planLimitNote(5) }, limitNote),
+    ).toBe(false);
   });
 });

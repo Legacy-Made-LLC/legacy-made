@@ -387,13 +387,25 @@ export interface PlanLimits {
 
 /**
  * Pick the Free and Individual quotas out of the API's tier list.
- * Falls back per tier, so a partial answer still renders sensible numbers.
+ * Falls back per tier and per quota, so a partial answer (a tier left out,
+ * or a quota an older API doesn't send) still gives a number for each.
  * @param tiers GET /entitlements/tiers, or undefined while loading
  */
 export function planLimitsFrom(tiers: TierSummary[] | undefined): PlanLimits {
-  const quotasOf = (tier: "free" | "individual") =>
-    tiers?.find((t) => t.tier === tier)?.quotas ??
-    FALLBACK_TIERS.find((t) => t.tier === tier)!.quotas;
+  const quotasOf = (tier: "free" | "individual") => {
+    const bundled = FALLBACK_TIERS.find((t) => t.tier === tier)!.quotas;
+    // Typed as partial: the API's answer isn't checked against the type.
+    const sent: Partial<Record<QuotaFeature, number>> =
+      tiers?.find((t) => t.tier === tier)?.quotas ?? {};
+    const quotas = { ...bundled };
+    for (const feature of QUOTA_FEATURES) {
+      const limit = sent[feature];
+      if (typeof limit === "number" && Number.isFinite(limit)) {
+        quotas[feature] = limit;
+      }
+    }
+    return quotas;
+  };
   return { free: quotasOf("free"), individual: quotasOf("individual") };
 }
 

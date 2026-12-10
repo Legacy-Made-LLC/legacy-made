@@ -49,6 +49,11 @@ import { usePlanSwitching } from "@/hooks/usePlanSwitching";
 import { toast } from "@/hooks/useToast";
 import { isQuotaExceededFor } from "@/lib/entitlementHelpers";
 import { logger } from "@/lib/logger";
+import {
+  coversLimitNote,
+  isDroppedWhenLimitChanges,
+  type AddPlanNoticeKind,
+} from "@/lib/paidLimit";
 import { possessive } from "@/lib/planDisplay";
 import {
   DEVICE_REMOVED_MESSAGE,
@@ -58,8 +63,8 @@ import {
 /** A message under the "Start my plan" card. */
 interface StartPlanNotice {
   message: string;
-  /** True for a failure; false for a plain note such as the plan limit */
-  isError: boolean;
+  /** A failure, the plan limit, or the plan limit as the server refused it */
+  kind: AddPlanNoticeKind;
 }
 
 /** A message tied to one invitation card. */
@@ -121,24 +126,34 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
 
   // Drop a plan-limit note under "Start my plan" when the limit it describes
   // changes: after the numbers refresh (the subscription loaded, a plan was
-  // added or removed elsewhere) the sentence may no longer be true. A failure
-  // message stays until the next try.
+  // added or removed elsewhere) the sentence may no longer be true.
+  // - A failure message stays until the next try.
+  // - A note the server's refusal produced stays until the person's next
+  //   action here. Showing it refreshes the numbers, so dropping it when
+  //   they change would take the answer away a moment after it appeared.
   const limitState = [canAdd, isAtIncludedLimit, limitNote].join("|");
   const [noticeLimitState, setNoticeLimitState] = useState(limitState);
   if (noticeLimitState !== limitState) {
     setNoticeLimitState(limitState);
-    if (startPlanNotice && !startPlanNotice.isError) setStartPlanNotice(null);
+    if (startPlanNotice && isDroppedWhenLimitChanges(startPlanNotice.kind)) {
+      setStartPlanNotice(null);
+    }
   }
-  // The same sentence is never on screen twice: while it sits under "Start
-  // my plan", the copy at the bottom steps aside.
+  // The limit is never on screen twice: while a note about it sits under
+  // "Start my plan", the copy at the bottom steps aside.
   const isStartCardShown = !ownPlan && !isLoadingPlans;
   const isLimitNoteUnderStartCard =
-    isStartCardShown && startPlanNotice?.message === limitNote;
+    isStartCardShown && coversLimitNote(startPlanNotice, limitNote);
 
-  // Clear the app's notification badge each time this tab is shown.
   useFocusEffect(
     useCallback(() => {
+      // Clear the app's notification badge each time this tab is shown.
       Notifications.setBadgeCountAsync(0);
+      // Leaving the tab ends a refusal note's stay.
+      return () =>
+        setStartPlanNotice((notice) =>
+          notice?.kind === "refusal" ? null : notice,
+        );
     }, []),
   );
 
@@ -146,6 +161,9 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
     router.push({ pathname: "/plans/[planId]", params: { planId } });
 
   const handleStartMyPlan = async () => {
+    // A new try: whatever the last one left under the card goes.
+    setStartPlanNotice(null);
+
     // The user's own plan is what sign-up asked for and couldn't get: go
     // through the same step again, so the contact typed during sign-up is
     // added to it.
@@ -158,7 +176,11 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
     // under the card. A refusal from the server brings its own numbers.
     const showPlanLimit = (refusedWith?: unknown) =>
       showLimit(
-        (note) => setStartPlanNotice({ message: note, isError: false }),
+        (note) =>
+          setStartPlanNotice({
+            message: note,
+            kind: refusedWith === undefined ? "limit" : "refusal",
+          }),
         { refusedWith },
       );
     if (!canAdd) {
@@ -166,7 +188,6 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
       return;
     }
 
-    setStartPlanNotice(null);
     try {
       const plan = await createPlan({ planType: "self" });
       switchToOwnedPlan(plan);
@@ -184,12 +205,16 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
         message: isDeviceRemovedError(error)
           ? DEVICE_REMOVED_MESSAGE
           : "We couldn’t start your plan just now. Please try again in a moment.",
-        isError: true,
+        kind: "error",
       });
     }
   };
 
   const handleAddPerson = () => {
+    // The person's next action: a refusal note under "Start my plan" goes.
+    setStartPlanNotice((notice) =>
+      notice?.kind === "refusal" ? null : notice,
+    );
     if (!canAdd) {
       openUpgrade();
       return;
@@ -311,7 +336,7 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
               <Text
                 style={[
                   styles.notice,
-                  startPlanNotice.isError && styles.noticeError,
+                  startPlanNotice.kind === "error" && styles.noticeError,
                 ]}
                 accessibilityLiveRegion="polite"
               >

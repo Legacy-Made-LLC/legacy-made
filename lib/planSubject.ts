@@ -272,7 +272,9 @@ export function validateDisplayName(
     return "This needs at least one letter, number or symbol.";
   }
   if (looksLikeLink(stored)) {
-    return "This looks like a web or email address. If it’s a name, add a space after the period.";
+    // One sentence for every shape that is refused ("www.Grandma",
+    // "tel:5551234", "x.com"): no single edit fixes them all.
+    return "This looks like a web link or an email address. Please write it a different way.";
   }
   return undefined;
 }
@@ -313,6 +315,32 @@ export function validateOptionalName(
  */
 export function tidyOptionalName(value: string): string | null {
   return isBlankName(value) ? null : tidyDisplayName(value);
+}
+
+/** Shown when "their email" is the signed-in user's own address. */
+export const OWN_EMAIL_MESSAGE =
+  "That’s your own email. You can leave this blank if they don’t have one.";
+
+/**
+ * How the API's refusal of the user's own email starts (assertNotOwnEmail in
+ * the API's plans.service.ts: "That's your own email. Leave it blank if they
+ * don't have one."). Either kind of apostrophe matches.
+ */
+const API_OWN_EMAIL_REFUSAL = /^That['’]s your own email\b/;
+
+/**
+ * True when the API refused a plan because "their email" is the user's own.
+ * The form catches this itself when it knows the user's email; the API's
+ * answer covers the times it doesn't (no email from the sign-in provider,
+ * or one that differs from the API's).
+ * @param error what the save threw
+ */
+export function isOwnEmailRefusal(error: unknown): boolean {
+  return (
+    error instanceof ApiClientError &&
+    error.statusCode === 400 &&
+    API_OWN_EMAIL_REFUSAL.test(error.message)
+  );
 }
 
 /**
@@ -363,23 +391,24 @@ export function validatePlanSubject(
     ownEmailTidied &&
     email.toLowerCase() === ownEmailTidied
   ) {
-    errors.email =
-      "That’s your own email. You can leave this blank if they don’t have one.";
+    errors.email = OWN_EMAIL_MESSAGE;
   }
 
   return errors;
 }
 
 /**
- * What to say when a device that was removed from the account tries to add
- * a plan. Signing out and back in doesn't bring the device back; linking it
- * from another device does.
+ * What to say when a device whose key the server deactivated (it was
+ * reported lost from another device) tries to add a plan.
+ * - Signing out and back in doesn't bring the device back.
+ * - My Devices does: on a deactivated device it offers "Set Up This Device
+ *   Again", which opens the recovery choices (app/settings/devices.tsx).
  */
 export const DEVICE_REMOVED_MESSAGE =
-  "This device was removed from your account, so it can’t add a plan. To use it again, link it from another device in Settings.";
+  "This device was deactivated, so it can’t add a plan. To set it up again, open the menu and choose My Devices.";
 
 /**
- * True when a save failed because this device was removed from the account.
+ * True when a save failed because the server deactivated this device's key.
  * @param error what the save threw
  */
 export function isDeviceRemovedError(error: unknown): boolean {
@@ -391,7 +420,9 @@ export function isDeviceRemovedError(error: unknown): boolean {
 /**
  * What to say when saving a plan's details fails.
  *
- * - A removed device can't add a plan until it is linked again.
+ * - A deactivated device can't add a plan until it is set up again.
+ * - The API refused "their email" as the user's own: the same words the
+ *   form uses when it catches that itself.
  * - A 400 means the API refused something in the form that the checks here
  *   let through, so trying again unchanged won't help. The wording names no
  *   field: the form may hold only a plan name.
@@ -405,6 +436,7 @@ export function planDetailsErrorMessage(
   fallback: string,
 ): string {
   if (isDeviceRemovedError(error)) return DEVICE_REMOVED_MESSAGE;
+  if (isOwnEmailRefusal(error)) return OWN_EMAIL_MESSAGE;
   const wasRefused =
     error instanceof ApiClientError && error.statusCode === 400;
   return wasRefused

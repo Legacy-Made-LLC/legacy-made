@@ -16,12 +16,18 @@
  * - A links the plans it can unlock and says which it couldn't include.
  * - B settles for the plans it received when no more arrive (an older app
  *   version on A sends one plan only) and says which are still locked.
+ *
+ * A device whose key the server deactivated, but which still holds the DEK
+ * of every plan the account owns (or the account owns none), has nothing to
+ * receive. Receive mode then registers a new key for it and uploads its own
+ * copies, with no second device taking part.
  */
 
 import { useApi } from "@/api";
 import type { DekRecord } from "@/api/keys";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
+import { useShowTab } from "@/hooks/usePlanSwitching";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import {
   getKeyVersion,
@@ -34,6 +40,7 @@ import {
 import {
   prepareDeviceKeyForRecovery,
   resolveOwnedPlanDEKs,
+  uploadOwnDeviceCopy,
 } from "@/lib/crypto/planKeys";
 import { logger } from "@/lib/logger";
 import {
@@ -124,6 +131,7 @@ export default function DeviceLinkingScreen() {
   } = usePlan();
   const { userId } = useAuth();
   const { completeRecovery } = useCrypto();
+  const showTab = useShowTab();
 
   const ownedPlanIds = useMemo(
     () => ownedPlans.map((plan) => plan.id),
@@ -203,11 +211,12 @@ export default function DeviceLinkingScreen() {
 
     try {
       if (!userId) throw new Error("No user available");
-      if (ownedPlanIds.length === 0) throw new Error(NO_OWNED_PLAN_MESSAGE);
 
       // 1. The plans to link: owned plans this device can't unlock. With
       // none, an earlier attempt already brought every key over (the UI
-      // just didn't reflect it), so finish.
+      // just didn't reflect it), or this device was deactivated and kept
+      // its keys (an account that owns no plan has none to keep). Either
+      // way there is nothing to receive, so finish.
       const alreadyUnlocked = await resolveOwnedPlanDEKs({
         userId,
         planIds: ownedPlanIds,
@@ -219,6 +228,25 @@ export default function DeviceLinkingScreen() {
         (planId) => !alreadyUnlocked.has(planId),
       );
       if (pendingPlanIds.length === 0) {
+        // A deactivated device still needs a key the server lists as
+        // active, and its own copy of each plan key under it. The person
+        // started this flow, so it may register one here. A key that is
+        // still active is kept, and a copy the server has is left alone.
+        const device = await prepareDeviceKeyForRecovery(
+          userId,
+          keys,
+          "linked",
+        );
+        await device.register();
+        for (const [planId, dek] of alreadyUnlocked) {
+          await uploadOwnDeviceCopy({ userId, planId, dek, keys });
+        }
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.crypto.deviceKeys(userId),
+        });
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.crypto.serverKeys(userId),
+        });
         logger.info(
           "E2EE: Device already has its plan keys — treating as successful recovery",
         );
@@ -711,8 +739,10 @@ export default function DeviceLinkingScreen() {
           <Pressable
             style={styles.doneButton}
             onPress={() =>
+              // Receive mode is opened over the recovery screen, with or
+              // without the app under it: showTab leaves one copy of the app.
               params.mode === "receive"
-                ? router.replace("/(app)")
+                ? showTab("/(app)/(tabs)/home")
                 : router.back()
             }
             accessibilityRole="button"

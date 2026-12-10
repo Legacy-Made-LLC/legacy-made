@@ -14,6 +14,13 @@
  * - A recovery can succeed and still leave that plan locked. The screen then
  *   says so, keeps the other methods on offer, and lets the user open a plan
  *   that is unlocked on this device instead.
+ *
+ * Opened from My Devices with `?reason=deactivated`, it is the way back for
+ * a device whose key the server deactivated:
+ * - The device may already unlock every plan, so the screen doesn't leave
+ *   when it finds nothing locked.
+ * - Nothing is tried for the person. Each method registers a new device
+ *   key, and a deactivated device only does that when they choose one.
  */
 
 import { useApi } from "@/api/useApi";
@@ -31,7 +38,7 @@ import {
 } from "@/hooks/useSignOut";
 import { useAuth, useUser } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import React, {
   useCallback,
   useEffect,
@@ -143,6 +150,9 @@ export default function RecoveryScreen() {
     isLoading: isPlanLoading,
   } = usePlan();
   const { userId } = useAuth();
+  const { reason } = useLocalSearchParams<{ reason?: string }>();
+  // Setting up a deactivated device again, started from My Devices
+  const isSettingUpAgain = reason === "deactivated";
 
   const { user } = useUser();
   const signOutAndCleanUp = useSignOut();
@@ -162,6 +172,8 @@ export default function RecoveryScreen() {
   );
   // Owned plans this device can unlock
   const [unlockedPlanIds, setUnlockedPlanIds] = useState<string[]>([]);
+  // True when Legacy Made recovery (escrow) holds a copy of an owned plan
+  const [hasEscrowCopy, setHasEscrowCopy] = useState(false);
   // True when escrow recovery worked here but left the open plan locked
   const [escrowMissedOpenPlan, setEscrowMissedOpenPlan] = useState(false);
   const attemptedRef = useRef(false);
@@ -281,6 +293,16 @@ export default function RecoveryScreen() {
             .map((record) => record.planId),
         );
 
+        // A deactivated device being set up again: stay, and leave the
+        // choice of method to the person.
+        if (isSettingUpAgain) {
+          setHasEscrowCopy(
+            ownedPlanCopies.some((record) => record.dekType === "escrow"),
+          );
+          setAutoState("manual");
+          return;
+        }
+
         // Step 3: the open plan turned out to be unlocked (its key reached
         // this device in the meantime), so there is nothing to recover.
         if (openPlanId && unlocked.includes(openPlanId)) {
@@ -314,6 +336,7 @@ export default function RecoveryScreen() {
   }, [
     keys,
     isPlanLoading,
+    isSettingUpAgain,
     ownedPlanIds,
     openPlanId,
     findUnlockedPlanIds,
@@ -331,10 +354,13 @@ export default function RecoveryScreen() {
     : null;
 
   // The recovery document is offered when it can open a plan that is still
-  // locked here, or when that couldn't be checked.
+  // locked here, or when that couldn't be checked. A device being set up
+  // again may have nothing locked, so there any document copy will do.
   const hasRecoveryDoc =
     recoveryDocPlanIds === null ||
-    recoveryDocPlanIds.some((planId) => !unlockedPlanIds.includes(planId));
+    recoveryDocPlanIds.some(
+      (planId) => isSettingUpAgain || !unlockedPlanIds.includes(planId),
+    );
 
   // Other owned plans that are unlocked on this device while the open one
   // isn't: a recovery didn't include the open plan, or the plan was added
@@ -344,7 +370,10 @@ export default function RecoveryScreen() {
     (plan) => plan.id !== openPlanId && unlockedPlanIds.includes(plan.id),
   );
   const openPlanLeftOut =
-    hasSeveralPlans && openPlanName !== null && plansReadyToOpen.length > 0;
+    !isSettingUpAgain &&
+    hasSeveralPlans &&
+    openPlanName !== null &&
+    plansReadyToOpen.length > 0;
   const leftOutNotice = !openPlanLeftOut
     ? null
     : escrowMissedOpenPlan
@@ -416,8 +445,15 @@ export default function RecoveryScreen() {
           resizeMode="contain"
         />
         <Text style={styles.brandName}>Legacy Made</Text>
-        <Text style={styles.heading}>Welcome Back</Text>
-        {hasSeveralPlans && openPlanName ? (
+        <Text style={styles.heading}>
+          {isSettingUpAgain ? "Set Up This Device Again" : "Welcome Back"}
+        </Text>
+        {isSettingUpAgain ? (
+          <Text style={styles.body}>
+            This device was deactivated. Choose how you’d like to set it up
+            again.
+          </Text>
+        ) : hasSeveralPlans && openPlanName ? (
           <Text style={styles.body}>
             {openPlanName} isn&apos;t available on this device yet. Choose how
             you&apos;d like to restore access.
@@ -458,6 +494,15 @@ export default function RecoveryScreen() {
         </View>
       )}
 
+      {isSettingUpAgain && hasEscrowCopy && (
+        <RecoveryOption
+          icon="shield-checkmark-outline"
+          title="Use Legacy Made Recovery"
+          description="Restore access with the backup Legacy Made keeps for your account"
+          onPress={() => router.push("/settings/recover-escrow" as never)}
+        />
+      )}
+
       {hasRecoveryDoc && (
         <RecoveryOption
           icon="document-text-outline"
@@ -488,7 +533,17 @@ export default function RecoveryScreen() {
         ))}
 
       <View style={styles.signOutFooter}>
-        {userEmail ? (
+        {isSettingUpAgain ? (
+          // Opened over My Devices, so there is a screen to go back to
+          <Pressable
+            onPress={() => router.back()}
+            hitSlop={8}
+            accessibilityRole="button"
+            style={styles.signOutButton}
+          >
+            <Text style={styles.signOutLink}>Not now</Text>
+          </Pressable>
+        ) : userEmail ? (
           <>
             <Text style={styles.signedInAs}>Signed in as {userEmail}</Text>
             <SignOutLink
