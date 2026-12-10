@@ -204,7 +204,7 @@ When a user first authenticates, `CryptoProvider` automatically:
 3. Stores both in `expo-secure-store`:
    - `e2ee_private_key` — private key (PKCS8 DER, base64)
    - `e2ee_public_key` — public key (SPKI DER, base64)
-   - `e2ee_dek` — raw DEK (32 bytes, base64)
+   - `e2ee_plan_dek_<userId>_<planId>` — the plan's raw DEK (32 bytes, base64)
    - `e2ee_key_version` — server-assigned version number
 4. Calls `POST /encryption/setup` to:
    - Register the public key on the server
@@ -212,21 +212,55 @@ When a user first authenticates, `CryptoProvider` automatically:
    - Enable E2EE for the user's plan
 5. The server assigns a `keyVersion` for this device's key pair
 
+### Several Plans per Account (1.5.0+)
+
+An account can own several plans (the user's own and plans they manage for other people). Each plan has its own DEK. A device still has one RSA key pair.
+
+**Getting a plan's DEK on a device** (`resolveOwnedPlanDEK` in `lib/crypto/planKeys.ts`), in order:
+
+1. The DEK stored on the device for that plan (`e2ee_plan_dek_<userId>_<planId>`).
+2. The server's `device` copy wrapped for this device's key version: unwrap it and store it.
+3. The single DEK an app version before 1.5.0 stored (`e2ee_dek`), with three guards:
+   - only for the account's oldest plan (the only plan older versions knew; `GET /plans/me` is pinned to it)
+   - never for a second plan: the first match is recorded in `e2ee_legacy_dek_plan`
+   - not when the server knows this device's key, because then a missing copy means the plan isn't unlocked here
+4. Otherwise the plan is locked on this device.
+
+**Creating a plan:**
+
+- Account with device keys: the app generates the DEK, wraps it for every active device key, and sends the copies with `POST /plans`. The API rejects the request unless every active device key has exactly one copy, so each signed-in device can open the plan right away.
+- Account with no keys (its first plan): the plan is created without a DEK, and `CryptoProvider` runs the first-launch setup above for it.
+- A plan that has no DEK yet on an account that already has keys: `setUpPlanEncryption` makes one and stores a copy for each device (`POST /encryption/setup` only accepts an account with no keys).
+
+**What "needs recovery" means:** the plan that is open has encryption turned on and this device can't get its DEK. It is judged per plan, not per account.
+
+**Backups and recovery cover plans one by one:**
+
+- Escrow holds one copy per plan. When escrow is on, a new plan's DEK is added to it at creation (best effort; the key backup screen offers to add any plan that was missed).
+- A recovery document wraps every plan's DEK that exists when it is made, under one set of 12 words. The words aren't kept, so a plan added later is not covered until the user makes a new document. Backup status lists the plans each method doesn't cover (`uncoveredPlanIds`).
+- Recovery (escrow, document, device linking) restores every plan it can. It keeps the device's key pair when the server still lists it as active, so plans the device already unlocks keep working, and registers a new key pair only otherwise.
+- Device linking: the existing device wraps every owned plan's DEK for the new device's key.
+
 ### SecureStore Key Names
 
-| Key                | Contents                                          |
-| ------------------ | ------------------------------------------------- |
-| `e2ee_private_key` | RSA-OAEP-2048 private key (PKCS8 DER, base64)     |
-| `e2ee_public_key`  | RSA-OAEP-2048 public key (SPKI DER, base64)       |
-| `e2ee_dek`         | AES-256-GCM DEK (32 bytes raw, base64, ~44 chars) |
-| `e2ee_key_version` | Server-assigned version string                    |
-| `e2ee_key_id`      | Optional key ID                                   |
+| Key                               | Contents                                                         |
+| --------------------------------- | ---------------------------------------------------------------- |
+| `e2ee_private_key`                | RSA-OAEP-2048 private key (PKCS8 DER, base64)                    |
+| `e2ee_public_key`                 | RSA-OAEP-2048 public key (SPKI DER, base64)                      |
+| `e2ee_plan_dek_<userId>_<planId>` | One plan's AES-256-GCM DEK (32 bytes raw, base64)                |
+| `e2ee_plan_dek_index`             | JSON list of plan ids with a stored DEK (used to clear them)     |
+| `e2ee_dek`                        | Pre-1.5.0 single DEK. Read-only now; adopted for the oldest plan |
+| `e2ee_legacy_dek_plan`            | The plan `e2ee_dek` was matched to                               |
+| `e2ee_key_version`                | Server-assigned version string                                   |
+| `e2ee_key_id`                     | Optional key ID                                                  |
+
+All names except `e2ee_plan_dek_*` are suffixed with `_<userId>`.
 
 ### Memory Management
 
 - DEK is imported as a `CryptoKey` object and held in memory for fast encryption/decryption
 - **On app background:** DEK is cleared from memory (`AppState` listener in `CryptoProvider`)
-- **On app foreground:** DEK is reloaded from SecureStore and re-imported
+- **On app foreground:** the open plan's DEK is reloaded from SecureStore and re-imported
 - Private key is only read from SecureStore when needed (DEK unwrapping)
 
 ---
@@ -329,6 +363,8 @@ When sharing files via the iOS share sheet, encrypted files are downloaded, decr
 
 ## T6. Key Backup & Account Recovery
 
+> **Several plans (1.5.0+):** each flow below runs once per owned plan. See "Several Plans per Account" in T3 for what each backup covers and how recovery treats the device key.
+
 ### Option A — Legacy Made Escrow (Optional Opt-In)
 
 **Implementation:** The user's plaintext DEK is sent over TLS to the backend, where it is encrypted with AWS KMS and stored in Neon. On recovery, the backend decrypts the DEK via KMS and returns it over TLS to the new device.
@@ -407,7 +443,7 @@ The backup hub screen (`app/settings/key-backup.tsx`) displays the status of eac
 
 ## T7. Multi-Device Linking
 
-Each device has its own unique RSA key pair. The DEK is the same across all devices — it is wrapped separately for each device's public key.
+Each device has its own unique RSA key pair. A plan's DEK is the same across all devices — it is wrapped separately for each device's public key. An account with several plans has one DEK per plan, and linking a device transfers all of them.
 
 ### Path A — Escrow Enabled
 
@@ -417,28 +453,29 @@ If the user has opted into Legacy Made recovery, the new device authenticates vi
 
 **New device (receiver):**
 
-1. Verify no existing local keys
-2. Generate a new RSA-OAEP key pair
-3. Store private key in SecureStore
-4. Register public key on server → receive `keyVersion`
+1. Find the owned plans this device can't unlock yet (none left: finish)
+2. Get the device key ready: reuse this device's key pair when the server still lists it as active, otherwise generate a new RSA-OAEP pair and store the private key in SecureStore
+3. Register the public key on the server if it is new → receive `keyVersion`
+4. Note the `device` copies the server already holds for this key
 5. Create device-link session → receive `sessionCode`
 6. Deposit identity (`userId` + `keyVersion`) into session
 7. Display `sessionCode` to user
-8. Poll `GET /encryption/deks/mine/{userId}` every 3 seconds
+8. Poll `GET /encryption/deks` every 3 seconds for `device` copies of the locked plans wrapped for this key
 
 **Existing device (sender):**
 
-1. User enters `sessionCode`
-2. Claim session → receive new device's `userId` + `keyVersion`
-3. Fetch new device's public key matching `keyVersion`
-4. Wrap DEK with new device's public key via `wrapDEK()`
-5. Store wrapped DEK on server with `dekType: "device"`
+1. Resolve the DEK of every owned plan this device can unlock (at least one is needed)
+2. User enters `sessionCode`; claim session → receive new device's `userId` + `keyVersion`
+3. Look up the new device's public key among **this account's own** active device keys (`GET /encryption/keys/me`). A code from another account finds no key, so plan keys are only ever linked to the user's own devices
+4. Wrap each plan's DEK with the new device's public key via `wrapDEK()` and store it with `dekType: "device"`
+5. Re-wrap the DEKs of plans shared with this user (`dekType: "contact"`) for the new device
+6. Tell the user which owned plans were left out (locked on this device) or couldn't be saved
 
 **New device (completion):**
 
-1. Polling detects the new wrapped DEK
-2. Unwrap DEK with local private key
-3. Store DEK in SecureStore
+1. Polling sees new or changed copies. It finishes when every locked plan has one, or when some have arrived and no more come for two polls (a sender on an app version before 1.5.0 sends one plan only)
+2. Unwrap each DEK with the local private key and store it under its plan
+3. If the plan that was open is still locked, open one that isn't, and tell the user which plans are still locked
 4. E2EE is now active on the new device
 
 **Session lifetime:** ~10 minutes (server-configurable). No key material passes through the server — only wrapped (encrypted) DEK copies.
@@ -589,13 +626,14 @@ The recovery key never exists in application code, environment variables, or the
 
 ### Core Crypto Library
 
-| File                            | Role                                                                                                                   |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `lib/crypto/CryptoProvider.tsx` | Central orchestration: initialization, recovery detection, memory management, encrypt/decrypt, backup status           |
-| `lib/crypto/aes.ts`             | Low-level AES-256-GCM encrypt/decrypt, IV generation, base64 utilities                                                 |
-| `lib/crypto/keys.ts`            | RSA key pair generation, DEK generation, key wrapping/unwrapping, key import/export, SecureStore operations            |
-| `lib/crypto/entryEncryption.ts` | Entry/wish-specific encryption: `encryptForCreate`, `encryptForUpdate`, `decryptSensitiveFields`, `decryptIfEncrypted` |
-| `lib/crypto/fileEncryption.ts`  | File encryption with IV header: `encryptFileForUpload`, `decryptDownloadedFile`                                        |
+| File                            | Role                                                                                                                              |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `lib/crypto/CryptoProvider.tsx` | Central orchestration: initialization, recovery detection, memory management, encrypt/decrypt, backup status                      |
+| `lib/crypto/aes.ts`             | Low-level AES-256-GCM encrypt/decrypt, IV generation, base64 utilities                                                            |
+| `lib/crypto/keys.ts`            | RSA key pair generation, DEK generation, key wrapping/unwrapping, key import/export, SecureStore operations                       |
+| `lib/crypto/planKeys.ts`        | Per-plan DEKs: resolving a plan's DEK on a device, making DEKs for new plans, plan encryption setup, device key reuse in recovery |
+| `lib/crypto/entryEncryption.ts` | Entry/wish-specific encryption: `encryptForCreate`, `encryptForUpdate`, `decryptSensitiveFields`, `decryptIfEncrypted`            |
+| `lib/crypto/fileEncryption.ts`  | File encryption with IV header: `encryptFileForUpload`, `decryptDownloadedFile`                                                   |
 
 ### Hooks
 

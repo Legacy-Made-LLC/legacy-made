@@ -8,7 +8,9 @@
 import { EncryptionBadge } from "@/components/ui/EncryptionBadge";
 import { keyBackupStyles as shared } from "@/components/settings/keyBackupStyles";
 import { colors, spacing, typography } from "@/constants/theme";
+import { usePlan } from "@/data/PlanProvider";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
+import { getOwnedPlanNames } from "@/lib/planDisplay";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack, useRouter } from "expo-router";
 import React from "react";
@@ -19,6 +21,20 @@ export default function KeyBackupScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { backupStatus } = useCrypto();
+  const { ownedPlans } = usePlan();
+
+  /**
+   * A short line for a method that doesn't cover every owned plan yet.
+   * @param uncoveredPlanIds owned plans the method doesn't cover
+   * @returns null when the method covers everything
+   */
+  const coverageGapText = (uncoveredPlanIds: string[]): string | null => {
+    const names = getOwnedPlanNames(ownedPlans, uncoveredPlanIds);
+    if (names.length === 0) return null;
+    return names.length === 1
+      ? `Doesn\u2019t cover ${names[0]} yet`
+      : `Doesn\u2019t cover ${names.length} plans yet`;
+  };
 
   const hasAnyRecoveryMethod =
     backupStatus.escrow.configured || backupStatus.recoveryPhrase.configured;
@@ -36,6 +52,7 @@ export default function KeyBackupScreen() {
       isConfigured: backupStatus.escrow.configured,
       createdAt: backupStatus.escrow.createdAt,
       removedAt: backupStatus.escrow.removedAt,
+      coverageGap: coverageGapText(backupStatus.escrow.uncoveredPlanIds),
       route: "/settings/key-backup-escrow",
       configuredText: "Turned on",
       removedText: "Turned off",
@@ -52,6 +69,9 @@ export default function KeyBackupScreen() {
       isConfigured: backupStatus.recoveryPhrase.configured,
       createdAt: backupStatus.recoveryPhrase.createdAt,
       removedAt: backupStatus.recoveryPhrase.removedAt,
+      coverageGap: coverageGapText(
+        backupStatus.recoveryPhrase.uncoveredPlanIds,
+      ),
       route: "/settings/key-backup-offline-document",
       configuredText: "Set up",
       removedText: "Removed",
@@ -125,6 +145,18 @@ export default function KeyBackupScreen() {
                     {option.createdAt
                       ? ` ${new Date(option.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
                       : ""}
+                  </Text>
+                </View>
+              )}
+              {option.isConfigured && option.coverageGap && (
+                <View style={[styles.statusContainer, styles.coverageGap]}>
+                  <Ionicons
+                    name="information-circle-outline"
+                    size={16}
+                    color={colors.textSecondary}
+                  />
+                  <Text style={styles.coverageGapText}>
+                    {option.coverageGap}
                   </Text>
                 </View>
               )}
@@ -236,6 +268,15 @@ const styles = StyleSheet.create({
     fontFamily: typography.fontFamily.medium,
     fontSize: typography.sizes.caption,
     color: colors.textTertiary,
+  },
+  coverageGap: {
+    marginTop: spacing.xs,
+  },
+  coverageGapText: {
+    flex: 1,
+    fontFamily: typography.fontFamily.medium,
+    fontSize: typography.sizes.caption,
+    color: colors.textSecondary,
   },
   footer: {
     fontFamily: typography.fontFamily.regular,

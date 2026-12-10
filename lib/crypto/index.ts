@@ -14,6 +14,7 @@ export {
 export type {
   EncryptedEntryMetadata,
   EncryptedPayload,
+  KeyBackupMethodStatus,
   KeyBackupStatus,
 } from "./types";
 
@@ -33,13 +34,14 @@ export {
   exportPublicKey,
   generateDEK,
   generateKeyPair,
-  getDEK,
+  getLegacyDEK,
+  getPlanDEK,
   getPrivateKey,
   hasEncryptionKeys,
   importDEK,
   importPrivateKey,
   importPublicKey,
-  storeDEK,
+  storePlanDEK,
   storePrivateKey,
   unwrapDEK,
   wrapDEK,

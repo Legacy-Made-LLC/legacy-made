@@ -22,7 +22,7 @@ export function SharedPlanEncryptionGate({
   children,
 }: SharedPlanEncryptionGateProps) {
   const crypto = useOptionalCrypto();
-  const { isViewingSharedPlan, sharedPlanInfo, returnToMyPlan } = usePlan();
+  const { isViewingSharedPlan, sharedPlanInfo, returnToOwnedPlan } = usePlan();
 
   // Not viewing a shared plan — render children directly
   if (!isViewingSharedPlan) {
@@ -60,13 +60,13 @@ export function SharedPlanEncryptionGate({
             encryption key from their device before you can view this plan.
           </Text>
           <Pressable
-            onPress={returnToMyPlan}
+            onPress={returnToOwnedPlan}
             style={({ pressed }) => [
               styles.button,
               pressed && styles.buttonPressed,
             ]}
           >
-            <Text style={styles.buttonText}>Return to Your Plan</Text>
+            <Text style={styles.buttonText}>Go Back</Text>
           </Pressable>
         </View>
       </View>

@@ -3,23 +3,20 @@
  *
  * Encapsulates the mnemonic → DEK recovery flow so both QR scan
  * and manual word entry screens can reuse the same logic.
+ *
+ * One document opens every plan it was made for, so recovery works through
+ * all the recovery copies the account has.
  */
 
 import { useApi } from "@/api";
 import { usePlan } from "@/data/PlanProvider";
 import { base64ToUint8, uint8ToBase64 } from "@/lib/crypto/aes";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
-import { getDeviceLabel } from "@/lib/crypto/deviceLabel";
+import { importDEK } from "@/lib/crypto/keys";
 import {
-  exportPublicKey,
-  generateKeyPair,
-  importDEK,
-  storeDEK,
-  storeKeyVersion,
-  storePrivateKey,
-  storePublicKey,
-  wrapDEK,
-} from "@/lib/crypto/keys";
+  adoptRecoveredPlanDEK,
+  prepareDeviceKeyForRecovery,
+} from "@/lib/crypto/planKeys";
 import {
   RECOVERY_DOCUMENT_PBKDF2_ITERATIONS,
   RECOVERY_DOCUMENT_PBKDF2_SALT,
@@ -28,14 +25,19 @@ import { logger } from "@/lib/logger";
 import { useAuth } from "@clerk/expo";
 import { mnemonicToEntropy, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import QuickCrypto from "react-native-quick-crypto";
 
 export function useDocumentRecovery() {
   const { keys } = useApi();
-  const { myPlanId: planId } = usePlan();
+  const { ownedPlans } = usePlan();
   const { userId } = useAuth();
   const { completeRecovery } = useCrypto();
+
+  const ownedPlanIds = useMemo(
+    () => ownedPlans.map((plan) => plan.id),
+    [ownedPlans],
+  );
 
   const [isRecovering, setIsRecovering] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +45,7 @@ export function useDocumentRecovery() {
 
   const recoverFromMnemonic = useCallback(
     async (mnemonicString: string) => {
-      if (!planId || !userId) return;
+      if (ownedPlanIds.length === 0 || !userId) return;
 
       setIsRecovering(true);
       setError(null);
@@ -77,79 +79,77 @@ export function useDocumentRecovery() {
           ["decrypt"],
         );
 
-        // 4. Fetch encrypted DEK blobs from server
-        const dekRecords = await keys.listDeks(planId);
-
-        // Find the recovery document DEK
-        const mnemonicDek = dekRecords.find((d) => d.dekType === "recovery");
-        if (!mnemonicDek) {
+        // 4. Fetch the recovery document copies of the user's plan keys
+        const dekRecords = await keys.listDeks();
+        const recoveryCopies = dekRecords.filter(
+          (record) =>
+            record.dekType === "recovery" &&
+            ownedPlanIds.includes(record.planId),
+        );
+        if (recoveryCopies.length === 0) {
           throw new Error(
-            "We couldn\u2019t find a matching backup for this recovery document. It may be from a different account, or the backup may no longer be available.",
+            "We couldn’t find a matching backup for this recovery document. It may be from a different account, or the backup may no longer be available.",
           );
         }
 
-        // 5. Parse and decrypt the DEK blob
-        const blob = JSON.parse(mnemonicDek.encryptedDek) as {
-          v: number;
-          iv: string;
-          data: string;
-        };
-        const iv = base64ToUint8(blob.iv);
-        const encryptedData = base64ToUint8(blob.data);
-
-        let decryptedDEKBytes: ArrayBuffer;
-        try {
-          decryptedDEKBytes = await QuickCrypto.subtle.decrypt(
-            { name: "AES-GCM", iv },
-            wrappingKey,
-            encryptedData,
-          );
-        } catch {
+        // 5. Decrypt each copy. A copy made for a different (older) document
+        //    doesn't open with these words and is skipped.
+        const recoveredDEKs: { planId: string; dek: CryptoKey }[] = [];
+        for (const copy of recoveryCopies) {
+          try {
+            const blob = JSON.parse(copy.encryptedDek) as {
+              v: number;
+              iv: string;
+              data: string;
+            };
+            const decryptedDEKBytes = await QuickCrypto.subtle.decrypt(
+              { name: "AES-GCM", iv: base64ToUint8(blob.iv) },
+              wrappingKey,
+              base64ToUint8(blob.data),
+            );
+            const dek = await importDEK(
+              uint8ToBase64(new Uint8Array(decryptedDEKBytes)),
+            );
+            recoveredDEKs.push({ planId: copy.planId, dek });
+          } catch (decryptError) {
+            logger.info(
+              "E2EE: A recovery document copy didn't open with these words",
+              { planId: copy.planId, error: String(decryptError) },
+            );
+          }
+        }
+        if (recoveredDEKs.length === 0) {
           throw new Error(
-            "These words don\u2019t seem to match. Please double-check that you\u2019ve entered them exactly as they appear on your recovery document.",
+            "These words don’t seem to match. Please double-check that you’ve entered them exactly as they appear on your recovery document.",
           );
         }
 
-        // 6. Import DEK
-        const dekB64 = uint8ToBase64(new Uint8Array(decryptedDEKBytes));
-        const dek = await importDEK(dekB64);
+        // 6. This device's key pair: the one it has if the server still
+        //    knows it, otherwise a fresh one registered now
+        const { register } = await prepareDeviceKeyForRecovery(userId, keys);
+        const deviceKey = await register();
 
-        // 7. Generate fresh key pair for this device
-        const newKeyPair = await generateKeyPair();
-        await storePrivateKey(newKeyPair.privateKey, userId);
-        await storePublicKey(newKeyPair.publicKey, userId);
-        await storeDEK(dek, userId);
+        // 7. Keep each recovered DEK on this device and store its copy
+        //    wrapped for this device's key
+        for (const { planId, dek } of recoveredDEKs) {
+          await adoptRecoveredPlanDEK(dek, { userId, planId, deviceKey, keys });
+        }
 
-        // 8. Register new public key on server
-        const publicKeyB64 = await exportPublicKey(newKeyPair.publicKey);
-        const keyRecord = await keys.registerKey({
-          publicKey: publicKeyB64,
-          deviceLabel: getDeviceLabel("recovered"),
-          keyType: "device",
-        });
-        await storeKeyVersion(keyRecord.keyVersion, userId);
-
-        // 9. Store wrapped DEK for new key
-        const wrappedDEK = await wrapDEK(dek, newKeyPair.publicKey);
-        await keys.storeDek({
-          planId,
-          recipientId: keyRecord.userId,
-          dekType: "device",
-          encryptedDek: wrappedDEK,
-          keyVersion: keyRecord.keyVersion,
-        });
-
-        // 10. Complete recovery
+        // 8. Complete recovery
         await completeRecovery();
         setIsComplete(true);
-        logger.info("E2EE: Keys recovered from recovery document");
+        logger.info("E2EE: Keys recovered from recovery document", {
+          recoveredPlans: recoveredDEKs.length,
+          ownedPlans: ownedPlanIds.length,
+        });
       } catch (err) {
+        logger.error("E2EE: Recovery from recovery document failed", err);
         setError(err instanceof Error ? err.message : "Recovery failed");
       } finally {
         setIsRecovering(false);
       }
     },
-    [planId, userId, keys, completeRecovery],
+    [ownedPlanIds, userId, keys, completeRecovery],
   );
 
   return { recoverFromMnemonic, isRecovering, error, setError, isComplete };

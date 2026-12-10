@@ -13,24 +13,25 @@ import {
 } from "@tanstack/react-query";
 
 import { useApi } from "@/api";
+import { ApiClientError } from "@/api/errors";
 import { getDeviceLabel } from "@/lib/crypto/deviceLabel";
 import {
-  exportPublicKey,
-  generateDEK,
-  generateKeyPair,
-  getDEK,
   getKeyVersion,
   getPrivateKey,
-  getPublicKey,
   hasEncryptionKeys,
   importDEK,
-  storeDEK,
-  storeKeyVersion,
-  storePrivateKey,
-  storePublicKey,
   unwrapDEK,
-  wrapDEK,
 } from "@/lib/crypto/keys";
+import {
+  adoptRecoveredPlanDEK,
+  prepareDeviceKeyForRecovery,
+  resolveOwnedPlanDEK,
+  setUpPlanEncryption,
+} from "@/lib/crypto/planKeys";
+import type {
+  KeyBackupMethodStatus,
+  KeyBackupStatus,
+} from "@/lib/crypto/types";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
 
@@ -50,7 +51,7 @@ export function getHasEncryptionKeysQueryOptions(
 }
 
 /**
- * Query whether local encryption keys exist in SecureStore.
+ * Query whether this device has its own key pair in SecureStore.
  * staleTime: Infinity — only changes when we explicitly mutate.
  */
 export function useHasEncryptionKeysQuery(userId: string | null | undefined) {
@@ -58,18 +59,30 @@ export function useHasEncryptionKeysQuery(userId: string | null | undefined) {
 }
 
 /**
- * Query the DEK from SecureStore and import it as a CryptoKey.
- * Only enabled when hasKeys is confirmed true.
- * structuralSharing: false because CryptoKey is an opaque object.
+ * Query the DEK of a plan the user owns (see resolveOwnedPlanDEK).
+ *
+ * - Resolves to null when this device can't unlock the plan yet.
+ * - Errors (and retries) when the server can't be reached.
+ * - structuralSharing: false because CryptoKey is an opaque object.
+ *
+ * @param isOldestOwnedPlan whether `planId` is the oldest plan the user owns
  */
-export function useDEKQuery(
+export function useOwnedPlanDEKQuery(
   userId: string | null | undefined,
-  hasKeys: boolean | undefined,
+  planId: string | null | undefined,
+  isOldestOwnedPlan: boolean,
 ) {
+  const { keys } = useApi();
   return useQuery({
-    queryKey: queryKeys.crypto.dek(userId!),
-    queryFn: () => getDEK(userId!),
-    enabled: !!userId && hasKeys === true,
+    queryKey: queryKeys.crypto.planDek(userId!, planId!),
+    queryFn: () =>
+      resolveOwnedPlanDEK({
+        userId: userId!,
+        planId: planId!,
+        isOldestOwnedPlan,
+        keys,
+      }),
+    enabled: !!userId && !!planId,
     staleTime: Infinity,
     structuralSharing: false,
   });
@@ -92,7 +105,8 @@ export function useKeyVersionQuery(
 
 /**
  * Query the plan's E2EE status from the server.
- * Only enabled when hasKeys is false (to detect returning users who need recovery).
+ * Only enabled when this device has no DEK for the plan, to tell a plan that
+ * needs recovery from one that was never set up.
  */
 export function usePlanE2EEStatusQuery(
   planId: string | null | undefined,
@@ -107,69 +121,65 @@ export function usePlanE2EEStatusQuery(
 }
 
 /**
- * Query backup status (escrow + recovery phrase).
+ * Query backup status (escrow + recovery document) across the user's plans.
  * Server DEK records are the single source of truth.
  * Also fetches recovery events to populate `removedAt` for revoked methods.
+ *
+ * @param planIds ids of the plans the user owns
  */
-export function useBackupStatusQuery(
-  planId: string | null | undefined,
-  isReady: boolean,
-) {
+export function useBackupStatusQuery(planIds: string[], isReady: boolean) {
   const { keys } = useApi();
   return useQuery({
-    queryKey: queryKeys.crypto.backupStatus(planId!),
-    queryFn: async () => {
+    queryKey: queryKeys.crypto.backupStatus(planIds),
+    queryFn: async (): Promise<KeyBackupStatus> => {
       // Let network errors propagate so TanStack Query retries and stays
       // in loading/error state rather than returning a false "not configured".
       const [dekRecords, recoveryEvents] = await Promise.all([
-        keys.listDeks(planId ?? undefined),
+        keys.listDeks(),
         keys.listRecoveryEvents().catch(() => []),
       ]);
 
-      const escrowRecord = dekRecords.find((d) => d.dekType === "escrow");
-      const recoveryRecord = dekRecords.find((d) => d.dekType === "recovery");
+      /** When the newest event of a type happened, or null */
+      const latestEventAt = (eventType: string): string | null =>
+        recoveryEvents
+          .filter((event) => event.eventType === eventType)
+          .sort(
+            (a, b) =>
+              new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+          )[0]?.createdAt ?? null;
 
-      // Find most recent revocation events for each method
-      const escrowRevokedEvent = recoveryEvents
-        .filter((e) => e.eventType === "escrow_revoked")
-        .sort(
-          (a, b) =>
-            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-        )[0];
-
-      const recoveryDeregisteredEvent = recoveryEvents
-        .filter((e) => e.eventType === "recovery_key_deregistered")
-        .sort(
-          (a, b) =>
-            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-        )[0];
+      /** One method's state from the DEK copies of that type */
+      const statusFor = (
+        dekType: "escrow" | "recovery",
+        removedEventType: string,
+      ): KeyBackupMethodStatus => {
+        const copies = dekRecords.filter(
+          (record) =>
+            record.dekType === dekType && planIds.includes(record.planId),
+        );
+        if (copies.length === 0) {
+          return {
+            configured: false,
+            createdAt: null,
+            removedAt: latestEventAt(removedEventType),
+            uncoveredPlanIds: [],
+          };
+        }
+        const coveredPlanIds = new Set(copies.map((copy) => copy.planId));
+        return {
+          configured: true,
+          createdAt: copies[0].createdAt,
+          removedAt: null,
+          uncoveredPlanIds: planIds.filter((id) => !coveredPlanIds.has(id)),
+        };
+      };
 
       return {
-        escrow: escrowRecord
-          ? {
-              configured: true,
-              createdAt: escrowRecord.createdAt,
-              removedAt: null,
-            }
-          : {
-              configured: false,
-              createdAt: null,
-              removedAt: escrowRevokedEvent?.createdAt ?? null,
-            },
-        recoveryPhrase: recoveryRecord
-          ? {
-              configured: true,
-              createdAt: recoveryRecord.createdAt,
-              removedAt: null,
-            }
-          : {
-              configured: false,
-              createdAt: null,
-              removedAt: recoveryDeregisteredEvent?.createdAt ?? null,
-            },
+        escrow: statusFor("escrow", "escrow_revoked"),
+        recoveryPhrase: statusFor("recovery", "recovery_key_deregistered"),
       };
     },
-    enabled: !!planId && isReady,
+    enabled: planIds.length > 0 && isReady,
   });
 }
 
@@ -229,6 +239,26 @@ export function useServerKeysQuery(
   });
 }
 
+/** Refresh everything derived from this device's keys and plan DEKs. */
+function invalidateKeyQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+  userId: string,
+) {
+  queryClient.invalidateQueries({ queryKey: queryKeys.crypto.hasKeys(userId) });
+  queryClient.invalidateQueries({
+    queryKey: queryKeys.crypto.planDeks(userId),
+  });
+  queryClient.invalidateQueries({
+    queryKey: queryKeys.crypto.keyVersion(userId),
+  });
+  queryClient.invalidateQueries({
+    queryKey: queryKeys.crypto.serverKeys(userId),
+  });
+  queryClient.invalidateQueries({
+    queryKey: queryKeys.crypto.deviceKeys(userId),
+  });
+}
+
 /**
  * Mutation: re-register a locally-stored key with the server.
  * Used when keys exist locally and work for encrypt/decrypt, but the
@@ -252,42 +282,11 @@ export function useKeySyncMutation() {
       logger.info(
         "E2EE: Key sync — local keys not found on server, re-registering...",
       );
-
-      let publicKey = await getPublicKey(userId);
-
-      if (!publicKey) {
-        logger.info(
-          "E2EE: Key sync — no stored public key, generating new pair",
-        );
-        const keyPair = await generateKeyPair();
-        await storePrivateKey(keyPair.privateKey, userId);
-        await storePublicKey(keyPair.publicKey, userId);
-        publicKey = keyPair.publicKey;
-      }
-
-      const publicKeyB64 = await exportPublicKey(publicKey);
-      const wrappedDEK = await wrapDEK(dek, publicKey);
-
-      const { keyVersion } = await keys.setup({
-        publicKey: publicKeyB64,
-        planId,
-        encryptedDek: wrappedDEK,
-        deviceLabel: getDeviceLabel(),
-      });
-      await storeKeyVersion(keyVersion, userId);
-      await keys.enablePlanE2EE(planId);
-      logger.info("E2EE: Key sync complete, new keyVersion=" + keyVersion);
+      await setUpPlanEncryption({ userId, planId, keys, existingDEK: dek });
+      logger.info("E2EE: Key sync complete");
     },
     onSuccess: (_data, { userId }) => {
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.keyVersion(userId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.serverKeys(userId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.deviceKeys(userId),
-      });
+      invalidateKeyQueries(queryClient, userId);
     },
   });
 }
@@ -297,8 +296,8 @@ export function useKeySyncMutation() {
 // ============================================================================
 
 /**
- * Mutation: generate new keys, store locally, call keys.setup(), enable E2EE.
- * Used for new users who have never set up encryption.
+ * Mutation: give a plan its DEK and enable E2EE (see setUpPlanEncryption).
+ * Used for a plan that has no DEK yet, which today is an account's first plan.
  */
 export function useSetupKeysMutation() {
   const queryClient = useQueryClient();
@@ -312,59 +311,29 @@ export function useSetupKeysMutation() {
       planId: string;
       userId: string;
     }) => {
-      logger.info("E2EE: Generating new key pair and DEK...");
-
-      const keyPair = await generateKeyPair();
-      const dek = await generateDEK();
-
-      await storePrivateKey(keyPair.privateKey, userId);
-      await storePublicKey(keyPair.publicKey, userId);
-      await storeDEK(dek, userId);
-
-      const publicKeyB64 = await exportPublicKey(keyPair.publicKey);
-      const wrappedDEK = await wrapDEK(dek, keyPair.publicKey);
-
+      logger.info("E2EE: Setting up encryption for plan...");
       try {
-        const { keyVersion } = await keys.setup({
-          publicKey: publicKeyB64,
-          planId,
-          encryptedDek: wrappedDEK,
-          deviceLabel: getDeviceLabel(),
-        });
-        await storeKeyVersion(keyVersion, userId);
-        await keys.enablePlanE2EE(planId);
-        logger.info("E2EE: Setup complete, keyVersion=" + keyVersion);
+        await setUpPlanEncryption({ userId, planId, keys });
+        logger.info("E2EE: Setup complete");
       } catch (uploadError) {
-        // Setup failed — keys are still usable locally.
+        // Setup failed — the DEK is still usable locally.
         // retrySetupMutation will catch this on next cycle via keyVersion === null.
         logger.error("E2EE: Failed to complete setup", uploadError);
       }
-
-      logger.info("E2EE: Key generation complete");
     },
     onSuccess: (_data, { userId, planId }) => {
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.hasKeys(userId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.dek(userId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.keyVersion(userId),
-      });
+      invalidateKeyQueries(queryClient, userId);
       queryClient.invalidateQueries({
         queryKey: queryKeys.crypto.e2eeStatus(planId),
       });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.deviceKeys(userId),
-      });
+      queryClient.invalidateQueries({ queryKey: queryKeys.plan.owned() });
     },
   });
 }
 
 /**
- * Mutation: retry backend setup when keys exist locally but keyVersion is null.
- * Loads the stored public key, wraps the DEK, calls keys.setup().
+ * Mutation: retry backend setup when the plan's DEK exists locally but this
+ * device has no key version (the first upload failed).
  */
 export function useRetrySetupMutation() {
   const queryClient = useQueryClient();
@@ -380,30 +349,8 @@ export function useRetrySetupMutation() {
       planId: string;
       userId: string;
     }) => {
-      let publicKey = await getPublicKey(userId);
-
-      if (!publicKey) {
-        logger.info(
-          "E2EE: No stored public key — generating new key pair for setup retry",
-        );
-        const keyPair = await generateKeyPair();
-        await storePrivateKey(keyPair.privateKey, userId);
-        await storePublicKey(keyPair.publicKey, userId);
-        publicKey = keyPair.publicKey;
-      }
-
-      const publicKeyB64 = await exportPublicKey(publicKey);
-      const wrappedDEK = await wrapDEK(dek, publicKey);
-
-      const { keyVersion } = await keys.setup({
-        publicKey: publicKeyB64,
-        planId,
-        encryptedDek: wrappedDEK,
-        deviceLabel: getDeviceLabel(),
-      });
-      await storeKeyVersion(keyVersion, userId);
-      await keys.enablePlanE2EE(planId);
-      logger.info("E2EE: Setup retry succeeded, keyVersion=" + keyVersion);
+      await setUpPlanEncryption({ userId, planId, keys, existingDEK: dek });
+      logger.info("E2EE: Setup retry succeeded");
     },
     onSuccess: (_data, { userId }) => {
       queryClient.invalidateQueries({
@@ -412,12 +359,18 @@ export function useRetrySetupMutation() {
       queryClient.invalidateQueries({
         queryKey: queryKeys.crypto.deviceKeys(userId),
       });
+      queryClient.invalidateQueries({ queryKey: queryKeys.plan.owned() });
     },
   });
 }
 
 /**
- * Mutation: recover DEK from KMS escrow, register new key.
+ * Mutation: recover plan DEKs from KMS escrow onto this device.
+ *
+ * Tries every plan given and keeps the ones that have an escrow copy.
+ *
+ * @returns the ids of the plans recovered
+ * @throws when none of the plans could be recovered
  */
 export function useEscrowRecoveryMutation() {
   const queryClient = useQueryClient();
@@ -425,63 +378,54 @@ export function useEscrowRecoveryMutation() {
 
   return useMutation({
     mutationFn: async ({
-      planId,
+      planIds,
       userId,
     }: {
-      planId: string;
+      /** The plans the user owns */
+      planIds: string[];
       userId: string;
-    }) => {
-      const keyPair = await generateKeyPair();
-      const publicKeyB64 = await exportPublicKey(keyPair.publicKey);
+    }): Promise<string[]> => {
+      // Step 1: the device key the recovered DEKs will be wrapped for.
+      const device = await prepareDeviceKeyForRecovery(userId, keys);
 
-      const response = await keys.recoverFromEscrow({
-        planId,
-        newPublicKey: publicKeyB64,
-        deviceLabel: getDeviceLabel("recovered"),
-      });
+      // Step 2: ask escrow for each plan's DEK.
+      const recovered: { planId: string; dek: CryptoKey }[] = [];
+      let lastError: unknown = null;
+      for (const planId of planIds) {
+        try {
+          const response = await keys.recoverFromEscrow({
+            planId,
+            newPublicKey: device.publicKeyB64,
+            deviceLabel: getDeviceLabel("recovered"),
+          });
+          recovered.push({
+            planId,
+            dek: await importDEK(response.dekPlaintext),
+          });
+        } catch (error) {
+          lastError = error;
+          const noEscrowCopy =
+            error instanceof ApiClientError && error.statusCode === 404;
+          if (!noEscrowCopy) {
+            logger.error("E2EE: Escrow recovery failed for a plan", error);
+          }
+        }
+      }
+      if (recovered.length === 0) {
+        throw lastError ?? new Error("No plans to recover");
+      }
 
-      const dek = await importDEK(response.dekPlaintext);
-
-      await storePrivateKey(keyPair.privateKey, userId);
-      await storePublicKey(keyPair.publicKey, userId);
-      await storeDEK(dek, userId);
-
-      // recoverFromEscrow does not store the new public key — a separate
-      // registerKey call is needed to persist it on the server.
-      const keyRecord = await keys.registerKey({
-        publicKey: publicKeyB64,
-        deviceLabel: getDeviceLabel("recovered"),
-        keyType: "device",
-      });
-      await storeKeyVersion(keyRecord.keyVersion, userId);
-
-      const wrappedDEK = await wrapDEK(dek, keyPair.publicKey);
-      await keys.storeDek({
-        planId,
-        recipientId: keyRecord.userId,
-        dekType: "device",
-        encryptedDek: wrappedDEK,
-        keyVersion: keyRecord.keyVersion,
-      });
+      // Step 3: keep the device key, then each recovered DEK.
+      const deviceKey = await device.register();
+      for (const { planId, dek } of recovered) {
+        await adoptRecoveredPlanDEK(dek, { userId, planId, deviceKey, keys });
+      }
 
       logger.info("E2EE: Keys recovered from escrow");
+      return recovered.map(({ planId }) => planId);
     },
     onSuccess: (_data, { userId }) => {
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.hasKeys(userId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.dek(userId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.keyVersion(userId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.deviceKeys(userId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.serverKeys(userId),
-      });
+      invalidateKeyQueries(queryClient, userId);
     },
   });
 }

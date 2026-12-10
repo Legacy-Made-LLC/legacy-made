@@ -1,25 +1,26 @@
 /**
  * CryptoProvider - React context for E2EE key management
  *
- * Uses TanStack Query for reactive key initialization:
- * - hasEncryptionKeys, getDEK, getKeyVersion are queries with automatic retries
- * - getDEK is enabled only when hasEncryptionKeys === true
- * - Initialization logic is reactive derivations from query state
- * - Invalidating hasEncryptionKeys safely re-triggers the init flow
+ * Each plan has its own DEK. The provider works with two plans at a time:
+ * - the owned plan in use (`activeOwnedPlanId`): its DEK is `dekCryptoKey`,
+ *   and setup, key sync and recovery detection run for it;
+ * - the shared plan being viewed, if any: its DEK replaces it as `activeDEK`.
  *
- * The public interface (CryptoContextType) is unchanged — all consumers
- * continue working without modification.
+ * Uses TanStack Query for reactive key initialization:
+ * - the owned plan's DEK is a query (see resolveOwnedPlanDEK) with retries
+ * - Initialization logic is reactive derivations from query state
+ * - Invalidating the plan DEK queries safely re-triggers the init flow
  */
 
 import { useApi } from "@/api";
 import { usePlan } from "@/data/PlanProvider";
 import {
   useBackupStatusQuery,
-  useDEKQuery,
   useEscrowRecoveryMutation,
   useHasEncryptionKeysQuery,
   useKeySyncMutation,
   useKeyVersionQuery,
+  useOwnedPlanDEKQuery,
   usePlanE2EEStatusQuery,
   useRetrySetupMutation,
   useServerKeysQuery,
@@ -46,19 +47,22 @@ import { getKeyVersion, getPrivateKey, unwrapDEK } from "./keys";
 import type { EncryptedPayload, KeyBackupStatus } from "./types";
 
 interface CryptoContextType {
-  /** Whether keys are loaded and ready for encrypt/decrypt operations */
+  /** Whether the DEK of the owned plan in use is loaded and ready */
   isReady: boolean;
   /** Whether key initialization is in progress */
   isLoading: boolean;
-  /** In-memory DEK as CryptoKey (null if not ready) */
+  /** In-memory DEK of the owned plan in use (null if not ready) */
   dekCryptoKey: CryptoKey | null;
-  /** The DEK to use for current plan (own DEK or shared plan DEK) */
+  /** The DEK to use for the active plan (the owned plan's or the shared plan's) */
   activeDEK: CryptoKey | null;
   /** True while resolving a shared plan's DEK */
   isActiveDEKLoading: boolean;
   /** True when viewing a shared plan but no DEK exists for the contact */
   sharedPlanDEKUnavailable: boolean;
-  /** True when this device needs key recovery (returning user, no local keys) */
+  /**
+   * True when the owned plan in use is encrypted but this device has no DEK
+   * for it (a new device, or a plan added elsewhere that never reached it)
+   */
   needsRecovery: boolean;
   /** Encrypt a plaintext string */
   encrypt: (plaintext: string) => Promise<EncryptedPayload>;
@@ -77,15 +81,31 @@ interface CryptoContextType {
     planId: string,
     ownerId: string,
   ) => Promise<CryptoKey | null>;
-  /** Recover keys from escrow (new device without local keys) */
+  /** Recover the DEKs of every owned plan that has an escrow copy */
   recoverFromEscrow: () => Promise<boolean>;
   /** Clear cached shared plan DEK (e.g. on revocation) */
   clearSharedDEKCache: (planId: string) => void;
-  /** Complete recovery — reload DEK from SecureStore and mark ready */
+  /** Complete recovery — reload the plan DEKs from SecureStore and mark ready */
   completeRecovery: () => Promise<void>;
 }
 
 const CryptoContext = createContext<CryptoContextType | null>(null);
+
+/** Backup status before the query has loaded. */
+const NO_BACKUPS: KeyBackupStatus = {
+  escrow: {
+    configured: false,
+    createdAt: null,
+    removedAt: null,
+    uncoveredPlanIds: [],
+  },
+  recoveryPhrase: {
+    configured: false,
+    createdAt: null,
+    removedAt: null,
+    uncoveredPlanIds: [],
+  },
+};
 
 interface CryptoProviderProps {
   children: ReactNode;
@@ -94,18 +114,34 @@ interface CryptoProviderProps {
 export function CryptoProvider({ children }: CryptoProviderProps) {
   const { isSignedIn, userId } = useAuth();
   const { keys } = useApi();
-  const { myPlanId, isViewingSharedPlan, sharedPlanInfo } = usePlan();
+  const {
+    ownedPlans,
+    activeOwnedPlanId,
+    oldestOwnedPlanId,
+    isViewingSharedPlan,
+    sharedPlanInfo,
+  } = usePlan();
   const queryClient = useQueryClient();
 
   // ── Core queries ─────────────────────────────────────────────────────
 
   const hasKeysQuery = useHasEncryptionKeysQuery(userId);
 
-  const dekQuery = useDEKQuery(userId, hasKeysQuery.data);
+  const dekQuery = useOwnedPlanDEKQuery(
+    userId,
+    activeOwnedPlanId,
+    activeOwnedPlanId !== null && activeOwnedPlanId === oldestOwnedPlanId,
+  );
 
-  // Derived: DEK is loaded and ready
+  // Derived: the owned plan's DEK is loaded and ready
   const isReady = dekQuery.data != null;
   const dekCryptoKey = dekQuery.data ?? null;
+
+  // Derived: this device looked and has no DEK for the owned plan. False
+  // while a refetch is running, so a recovery that just finished isn't
+  // mistaken for a locked plan.
+  const hasNoPlanDEK =
+    dekQuery.isSuccess && !dekQuery.isFetching && dekQuery.data === null;
 
   const keyVersionQuery = useKeyVersionQuery(userId, isReady);
 
@@ -116,22 +152,22 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
     keyVersionQuery.data,
   );
 
-  // Only check E2EE status when no local keys (detecting returning user).
-  // Always uses the user's own plan — shared plans are irrelevant here.
+  // Only check E2EE status when this device has no DEK for the plan, to tell
+  // a plan that needs recovery from one that was never set up.
   const e2eeStatusQuery = usePlanE2EEStatusQuery(
-    myPlanId,
-    hasKeysQuery.data === false,
+    activeOwnedPlanId,
+    hasNoPlanDEK,
   );
 
-  // Backup status is always for the user's own plan (not shared plans).
-  const backupStatusQuery = useBackupStatusQuery(myPlanId, isReady);
+  // Backup status covers every plan the user owns (not shared plans).
+  const ownedPlanIds = useMemo(
+    () => ownedPlans.map((plan) => plan.id),
+    [ownedPlans],
+  );
+  const backupStatusQuery = useBackupStatusQuery(ownedPlanIds, isReady);
   const backupStatusLoaded = backupStatusQuery.isSuccess;
   const backupStatus: KeyBackupStatus = useMemo(
-    () =>
-      backupStatusQuery.data ?? {
-        escrow: { configured: false, createdAt: null, removedAt: null },
-        recoveryPhrase: { configured: false, createdAt: null, removedAt: null },
-      },
+    () => backupStatusQuery.data ?? NO_BACKUPS,
     [backupStatusQuery.data],
   );
 
@@ -173,38 +209,50 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
     dekQuery.isLoading ||
     setupMutation.isPending;
 
-  // needsRecovery: no local keys but plan already has E2EE enabled
-  // Important: hasKeysQuery.data is undefined while loading, NOT false
-  // Suppress while escrow recovery is in-flight OR just succeeded — there is
-  // a window after the mutation completes where hasKeysQuery hasn't refetched
-  // yet, so data is still `false`. isSuccess stays true until the mutation
-  // is reset, closing that gap.
+  // needsRecovery: no DEK on this device, but the plan already has E2EE
+  // enabled. Suppressed while escrow recovery is in flight.
   const needsRecovery =
     !escrowRecoveryMutation.isPending &&
-    !escrowRecoveryMutation.isSuccess &&
-    hasKeysQuery.data === false &&
+    hasNoPlanDEK &&
     e2eeStatusQuery.data?.e2eeEnabled === true;
 
-  // shouldAutoSetup: no local keys, E2EE not yet enabled, ready to set up
+  // shouldAutoSetup: no DEK on this device and the plan was never set up
   const shouldAutoSetup =
-    hasKeysQuery.data === false &&
+    hasNoPlanDEK &&
     e2eeStatusQuery.data?.e2eeEnabled === false &&
-    !!myPlanId &&
+    !!activeOwnedPlanId &&
     !!userId;
 
-  // ── Auto-setup effect (new user) ─────────────────────────────────────
+  // ── Auto-setup effect (a plan with no DEK yet) ───────────────────────
+
+  const setupMutate = setupMutation.mutate;
+  const isSetupPending = setupMutation.isPending;
+  // The plan the last setup ran for, so another plan can still be set up.
+  const setUpPlanId = setupMutation.isSuccess
+    ? setupMutation.variables?.planId
+    : undefined;
 
   useEffect(() => {
     if (
       shouldAutoSetup &&
-      !setupMutation.isPending &&
-      !setupMutation.isSuccess
+      !isSetupPending &&
+      setUpPlanId !== activeOwnedPlanId
     ) {
-      setupMutation.mutate({ planId: myPlanId!, userId: userId! });
+      setupMutate({ planId: activeOwnedPlanId!, userId: userId! });
     }
-  }, [shouldAutoSetup, setupMutation, myPlanId, userId]);
+  }, [
+    shouldAutoSetup,
+    isSetupPending,
+    setUpPlanId,
+    setupMutate,
+    activeOwnedPlanId,
+    userId,
+  ]);
 
   // ── Retry-setup effect (incomplete backend setup) ────────────────────
+
+  const retrySetupMutate = retrySetupMutation.mutate;
+  const isRetrySetupPending = retrySetupMutation.isPending;
 
   useEffect(() => {
     if (
@@ -212,13 +260,13 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
       dekCryptoKey &&
       keyVersionQuery.data === null &&
       keyVersionQuery.isFetched &&
-      myPlanId &&
+      activeOwnedPlanId &&
       userId &&
-      !retrySetupMutation.isPending
+      !isRetrySetupPending
     ) {
-      retrySetupMutation.mutate({
+      retrySetupMutate({
         dek: dekCryptoKey,
-        planId: myPlanId,
+        planId: activeOwnedPlanId,
         userId,
       });
     }
@@ -227,9 +275,10 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
     dekCryptoKey,
     keyVersionQuery.data,
     keyVersionQuery.isFetched,
-    myPlanId,
+    activeOwnedPlanId,
     userId,
-    retrySetupMutation,
+    isRetrySetupPending,
+    retrySetupMutate,
   ]);
 
   // ── Server key sync (verify local keys exist on backend) ────────────
@@ -241,10 +290,10 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
       keyVersionQuery.data != null &&
       serverKeysQuery.isFetched &&
       serverKeysQuery.data &&
-      myPlanId &&
+      activeOwnedPlanId &&
       userId &&
       !isKeySyncPending &&
-      !retrySetupMutation.isPending
+      !isRetrySetupPending
     ) {
       const localVersion = keyVersionQuery.data;
       const serverHasKey = serverKeysQuery.data.some(
@@ -259,7 +308,11 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
             serverKeysQuery.data.length +
             " keys). Re-syncing...",
         );
-        keySyncMutate({ dek: dekCryptoKey, planId: myPlanId, userId });
+        keySyncMutate({
+          dek: dekCryptoKey,
+          planId: activeOwnedPlanId,
+          userId,
+        });
       }
     }
   }, [
@@ -268,11 +321,11 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
     keyVersionQuery.data,
     serverKeysQuery.isFetched,
     serverKeysQuery.data,
-    myPlanId,
+    activeOwnedPlanId,
     userId,
     isKeySyncPending,
     keySyncMutate,
-    retrySetupMutation,
+    isRetrySetupPending,
   ]);
 
   // ── Background security: clear DEK from memory ──────────────────────
@@ -282,16 +335,16 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
       if (!userId) return;
 
       if (nextState === "background" || nextState === "inactive") {
-        // Remove DEK + shared DEK queries so they re-fetch on foreground
+        // Remove plan DEK + shared DEK queries so they re-fetch on foreground
         queryClient.removeQueries({
-          queryKey: queryKeys.crypto.dek(userId),
+          queryKey: queryKeys.crypto.planDeks(userId),
         });
         queryClient.removeQueries({
           predicate: (query) =>
             query.queryKey[0] === "crypto" && query.queryKey[1] === "sharedDEK",
         });
       }
-      // On "active", useDEKQuery automatically re-executes since the query
+      // On "active", useOwnedPlanDEKQuery automatically re-executes since the query
       // was removed (treated as fresh mount)
     };
 
@@ -398,31 +451,34 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
   // ── Recovery methods (thin wrappers around mutations) ────────────────
 
   const recoverFromEscrow = useCallback(async (): Promise<boolean> => {
-    if (!myPlanId || !userId) {
-      logger.error("E2EE: Cannot recover without myPlanId and userId");
+    if (ownedPlanIds.length === 0 || !userId) {
+      logger.error("E2EE: Cannot recover without an owned plan and userId");
       return false;
     }
     try {
-      await escrowRecoveryMutateAsync({ planId: myPlanId, userId });
+      await escrowRecoveryMutateAsync({
+        planIds: ownedPlanIds,
+        userId,
+      });
       return true;
     } catch (error) {
       logger.warn("E2EE: Escrow recovery failed", { error });
       return false;
     }
-  }, [escrowRecoveryMutateAsync, myPlanId, userId]);
+  }, [escrowRecoveryMutateAsync, ownedPlanIds, userId]);
 
   const completeRecovery = useCallback(async () => {
     if (!userId) return;
     // Refetch key queries and wait for them to resolve before returning.
-    // The escrow mutation's onSuccess already invalidated these, but the
-    // refetches may still be in-flight. Using refetchQueries ensures we
-    // block until hasKeysQuery.data is true, preventing the app layout's
-    // needsRecovery guard from redirecting back to the recovery screen.
+    // The recovery flows already invalidated these, but the refetches may
+    // still be in-flight. Using refetchQueries ensures we block until the
+    // plan's DEK is loaded, preventing the app layout's needsRecovery guard
+    // from redirecting back to the recovery screen.
     await queryClient.refetchQueries({
       queryKey: queryKeys.crypto.hasKeys(userId),
     });
     await queryClient.refetchQueries({
-      queryKey: queryKeys.crypto.dek(userId),
+      queryKey: queryKeys.crypto.planDeks(userId),
     });
     await queryClient.refetchQueries({
       queryKey: queryKeys.crypto.keyVersion(userId),

@@ -1,0 +1,623 @@
+/**
+ * Per-plan key resolution and setup, with real Web Crypto, an in-memory
+ * SecureStore and an in-memory stand-in for the keys API.
+ */
+// Node's built-in Web Crypto (globalThis.crypto, Node 19+)
+jest.mock("react-native-quick-crypto", () => ({
+  __esModule: true,
+  default: {
+    subtle: globalThis.crypto.subtle,
+    getRandomValues: (array: Uint8Array) =>
+      globalThis.crypto.getRandomValues(array),
+  },
+}));
+
+jest.mock("expo-secure-store", () => {
+  const items = new Map<string, string>();
+  return {
+    __esModule: true,
+    AFTER_FIRST_UNLOCK: 1,
+    setItemAsync: async (key: string, value: string) => {
+      items.set(key, value);
+    },
+    getItemAsync: async (key: string) => items.get(key) ?? null,
+    deleteItemAsync: async (key: string) => {
+      items.delete(key);
+    },
+    __clear: () => items.clear(),
+  };
+});
+
+jest.mock("./deviceLabel", () => ({
+  getDeviceLabel: (suffix?: string) =>
+    suffix ? `Test device (${suffix})` : "Test device",
+}));
+
+jest.mock("@/lib/logger", () => ({
+  logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+}));
+
+import type { DekRecord, UserKeyRecord } from "@/api/keys";
+import * as SecureStore from "expo-secure-store";
+
+import {
+  exportDEK,
+  exportPublicKey,
+  generateDEK,
+  generateKeyPair,
+  getKeyVersion,
+  getLegacyDEKPlanId,
+  getPlanDEK,
+  getPrivateKey,
+  getPublicKey,
+  storeDEK,
+  storeKeyVersion,
+  storePlanDEK,
+  storePrivateKey,
+  storePublicKey,
+  unwrapDEK,
+  wrapDEK,
+} from "./keys";
+import {
+  ensureDeviceKey,
+  prepareDeviceKeyForRecovery,
+  prepareNewPlanDEK,
+  resolveOwnedPlanDEK,
+  setUpPlanEncryption,
+} from "./planKeys";
+
+const USER_ID = "user_1";
+const OLDEST_PLAN = "plan-oldest";
+const NEWER_PLAN = "plan-newer";
+
+/** In-memory stand-in for the parts of the keys API the helpers call. */
+function makeFakeKeysApi() {
+  const keyRecords: UserKeyRecord[] = [];
+  const dekRecords: DekRecord[] = [];
+  const e2eeEnabledPlans: string[] = [];
+  const calls: string[] = [];
+
+  /** Add a key record the way the server would, with the next version. */
+  const addKey = (
+    publicKey: string,
+    overrides: Partial<UserKeyRecord> = {},
+  ): UserKeyRecord => {
+    const record: UserKeyRecord = {
+      id: `key-${keyRecords.length + 1}`,
+      userId: USER_ID,
+      publicKey,
+      keyVersion: keyRecords.length + 1,
+      deviceLabel: null,
+      keyType: "device",
+      isActive: true,
+      deactivatedAt: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      ...overrides,
+    };
+    keyRecords.push(record);
+    return record;
+  };
+
+  /** Add a DEK copy the way the server would. */
+  const addDek = (
+    planId: string,
+    keyVersion: number,
+    encryptedDek: string,
+    dekType: DekRecord["dekType"] = "device",
+  ): DekRecord => {
+    const record = {
+      id: `dek-${dekRecords.length + 1}`,
+      planId,
+      ownerId: USER_ID,
+      recipientId: USER_ID,
+      dekType,
+      encryptedDek,
+      keyVersion,
+      createdAt: "2026-01-01T00:00:00Z",
+    } as DekRecord;
+    dekRecords.push(record);
+    return record;
+  };
+
+  return {
+    keyRecords,
+    dekRecords,
+    e2eeEnabledPlans,
+    calls,
+    addKey,
+    addDek,
+    api: {
+      getMyKeys: async (includeInactive?: boolean) => {
+        calls.push("getMyKeys");
+        return keyRecords.filter((key) => includeInactive || key.isActive);
+      },
+      getMyDeks: async (planId: string) => {
+        calls.push("getMyDeks");
+        return dekRecords.filter((dek) => dek.planId === planId);
+      },
+      setup: async (data: {
+        publicKey: string;
+        planId: string;
+        encryptedDek: string;
+      }) => {
+        calls.push("setup");
+        if (keyRecords.length > 0) throw new Error("409: keys already exist");
+        const key = addKey(data.publicKey);
+        addDek(data.planId, key.keyVersion, data.encryptedDek);
+        return { keyVersion: key.keyVersion };
+      },
+      registerKey: async (data: { publicKey: string }) => {
+        calls.push("registerKey");
+        return addKey(data.publicKey);
+      },
+      storeDek: async (data: {
+        planId: string;
+        keyVersion: number;
+        encryptedDek: string;
+      }) => {
+        calls.push("storeDek");
+        return addDek(data.planId, data.keyVersion, data.encryptedDek);
+      },
+      enablePlanE2EE: async (planId: string) => {
+        calls.push("enablePlanE2EE");
+        e2eeEnabledPlans.push(planId);
+      },
+    },
+  };
+}
+
+type FakeKeys = ReturnType<typeof makeFakeKeysApi>;
+/** The fake, typed as the API the helpers expect. */
+function apiOf(fake: FakeKeys) {
+  return fake.api as unknown as Parameters<
+    typeof setUpPlanEncryption
+  >[0]["keys"] &
+    Parameters<typeof resolveOwnedPlanDEK>[0]["keys"];
+}
+
+/** Give this device a key pair the server knows about. */
+async function registerThisDevice(fake: FakeKeys): Promise<CryptoKeyPair> {
+  const keyPair = await generateKeyPair();
+  await storePrivateKey(keyPair.privateKey, USER_ID);
+  await storePublicKey(keyPair.publicKey, USER_ID);
+  const record = fake.addKey(await exportPublicKey(keyPair.publicKey));
+  await storeKeyVersion(record.keyVersion, USER_ID);
+  return keyPair;
+}
+
+/** Two DEKs are the same key when their raw bytes match. */
+async function expectSameDEK(
+  actual: CryptoKey | null,
+  expected: CryptoKey,
+): Promise<void> {
+  expect(actual).not.toBeNull();
+  if (actual) expect(await exportDEK(actual)).toBe(await exportDEK(expected));
+}
+
+beforeEach(() => {
+  (SecureStore as unknown as { __clear: () => void }).__clear();
+});
+
+describe("resolveOwnedPlanDEK", () => {
+  it("returns the key already on the device without asking the server", async () => {
+    const fake = makeFakeKeysApi();
+    const dek = await generateDEK();
+    await storePlanDEK(dek, USER_ID, NEWER_PLAN);
+
+    const resolved = await resolveOwnedPlanDEK({
+      userId: USER_ID,
+      planId: NEWER_PLAN,
+      isOldestOwnedPlan: false,
+      keys: apiOf(fake),
+    });
+
+    await expectSameDEK(resolved, dek);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("unwraps the server copy made for this device and keeps it", async () => {
+    const fake = makeFakeKeysApi();
+    const keyPair = await registerThisDevice(fake);
+    const dek = await generateDEK();
+    fake.addDek(NEWER_PLAN, 1, await wrapDEK(dek, keyPair.publicKey));
+
+    const resolved = await resolveOwnedPlanDEK({
+      userId: USER_ID,
+      planId: NEWER_PLAN,
+      isOldestOwnedPlan: false,
+      keys: apiOf(fake),
+    });
+
+    await expectSameDEK(resolved, dek);
+    await expectSameDEK(await getPlanDEK(USER_ID, NEWER_PLAN), dek);
+  });
+
+  it("ignores copies made for other devices", async () => {
+    const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
+    const otherDevice = await generateKeyPair();
+    fake.addKey(await exportPublicKey(otherDevice.publicKey));
+    fake.addDek(
+      NEWER_PLAN,
+      2,
+      await wrapDEK(await generateDEK(), otherDevice.publicKey),
+    );
+
+    const resolved = await resolveOwnedPlanDEK({
+      userId: USER_ID,
+      planId: NEWER_PLAN,
+      isOldestOwnedPlan: false,
+      keys: apiOf(fake),
+    });
+
+    expect(resolved).toBeNull();
+  });
+
+  describe("the key an older app version stored", () => {
+    it("is adopted for the oldest plan on a device the server doesn't know", async () => {
+      const fake = makeFakeKeysApi();
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+      });
+
+      await expectSameDEK(resolved, legacyDEK);
+      await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), legacyDEK);
+    });
+
+    it("is never used for a plan that isn't the oldest", async () => {
+      const fake = makeFakeKeysApi();
+      await storeDEK(await generateDEK(), USER_ID);
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: NEWER_PLAN,
+        isOldestOwnedPlan: false,
+        keys: apiOf(fake),
+      });
+
+      expect(resolved).toBeNull();
+      expect(await getPlanDEK(USER_ID, NEWER_PLAN)).toBeNull();
+    });
+
+    it("is not adopted when the server knows this device but has no copy for it", async () => {
+      const fake = makeFakeKeysApi();
+      await registerThisDevice(fake);
+      await storeDEK(await generateDEK(), USER_ID);
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+      });
+
+      expect(resolved).toBeNull();
+    });
+
+    it("is never adopted for a second plan once matched to one", async () => {
+      const fake = makeFakeKeysApi();
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+
+      // First matched to the plan that was the oldest at the time.
+      await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+      });
+
+      // That plan is later deleted and another becomes the oldest.
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: NEWER_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+      });
+
+      expect(resolved).toBeNull();
+    });
+
+    it("is matched to the oldest plan when the server copy unlocks it", async () => {
+      const fake = makeFakeKeysApi();
+      const keyPair = await registerThisDevice(fake);
+      const dek = await generateDEK();
+      fake.addDek(OLDEST_PLAN, 1, await wrapDEK(dek, keyPair.publicKey));
+      await storeDEK(dek, USER_ID);
+
+      await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+      });
+
+      expect(await getLegacyDEKPlanId(USER_ID)).toBe(OLDEST_PLAN);
+    });
+
+    it("loses to the server copy when both exist", async () => {
+      const fake = makeFakeKeysApi();
+      const keyPair = await registerThisDevice(fake);
+      const serverDEK = await generateDEK();
+      fake.addDek(OLDEST_PLAN, 1, await wrapDEK(serverDEK, keyPair.publicKey));
+      await storeDEK(await generateDEK(), USER_ID);
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+      });
+
+      await expectSameDEK(resolved, serverDEK);
+    });
+  });
+
+  it("throws when the server can't be reached, so the plan isn't treated as locked", async () => {
+    const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
+    const keys = {
+      ...apiOf(fake),
+      getMyDeks: async () => {
+        throw new Error("Network request failed");
+      },
+    };
+
+    await expect(
+      resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: NEWER_PLAN,
+        isOldestOwnedPlan: false,
+        keys,
+      }),
+    ).rejects.toThrow("Network request failed");
+  });
+});
+
+describe("prepareNewPlanDEK", () => {
+  it("returns nothing for an account with no device keys", async () => {
+    const fake = makeFakeKeysApi();
+    expect(await prepareNewPlanDEK(apiOf(fake))).toBeNull();
+  });
+
+  it("wraps the new key once for each active device key", async () => {
+    const fake = makeFakeKeysApi();
+    const phone = await generateKeyPair();
+    const tablet = await generateKeyPair();
+    const retired = await generateKeyPair();
+    const recovery = await generateKeyPair();
+    fake.addKey(await exportPublicKey(phone.publicKey));
+    fake.addKey(await exportPublicKey(tablet.publicKey));
+    fake.addKey(await exportPublicKey(retired.publicKey), { isActive: false });
+    fake.addKey(await exportPublicKey(recovery.publicKey), {
+      keyType: "recovery",
+    });
+
+    const prepared = await prepareNewPlanDEK(apiOf(fake));
+
+    expect(prepared).not.toBeNull();
+    if (!prepared) return;
+    expect(prepared.copies.map((copy) => copy.keyVersion)).toEqual([1, 2]);
+    await expectSameDEK(
+      await unwrapDEK(prepared.copies[0].encryptedDek, phone.privateKey),
+      prepared.dek,
+    );
+    await expectSameDEK(
+      await unwrapDEK(prepared.copies[1].encryptedDek, tablet.privateKey),
+      prepared.dek,
+    );
+  });
+});
+
+describe("setUpPlanEncryption", () => {
+  it("registers the account's first key together with the plan's key", async () => {
+    const fake = makeFakeKeysApi();
+
+    const dek = await setUpPlanEncryption({
+      userId: USER_ID,
+      planId: OLDEST_PLAN,
+      keys: apiOf(fake),
+    });
+
+    expect(fake.calls).toEqual(["getMyKeys", "setup", "enablePlanE2EE"]);
+    expect(await getKeyVersion(USER_ID)).toBe(1);
+    expect(fake.e2eeEnabledPlans).toEqual([OLDEST_PLAN]);
+    await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), dek);
+
+    // The copy the server holds opens with this device's private key.
+    const privateKey = await getPrivateKey(USER_ID);
+    expect(privateKey).not.toBeNull();
+    if (!privateKey) return;
+    await expectSameDEK(
+      await unwrapDEK(fake.dekRecords[0].encryptedDek, privateKey),
+      dek,
+    );
+  });
+
+  it("stores a copy for every device when the account already has keys", async () => {
+    const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
+    const tablet = await generateKeyPair();
+    fake.addKey(await exportPublicKey(tablet.publicKey));
+
+    const dek = await setUpPlanEncryption({
+      userId: USER_ID,
+      planId: NEWER_PLAN,
+      keys: apiOf(fake),
+    });
+
+    expect(fake.calls).not.toContain("setup");
+    expect(fake.calls).not.toContain("registerKey");
+    expect(fake.dekRecords.map((record) => record.keyVersion)).toEqual([1, 2]);
+    await expectSameDEK(
+      await unwrapDEK(fake.dekRecords[1].encryptedDek, tablet.privateKey),
+      dek,
+    );
+    expect(fake.e2eeEnabledPlans).toEqual([NEWER_PLAN]);
+  });
+
+  it("registers this device as one more key when the server doesn't know it", async () => {
+    const fake = makeFakeKeysApi();
+    const otherDevice = await generateKeyPair();
+    fake.addKey(await exportPublicKey(otherDevice.publicKey));
+
+    await setUpPlanEncryption({
+      userId: USER_ID,
+      planId: NEWER_PLAN,
+      keys: apiOf(fake),
+    });
+
+    expect(fake.calls).not.toContain("setup");
+    expect(fake.calls).toContain("registerKey");
+    expect(await getKeyVersion(USER_ID)).toBe(2);
+    expect(fake.dekRecords.map((record) => record.keyVersion)).toEqual([1, 2]);
+  });
+
+  it("uploads a key the device already holds instead of making a new one", async () => {
+    const fake = makeFakeKeysApi();
+    const existingDEK = await generateDEK();
+
+    const dek = await setUpPlanEncryption({
+      userId: USER_ID,
+      planId: OLDEST_PLAN,
+      keys: apiOf(fake),
+      existingDEK,
+    });
+
+    await expectSameDEK(dek, existingDEK);
+  });
+
+  it("keeps the key on the device when the upload fails", async () => {
+    const fake = makeFakeKeysApi();
+    const keys = {
+      ...apiOf(fake),
+      setup: async () => {
+        throw new Error("Network request failed");
+      },
+    };
+
+    await expect(
+      setUpPlanEncryption({ userId: USER_ID, planId: OLDEST_PLAN, keys }),
+    ).rejects.toThrow("Network request failed");
+    expect(await getPlanDEK(USER_ID, OLDEST_PLAN)).not.toBeNull();
+  });
+});
+
+describe("prepareDeviceKeyForRecovery", () => {
+  it("reuses this device's key when the server still lists it", async () => {
+    const fake = makeFakeKeysApi();
+    const keyPair = await registerThisDevice(fake);
+
+    const prepared = await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake));
+    const deviceKey = await prepared.register();
+
+    expect(prepared.publicKeyB64).toBe(
+      await exportPublicKey(keyPair.publicKey),
+    );
+    expect(deviceKey.keyVersion).toBe(1);
+    expect(fake.calls).not.toContain("registerKey");
+  });
+
+  it("makes a new key pair, and keeps nothing until it is registered", async () => {
+    const fake = makeFakeKeysApi();
+
+    const prepared = await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake));
+    expect(await getPrivateKey(USER_ID)).toBeNull();
+    expect(fake.keyRecords).toHaveLength(0);
+
+    const deviceKey = await prepared.register();
+    expect(await getPrivateKey(USER_ID)).not.toBeNull();
+    expect(await getKeyVersion(USER_ID)).toBe(deviceKey.keyVersion);
+    expect(fake.keyRecords).toHaveLength(1);
+  });
+
+  it("reuses a key whose public half was never stored on the device", async () => {
+    // Devices linked by app versions before 1.5.0 kept the private key only.
+    const fake = makeFakeKeysApi();
+    const keyPair = await generateKeyPair();
+    await storePrivateKey(keyPair.privateKey, USER_ID);
+    const record = fake.addKey(await exportPublicKey(keyPair.publicKey));
+    await storeKeyVersion(record.keyVersion, USER_ID);
+
+    const prepared = await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake));
+    const deviceKey = await prepared.register();
+
+    expect(deviceKey.keyVersion).toBe(1);
+    expect(fake.calls).not.toContain("registerKey");
+    expect(prepared.publicKeyB64).toBe(record.publicKey);
+    // The public half is kept from now on.
+    const storedPublicKey = await getPublicKey(USER_ID);
+    expect(storedPublicKey).not.toBeNull();
+    expect(await exportPublicKey(storedPublicKey!)).toBe(record.publicKey);
+  });
+
+  it("doesn't trust a server key record that doesn't pair with the private key", async () => {
+    const fake = makeFakeKeysApi();
+    const keyPair = await generateKeyPair();
+    const someOtherKeyPair = await generateKeyPair();
+    await storePrivateKey(keyPair.privateKey, USER_ID);
+    const record = fake.addKey(
+      await exportPublicKey(someOtherKeyPair.publicKey),
+    );
+    await storeKeyVersion(record.keyVersion, USER_ID);
+
+    const prepared = await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake));
+    const deviceKey = await prepared.register();
+
+    expect(deviceKey.keyVersion).toBe(2);
+    expect(prepared.publicKeyB64).not.toBe(record.publicKey);
+  });
+
+  it("replaces a key pair the server has deactivated", async () => {
+    const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
+    fake.keyRecords[0].isActive = false;
+
+    const prepared = await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake));
+    const deviceKey = await prepared.register();
+
+    expect(deviceKey.keyVersion).toBe(2);
+  });
+});
+
+describe("ensureDeviceKey", () => {
+  it("registers a device key for an account that has none", async () => {
+    const fake = makeFakeKeysApi();
+
+    const deviceKey = await ensureDeviceKey(USER_ID, apiOf(fake));
+
+    expect(fake.keyRecords).toHaveLength(1);
+    expect(fake.keyRecords[0].keyType).toBe("device");
+    expect(deviceKey.keyVersion).toBe(fake.keyRecords[0].keyVersion);
+    expect(await getPrivateKey(USER_ID)).not.toBeNull();
+    expect(await getKeyVersion(USER_ID)).toBe(deviceKey.keyVersion);
+  });
+
+  it("does nothing when the server already knows this device", async () => {
+    const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
+
+    const first = await ensureDeviceKey(USER_ID, apiOf(fake));
+    const second = await ensureDeviceKey(USER_ID, apiOf(fake));
+
+    expect(first.keyVersion).toBe(1);
+    expect(second.keyVersion).toBe(1);
+    expect(fake.calls).not.toContain("registerKey");
+  });
+
+  it("lets the account's first plan be created with a copy for this device", async () => {
+    const fake = makeFakeKeysApi();
+    await ensureDeviceKey(USER_ID, apiOf(fake));
+
+    const prepared = await prepareNewPlanDEK(apiOf(fake));
+
+    expect(prepared?.copies.map((copy) => copy.keyVersion)).toEqual([1]);
+  });
+});

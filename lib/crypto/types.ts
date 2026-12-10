@@ -20,10 +20,23 @@ export interface EncryptedEntryMetadata {
   isEncrypted: true;
 }
 
+/** One backup method's state across the plans the user owns */
+export interface KeyBackupMethodStatus {
+  /** True when at least one owned plan is backed up this way */
+  configured: boolean;
+  createdAt: string | null;
+  removedAt: string | null;
+  /**
+   * Owned plans this method doesn't cover yet, e.g. a plan added after the
+   * recovery document was made. Empty when not configured.
+   */
+  uncoveredPlanIds: string[];
+}
+
 /** Key backup status tracking which methods the user has configured */
 export interface KeyBackupStatus {
-  escrow: { configured: boolean; createdAt: string | null; removedAt: string | null };
-  recoveryPhrase: { configured: boolean; createdAt: string | null; removedAt: string | null };
+  escrow: KeyBackupMethodStatus;
+  recoveryPhrase: KeyBackupMethodStatus;
 }
 
 /** Algorithm identifiers for the user_keys table */
