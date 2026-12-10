@@ -37,6 +37,25 @@ export function getOwnedPlanName(plan: Plan): string {
 }
 
 /**
+ * The name of a plan the user owns, for use inside a sentence.
+ *
+ * The user's own plan with no nickname is "My plan" as a label, which reads
+ * oddly in text the app says to the user ("Turn off … for My plan?"), so
+ * here it is "your plan". Every other plan keeps its name.
+ *
+ * @param position "start" when the name opens the sentence ("Your plan"),
+ *   "middle" (the default) anywhere else ("your plan")
+ */
+export function getOwnedPlanNameInSentence(
+  plan: Plan,
+  position: "start" | "middle" = "middle",
+): string {
+  const name = getOwnedPlanName(plan);
+  if (name !== OWN_PLAN_NAME) return name;
+  return position === "start" ? "Your plan" : "your plan";
+}
+
+/**
  * First name of the person a plan shared with the user is about: the person
  * it is managed for, else the owner.
  */

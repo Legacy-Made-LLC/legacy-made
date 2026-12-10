@@ -5,7 +5,8 @@
  * Includes clear disclosure about what this means for privacy.
  *
  * Recovery is set plan by plan:
- * - An account with one owned plan sees one on/off for that plan.
+ * - An account with one owned plan sees one on/off for that plan. Turning
+ *   it off asks first, as the plan's own switch does.
  * - An account with several owned plans sees one switch per plan (the same
  *   switch as on each plan's page, see PlanRecoverySwitch).
  * - A plan with the switch off is the owner's choice. Nothing here calls it
@@ -13,7 +14,10 @@
  */
 
 import type { Plan } from "@/api/types";
-import { PlanRecoverySwitch } from "@/components/plans/PlanRecoverySwitch";
+import {
+  confirmTurnOffPlanRecovery,
+  PlanRecoverySwitch,
+} from "@/components/plans/PlanRecoverySwitch";
 import { keyBackupStyles as shared } from "@/components/settings/keyBackupStyles";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
@@ -161,6 +165,14 @@ function OnePlanRecovery() {
     }
   }, [ownedPlanIds, revokeEscrow, resetRevoke]);
 
+  // Turning off asks first, with the same question as the plan's own switch
+  // (see PlanRecoverySwitch): it removes a way back into the plan.
+  const onlyPlan = ownedPlans.length === 1 ? ownedPlans[0] : null;
+  const confirmRevoke = useCallback(() => {
+    if (!onlyPlan) return;
+    confirmTurnOffPlanRecovery(onlyPlan, handleRevoke);
+  }, [onlyPlan, handleRevoke]);
+
   // Derive content for the shared layout based on current state
   const formatDate = (date: string) =>
     new Date(date).toLocaleDateString("en-US", {
@@ -183,7 +195,7 @@ function OnePlanRecovery() {
         actionTitle: "Turn off Legacy Made Recovery",
         actionDescription:
           "Legacy Made will no longer store a copy of your key. You\u2019ll need another recovery method if you lose your device.",
-        actionOnPress: handleRevoke,
+        actionOnPress: confirmRevoke,
         actionPending: isRevokePending,
       }
     : {

@@ -5,6 +5,7 @@ import {
   formatNameList,
   getInitial,
   getOwnedPlanAccent,
+  getOwnedPlanNameInSentence,
   getOwnedPlanNames,
   getPlanAccent,
   getSharedPlanAccent,
@@ -111,6 +112,26 @@ describe("getOwnedPlanNames", () => {
 
   it("leaves out ids that aren't the user's plans", () => {
     expect(getOwnedPlanNames(ownedPlans, ["gone"])).toEqual([]);
+  });
+});
+
+describe("getOwnedPlanNameInSentence", () => {
+  it('calls the user\'s own plan "your plan" inside a sentence', () => {
+    expect(getOwnedPlanNameInSentence(plan({ planType: "self" }))).toBe(
+      "your plan",
+    );
+    expect(
+      getOwnedPlanNameInSentence(plan({ planType: "self" }), "start"),
+    ).toBe("Your plan");
+  });
+
+  it("keeps a nickname and another person's plan name as they are", () => {
+    const linda = plan({ planType: "dependent", forName: "Linda" });
+    const named = plan({ planType: "self", nickname: "Family binder" });
+
+    expect(getOwnedPlanNameInSentence(linda)).toBe("Linda’s plan");
+    expect(getOwnedPlanNameInSentence(linda, "start")).toBe("Linda’s plan");
+    expect(getOwnedPlanNameInSentence(named)).toBe("Family binder");
   });
 });
 

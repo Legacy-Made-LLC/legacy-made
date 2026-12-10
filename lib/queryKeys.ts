@@ -115,3 +115,14 @@ export const queryKeys = {
     recoveryEvents: () => ['crypto', 'recoveryEvents'] as const,
   },
 } as const;
+
+/**
+ * Mutation keys, for mutations whose progress is read from the mutation
+ * cache (useMutationState) by more than one mounted component.
+ */
+export const mutationKeys = {
+  crypto: {
+    // A change to one plan's Legacy Made recovery (escrow) switch
+    planEscrow: (planId: string) => ['crypto', 'planEscrow', planId] as const,
+  },
+} as const;

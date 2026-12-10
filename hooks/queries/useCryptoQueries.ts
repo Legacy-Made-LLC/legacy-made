@@ -124,12 +124,23 @@ export function usePlanE2EEStatusQuery(
   });
 }
 
+/** How long "is this plan's key on this device" is believed: 5 minutes. */
+const PLAN_KEY_ON_DEVICE_STALE_MS = 5 * 60 * 1000;
+
 /**
  * Query whether this device holds the key of a plan the user owns, without
  * keeping the key in the query cache.
  *
  * Used where an action needs the key but the plan isn't the open one, e.g.
  * turning Legacy Made recovery on for a plan from its switch.
+ *
+ * The answer is kept for PLAN_KEY_ON_DEVICE_STALE_MS, because the check can
+ * read the plan's items from the server and store a key:
+ * - A key reaches this device through device linking or a recovery, and
+ *   both refresh this query when they finish (completeRecovery and
+ *   invalidateKeyQueries), so the answer doesn't wait on the stale time.
+ * - A try to turn recovery on that finds no key sets the answer to false
+ *   (see useSetPlanEscrowMutation).
  *
  * @param isOldestOwnedPlan whether `planId` is the oldest plan the user owns
  * @param isNeeded false skips the check (it can read from the server)
@@ -156,10 +167,7 @@ export function usePlanKeyOnDeviceQuery(
       return dek !== null;
     },
     enabled: !!userId && isNeeded,
-    // Checked again each time a screen asks: a key can reach this device
-    // between visits (device linking, a recovery), and the check is a local
-    // read when the key is already here.
-    staleTime: 0,
+    staleTime: PLAN_KEY_ON_DEVICE_STALE_MS,
   });
 }
 

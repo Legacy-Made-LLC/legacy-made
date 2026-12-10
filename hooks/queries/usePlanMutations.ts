@@ -9,14 +9,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useApi } from "@/api";
 import { ApiClientError } from "@/api/errors";
-import type { KeysService } from "@/api/keys";
 import type { PlansService } from "@/api/plans";
 import type { NewPlanDetails, Plan, UpdatePlanRequest } from "@/api/types";
 import { useOnboardingContext } from "@/data/OnboardingContext";
 import { storePlanDEK } from "@/lib/crypto/keys";
-import { type PlanContentApi, prepareNewPlanDEK } from "@/lib/crypto/planKeys";
-import { escrowPlanKeys } from "./useKeyBackupMutations";
-import { newPlanStartsWithEscrow } from "@/lib/escrowPlans";
+import { startNewPlanEscrow } from "@/lib/crypto/planEscrow";
+import { prepareNewPlanDEK } from "@/lib/crypto/planKeys";
 import { logger } from "@/lib/logger";
 import { findCreatedPlan, mayHaveCreatedPlan } from "@/lib/planCreation";
 import { queryKeys } from "@/lib/queryKeys";
@@ -31,56 +29,6 @@ interface CreatePlanMutationOptions {
    * (see "Onboarding answers" on useCreatePlanMutation).
    */
   isOnboardingPlan?: boolean;
-}
-
-/**
- * Give a new plan its starting setting for Legacy Made recovery (escrow).
- *
- * The new plan copies the user's own plan, or the oldest plan they own when
- * they have no own plan (see newPlanStartsWithEscrow). When that plan has
- * recovery on, the new plan's key is put in escrow too.
- *
- * Best effort: a failure is logged and leaves the new plan's switch off,
- * where the user can turn it on.
- *
- * @param newPlanId the plan that was just created
- * @param ownedPlansBefore the plans owned before it, when they were loaded
- */
-async function startNewPlanEscrow(
-  newPlanId: string,
-  ownedPlansBefore: readonly Plan[] | undefined,
-  userId: string,
-  plans: PlansService,
-  keys: KeysService,
-  content: PlanContentApi,
-): Promise<void> {
-  try {
-    // 1. The plans the new one can copy its setting from.
-    const otherOwnedPlans = (ownedPlansBefore ?? (await plans.list())).filter(
-      (plan) => plan.id !== newPlanId,
-    );
-
-    // 2. The plans that have recovery on.
-    const copies = await keys.listDeks();
-    const escrowPlanIds = copies
-      .filter((copy) => copy.dekType === "escrow")
-      .map((copy) => copy.planId);
-    if (!newPlanStartsWithEscrow(otherOwnedPlans, escrowPlanIds)) return;
-
-    // 3. Turn it on for the new plan.
-    await escrowPlanKeys(
-      // A new plan is never the oldest one, so no pre-multi-plan key applies.
-      { planIds: [newPlanId], oldestPlanId: null, userId },
-      keys,
-      content,
-    );
-  } catch (error) {
-    logger.error(
-      "E2EE: Couldn't turn on escrow recovery for the new plan",
-      error,
-      { planId: newPlanId },
-    );
-  }
 }
 
 /**

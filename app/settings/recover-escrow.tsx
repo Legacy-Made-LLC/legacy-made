@@ -6,13 +6,16 @@
  *
  * Legacy Made recovery is set plan by plan, so with several owned plans
  * this restores the plans that have it turned on. The wording for such an
- * account doesn't promise that every plan comes back.
+ * account doesn't promise that every plan comes back, and afterwards the
+ * screen names the plans that were restored and the ones that weren't (see
+ * describeEscrowRestore).
  */
 
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
 import { useShowTab } from "@/hooks/usePlanSwitching";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
+import { describeEscrowRestore } from "@/lib/escrowPlans";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack } from "expo-router";
 import React, { useCallback, useState } from "react";
@@ -38,17 +41,18 @@ export default function RecoverEscrowScreen() {
 
   const [isRecovering, setIsRecovering] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isComplete, setIsComplete] = useState(false);
+  // Ids of the plans the restore brought back; null until it has run
+  const [restoredPlanIds, setRestoredPlanIds] = useState<string[] | null>(null);
 
   const handleRecover = useCallback(async () => {
     setIsRecovering(true);
     setError(null);
 
     try {
-      const success = await recoverFromEscrow();
-      if (success) {
+      const result = await recoverFromEscrow();
+      if (result) {
         await completeRecovery();
-        setIsComplete(true);
+        setRestoredPlanIds(result.restoredPlanIds);
       } else {
         setError(
           "We couldn\u2019t find a saved key for your account. You may not have turned on Legacy Made Recovery, or it may not be available yet.",
@@ -65,6 +69,12 @@ export default function RecoverEscrowScreen() {
     }
   }, [recoverFromEscrow, completeRecovery]);
 
+  // What the restore did, plan by plan: one plan failing while another
+  // comes back must not read as "everything is restored".
+  const restoreSummary = restoredPlanIds
+    ? describeEscrowRestore(ownedPlans, restoredPlanIds)
+    : null;
+
   return (
     <>
       <Stack.Screen options={{ title: "Recover from Backup" }} />
@@ -75,7 +85,7 @@ export default function RecoverEscrowScreen() {
           { paddingBottom: insets.bottom + spacing.xl },
         ]}
       >
-        {isComplete ? (
+        {restoreSummary ? (
           <View style={styles.successContainer}>
             <View style={styles.successIcon}>
               <Ionicons
@@ -84,12 +94,15 @@ export default function RecoverEscrowScreen() {
                 color={colors.success}
               />
             </View>
-            <Text style={styles.successTitle}>You&apos;re all set</Text>
+            <Text style={styles.successTitle}>{restoreSummary.title}</Text>
             <Text style={styles.successDescription}>
-              {hasSeveralPlans
-                ? "The plans with Legacy Made recovery turned on have been restored. They’re unlocked and ready on this device."
-                : "Your key has been restored. All of your information is unlocked and ready on this device."}
+              {restoreSummary.restored}
             </Text>
+            {restoreSummary.notRestored ? (
+              <Text style={styles.successDescription}>
+                {restoreSummary.notRestored}
+              </Text>
+            ) : null}
             <Pressable
               style={styles.doneButton}
               onPress={() => showTab("/(app)/(tabs)/home")}
@@ -224,6 +237,7 @@ const styles = StyleSheet.create({
     fontFamily: "LibreBaskerville_600SemiBold",
     fontSize: typography.sizes.displayMedium,
     color: colors.textPrimary,
+    textAlign: "center",
   },
   successDescription: {
     fontFamily: "DMSans_400Regular",

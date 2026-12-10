@@ -10,34 +10,65 @@
  * - Turning on happens at once. Turning off asks first, because it removes
  *   a way back into the plan.
  * - While a change is on its way, a spinner takes the switch's place. Only
- *   this row waits.
+ *   this plan's rows wait, on whichever screen they are.
  * - Anything that went wrong is said under the row, never in a toast.
  *
  * Only for plans the user owns. A trusted contact never sees this.
  */
 
-import React from "react";
+import { useIsFocused } from "expo-router";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   Platform,
+  Pressable,
   StyleSheet,
   Switch,
   Text,
   View,
 } from "react-native";
-import Animated, { FadeIn } from "react-native-reanimated";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 
 import type { Plan } from "@/api/types";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlanEscrowSwitch } from "@/hooks/usePlanEscrowSwitch";
-import { getOwnedPlanName } from "@/lib/planDisplay";
+import { getOwnedPlanNameInSentence } from "@/lib/planDisplay";
 
-/** Fade for a note that appears under the row (as in PlanSubjectForm). */
+/** How long a note under the row takes to fade in or out. */
 const NOTE_FADE_MS = 200;
+
+/** Wait after a fade-out before the note is unmounted. */
+const NOTE_REMOVE_BUFFER_MS = 50;
 
 /** Extra touch area around the switch, so its target is at least 44pt tall. */
 const SWITCH_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
+
+/**
+ * Ask once before turning Legacy Made recovery off for a plan. The same
+ * question wherever the setting can be turned off.
+ *
+ * @param plan the plan the setting belongs to
+ * @param onConfirm called when the user chooses "Turn off"
+ */
+export function confirmTurnOffPlanRecovery(
+  plan: Plan,
+  onConfirm: () => void,
+): void {
+  Alert.alert(
+    `Turn off Legacy Made recovery for ${getOwnedPlanNameInSentence(plan)}?`,
+    "Legacy Made will no longer store a copy of this plan’s key. You’ll need another recovery method for this plan if you lose your device.",
+    [
+      { text: "Keep it on", style: "cancel" },
+      { text: "Turn off", style: "destructive", onPress: onConfirm },
+    ],
+  );
+}
 
 interface PlanRecoverySwitchProps {
   /** A plan the user owns */
@@ -63,12 +94,91 @@ function formatDate(isoDate: string): string {
   });
 }
 
+interface RowNoteProps {
+  /** What the note says; null when there is nothing to say */
+  text: string | null;
+  /** True for something that went wrong (shown in the error color) */
+  isError?: boolean;
+  /** A quiet action under the note, e.g. "Try again" */
+  action?: { label: string; onPress: () => void };
+}
+
+/**
+ * A note under the row. It fades in and out and opens and closes its own
+ * space over the same time, so nothing below it jumps.
+ */
+function RowNote({ text, isError = false, action }: RowNoteProps) {
+  // 1. Keep the last text on screen while the note fades out.
+  const [shownText, setShownText] = useState(text);
+  if (text !== null && text !== shownText) setShownText(text);
+  const isVisible = text !== null;
+
+  // 2. One value drives both the fade and the height: 0 closed, 1 open.
+  const openness = useSharedValue(0);
+  const contentHeight = useSharedValue(0);
+  useEffect(() => {
+    openness.value = withTiming(isVisible ? 1 : 0, { duration: NOTE_FADE_MS });
+    if (isVisible) return;
+    // Once it has faded out, take the text away. The short wait on top
+    // lets the last frame of the fade land first.
+    const timer = setTimeout(
+      () => setShownText(null),
+      NOTE_FADE_MS + NOTE_REMOVE_BUFFER_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isVisible, openness]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: openness.value,
+    height: contentHeight.value * openness.value,
+  }));
+
+  if (shownText === null) return null;
+
+  return (
+    <Animated.View
+      style={[styles.noteSpace, animatedStyle]}
+      pointerEvents={isVisible ? "auto" : "none"}
+      // A note on its way out is no longer there for a screen reader.
+      accessibilityElementsHidden={!isVisible}
+      importantForAccessibility={isVisible ? "auto" : "no-hide-descendants"}
+    >
+      {/* 3. Laid out at its full height whatever the space shows of it, so
+          the height to open to is known. */}
+      <View
+        style={styles.noteContent}
+        onLayout={(event) => {
+          contentHeight.value = event.nativeEvent.layout.height;
+        }}
+      >
+        <Text
+          style={[styles.note, isError && styles.error]}
+          // Android reads a new note aloud by itself; iOS is told in
+          // PlanRecoverySwitch.
+          accessibilityLiveRegion={isError ? "polite" : "none"}
+        >
+          {shownText}
+        </Text>
+        {action ? (
+          <Pressable
+            style={styles.noteAction}
+            onPress={action.onPress}
+            accessibilityRole="button"
+          >
+            <Text style={styles.noteActionText}>{action.label}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </Animated.View>
+  );
+}
+
 export function PlanRecoverySwitch({
   plan,
   title,
   description,
 }: PlanRecoverySwitchProps) {
-  const planName = getOwnedPlanName(plan);
+  const planNameInSentence = getOwnedPlanNameInSentence(plan);
   const {
     state,
     isOn,
@@ -78,29 +188,18 @@ export function PlanRecoverySwitch({
     failedChange,
     turnOn,
     turnOff,
+    retryLoad,
   } = usePlanEscrowSwitch(plan);
-
-  /** Ask once before turning recovery off for the plan. */
-  const confirmTurnOff = () => {
-    Alert.alert(
-      `Turn off Legacy Made recovery for ${planName}?`,
-      "Legacy Made will no longer store a copy of this plan’s key. You’ll need another recovery method for this plan if you lose your device.",
-      [
-        { text: "Keep it on", style: "cancel" },
-        { text: "Turn off", style: "destructive", onPress: turnOff },
-      ],
-    );
-  };
 
   // The switch follows the server's setting, not the tap: until a change is
   // confirmed it shows the old value (React Native moves it back).
   const handleValueChange = (wantsOn: boolean) => {
     if (wantsOn) turnOn();
-    else confirmTurnOff();
+    else confirmTurnOffPlanRecovery(plan, turnOff);
   };
 
   const keyNote = needsKeyOnThisDevice
-    ? `${planName} isn’t on this device yet. Open it to restore it here, then turn this on.`
+    ? `${getOwnedPlanNameInSentence(plan, "start")} isn’t on this device yet. Open it to restore it here, then turn this on.`
     : null;
   const errorNote =
     failedChange === "on"
@@ -109,7 +208,22 @@ export function PlanRecoverySwitch({
         ? "This couldn’t be turned off just now. Please try again in a moment."
         : null;
 
-  const accessibilityLabel = `Legacy Made recovery for ${planName}`;
+  // VoiceOver has no live regions, so a change that fails is announced.
+  // - Only by the row on the screen in front: the same plan's row can be
+  //   mounted on a screen underneath.
+  // - Only when the note appears or changes, not for one already there when
+  //   the row mounts.
+  const isScreenFocused = useIsFocused();
+  const lastErrorNote = useRef(errorNote);
+  useEffect(() => {
+    if (errorNote === lastErrorNote.current) return;
+    lastErrorNote.current = errorNote;
+    if (errorNote && isScreenFocused && Platform.OS === "ios") {
+      AccessibilityInfo.announceForAccessibility(errorNote);
+    }
+  }, [errorNote, isScreenFocused]);
+
+  const accessibilityLabel = `Legacy Made recovery for ${planNameInSentence}`;
   const isBusy = state === "loading" || isPending;
 
   return (
@@ -132,8 +246,8 @@ export function PlanRecoverySwitch({
               color={colors.primary}
               accessibilityLabel={
                 isPending
-                  ? `Updating Legacy Made recovery for ${planName}`
-                  : `Loading Legacy Made recovery for ${planName}`
+                  ? `Updating Legacy Made recovery for ${planNameInSentence}`
+                  : `Loading Legacy Made recovery for ${planNameInSentence}`
               }
             />
           ) : state === "ready" ? (
@@ -159,26 +273,14 @@ export function PlanRecoverySwitch({
         </View>
       </View>
 
-      {state === "failed" && (
-        <Text style={styles.note}>We couldn’t load this setting just now.</Text>
-      )}
-
-      {keyNote && (
-        <Animated.View entering={FadeIn.duration(NOTE_FADE_MS)}>
-          <Text style={styles.note}>{keyNote}</Text>
-        </Animated.View>
-      )}
-
-      {errorNote && (
-        <Animated.View entering={FadeIn.duration(NOTE_FADE_MS)}>
-          <Text
-            style={[styles.note, styles.error]}
-            accessibilityLiveRegion="polite"
-          >
-            {errorNote}
-          </Text>
-        </Animated.View>
-      )}
+      <RowNote
+        text={
+          state === "failed" ? "We couldn’t load this setting just now." : null
+        }
+        action={{ label: "Try again", onPress: retryLoad }}
+      />
+      <RowNote text={keyNote} />
+      <RowNote text={errorNote} isError />
     </View>
   );
 }
@@ -218,14 +320,38 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     justifyContent: "center",
   },
+  // The room a note takes up; its height is animated (see RowNote)
+  noteSpace: {
+    overflow: "hidden",
+  },
+  // The note itself, out of the flow so it keeps its full height while
+  // its space opens or closes
+  noteContent: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    paddingTop: spacing.sm,
+  },
   note: {
     fontFamily: typography.fontFamily.regular,
     fontSize: typography.sizes.bodySmall,
     color: colors.textSecondary,
     lineHeight: typography.sizes.bodySmall * typography.lineHeights.relaxed,
-    marginTop: spacing.sm,
   },
   error: {
     color: colors.error,
+  },
+  // A quiet text button. The 44pt target is its own height, not hit slop:
+  // touches outside the note's clipped space wouldn't reach it.
+  noteAction: {
+    alignSelf: "flex-start",
+    minHeight: 44,
+    justifyContent: "center",
+  },
+  noteActionText: {
+    fontFamily: typography.fontFamily.medium,
+    fontSize: typography.sizes.bodySmall,
+    color: colors.primaryStrong,
   },
 });

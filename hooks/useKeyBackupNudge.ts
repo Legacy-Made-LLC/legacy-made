@@ -13,6 +13,7 @@ import { useCallback } from "react";
 
 import { useKeyValue, useUserStorageValue } from "@/contexts/KeyValueContext";
 import { usePlan } from "@/data/PlanProvider";
+import { isEveryPlanBackedUp } from "@/lib/escrowPlans";
 import { useQuery } from "@tanstack/react-query";
 import { getHasEncryptionKeysQueryOptions } from "./queries/useCryptoQueries";
 import { useEntryCountsQuery } from "./queries/useEntriesQuery";
@@ -93,12 +94,14 @@ export function useKeyBackupNudge(): UseKeyBackupNudgeReturn {
     : 0;
 
   // Check if backup is already configured.
-  // If backup status hasn't loaded yet (e.g. network error), treat as unknown
-  // so we don't falsely nudge the user.
+  // - If backup status hasn't loaded yet (e.g. network error), treat as
+  //   unknown so we don't falsely nudge the user.
+  // - Backed up means every plan the account owns: Legacy Made recovery on
+  //   for one plan leaves the others without a way back.
   const backupStatusLoaded = !!crypto?.isReady && !!crypto?.backupStatusLoaded;
-  const hasBackup: boolean | undefined =
-    crypto?.backupStatus.escrow.configured ||
-    crypto?.backupStatus.recoveryPhrase.configured;
+  const hasBackup: boolean | undefined = crypto
+    ? isEveryPlanBackedUp(crypto.backupStatus)
+    : undefined;
 
   const nudgeThresholdMet = totalEntries >= NUDGE_THRESHOLD;
 

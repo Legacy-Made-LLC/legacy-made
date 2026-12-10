@@ -99,12 +99,25 @@ interface CryptoContextType {
     planId: string,
     ownerId: string,
   ) => Promise<CryptoKey | null>;
-  /** Recover the DEKs of every owned plan that has an escrow copy */
-  recoverFromEscrow: () => Promise<boolean>;
+  /**
+   * Recover the DEKs of every owned plan that has an escrow copy.
+   * @returns which plans were recovered, or null when none could be
+   */
+  recoverFromEscrow: () => Promise<EscrowRecoveryResult | null>;
   /** Clear cached shared plan DEK (e.g. on revocation) */
   clearSharedDEKCache: (planId: string) => void;
   /** Complete recovery — reload the plan DEKs from SecureStore and mark ready */
   completeRecovery: () => Promise<void>;
+}
+
+/** What an escrow recovery (Legacy Made recovery) brought back. */
+export interface EscrowRecoveryResult {
+  /**
+   * Ids of the owned plans whose DEK is now on this device; never empty.
+   * An owned plan that isn't listed has no escrow copy, or its recovery
+   * failed.
+   */
+  restoredPlanIds: string[];
 }
 
 /** See `backupStatusState` on the crypto context. */
@@ -527,22 +540,23 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
 
   // ── Recovery methods (thin wrappers around mutations) ────────────────
 
-  const recoverFromEscrow = useCallback(async (): Promise<boolean> => {
-    if (ownedPlanIds.length === 0 || !userId) {
-      logger.error("E2EE: Cannot recover without an owned plan and userId");
-      return false;
-    }
-    try {
-      await escrowRecoveryMutateAsync({
-        planIds: ownedPlanIds,
-        userId,
-      });
-      return true;
-    } catch (error) {
-      logger.warn("E2EE: Escrow recovery failed", { error });
-      return false;
-    }
-  }, [escrowRecoveryMutateAsync, ownedPlanIds, userId]);
+  const recoverFromEscrow =
+    useCallback(async (): Promise<EscrowRecoveryResult | null> => {
+      if (ownedPlanIds.length === 0 || !userId) {
+        logger.error("E2EE: Cannot recover without an owned plan and userId");
+        return null;
+      }
+      try {
+        const restoredPlanIds = await escrowRecoveryMutateAsync({
+          planIds: ownedPlanIds,
+          userId,
+        });
+        return { restoredPlanIds };
+      } catch (error) {
+        logger.warn("E2EE: Escrow recovery failed", { error });
+        return null;
+      }
+    }, [escrowRecoveryMutateAsync, ownedPlanIds, userId]);
 
   const completeRecovery = useCallback(async () => {
     if (!userId) return;

@@ -11,7 +11,12 @@
 
 import type { DekRecord } from "@/api/keys";
 import type { Plan } from "@/api/types";
-import type { EscrowBackupStatus, EscrowPlanStatus } from "@/lib/crypto/types";
+import type {
+  EscrowBackupStatus,
+  EscrowPlanStatus,
+  KeyBackupStatus,
+} from "@/lib/crypto/types";
+import { formatNameList, getOwnedPlanNameInSentence } from "@/lib/planDisplay";
 
 /** The parts of a stored key copy these rules read. */
 type KeyCopy = Pick<DekRecord, "planId" | "dekType" | "createdAt">;
@@ -140,20 +145,196 @@ export function describeEscrowCoverage(
   return `On for ${plansOnCount} of ${plans.length} plans`;
 }
 
+/** Whether a plan that is off can be turned on from this device. */
+export type TurnOnAvailability =
+  /** It can: the key is here, or nothing says it isn't */
+  | "available"
+  /** Not known yet: the key is being looked for */
+  | "checking"
+  /** It can't: this device doesn't hold the plan's key */
+  | "needs_key";
+
 /**
- * Whether a plan's switch has to stay off on this device for now.
+ * Whether a plan's switch can be turned on from this device.
  *
  * Turning recovery on needs the plan's key, so it can't be done from a
  * device the key hasn't reached. Turning it off needs no key.
  *
  * @param isOn the plan's current setting
- * @param isKeyOnDevice whether this device holds the plan's key; undefined
- *   while that isn't known yet (the switch is then left usable, and a try
- *   that finds no key reports it)
+ * @param keyCheck the check for the plan's key on this device:
+ *   - `isKeyOnDevice`: its last answer; undefined when it has none
+ *   - `isChecking`: true while it is running
+ * @returns "checking" while an answer is on its way and the last one wasn't
+ *   "the key is here", so the row waits instead of showing a stale "isn't on
+ *   this device". With no answer and no check running (it failed, or the
+ *   device is offline) the switch stays usable: a try that finds no key
+ *   says so.
  */
-export function cannotTurnOnHere(
+export function getTurnOnAvailability(
   isOn: boolean,
-  isKeyOnDevice: boolean | undefined,
-): boolean {
-  return !isOn && isKeyOnDevice === false;
+  keyCheck: { isKeyOnDevice: boolean | undefined; isChecking: boolean },
+): TurnOnAvailability {
+  if (isOn || keyCheck.isKeyOnDevice === true) return "available";
+  if (keyCheck.isChecking) return "checking";
+  return keyCheck.isKeyOnDevice === false ? "needs_key" : "available";
+}
+
+/**
+ * One change to a plan's switch, as the mutation cache records it. Every
+ * mounted row for the plan reads the same list, so they all agree.
+ */
+export interface PlanEscrowChange {
+  /** "pending" from the tap until the server has answered or the try failed */
+  status: "idle" | "pending" | "success" | "error";
+  /** The setting that was asked for; undefined before the change started */
+  turnOn: boolean | undefined;
+  /** When the change started (ms since epoch); 0 before it started */
+  submittedAt: number;
+}
+
+/** What a plan's row shows about the changes made to its switch. */
+export interface PlanEscrowChangeSummary {
+  /** True while a change for the plan is on its way to the server */
+  isPending: boolean;
+  /** The change to report as failed ("on" or "off"), or null */
+  failedChange: "on" | "off" | null;
+}
+
+/**
+ * Sum up the changes made to one plan's switch for its row.
+ *
+ * - A change on its way (also one paused while offline) makes the row wait,
+ *   whichever screen started it.
+ * - Only the newest change that has ended can be reported as failed, and
+ *   not while another is on its way.
+ * - A failure isn't reported when the plan already has the setting that was
+ *   asked for: the request reached the server after all, or the change was
+ *   made again somewhere else.
+ *
+ * @param changes every change the cache holds for the plan, in any order
+ * @param isOn the plan's current setting
+ */
+export function summarizePlanEscrowChanges(
+  changes: readonly PlanEscrowChange[],
+  isOn: boolean,
+): PlanEscrowChangeSummary {
+  // 1. A change is on its way: wait for it.
+  if (changes.some((change) => change.status === "pending")) {
+    return { isPending: true, failedChange: null };
+  }
+
+  // 2. The newest change that has ended.
+  let newest: PlanEscrowChange | null = null;
+  for (const change of changes) {
+    const hasEnded = change.status === "success" || change.status === "error";
+    if (hasEnded && (!newest || change.submittedAt >= newest.submittedAt)) {
+      newest = change;
+    }
+  }
+
+  // 3. Report it when it failed and the plan still isn't as asked.
+  const failed =
+    newest?.status === "error" &&
+    newest.turnOn !== undefined &&
+    newest.turnOn !== isOn;
+  return {
+    isPending: false,
+    failedChange: failed ? (newest?.turnOn ? "on" : "off") : null,
+  };
+}
+
+/**
+ * Whether every plan the account owns has a way back: Legacy Made recovery
+ * is on for it, or the recovery document opens it.
+ *
+ * Used to decide whether to suggest setting up a backup. One plan with
+ * recovery on doesn't cover the others.
+ *
+ * @param status the backup status; `escrow.plans` lists every owned plan
+ * @returns true when no owned plan is left without a backup (also when the
+ *   account owns no plan)
+ */
+export function isEveryPlanBackedUp(status: KeyBackupStatus): boolean {
+  const { escrow, recoveryPhrase } = status;
+  return escrow.plans.every(
+    (plan) =>
+      plan.isOn ||
+      (recoveryPhrase.configured &&
+        !recoveryPhrase.uncoveredPlanIds.includes(plan.planId)),
+  );
+}
+
+/** What the restore screen says after Legacy Made recovery has run. */
+export interface EscrowRestoreSummary {
+  /** The heading */
+  title: string;
+  /** Which plans were restored */
+  restored: string;
+  /** Which plans weren't, and what to do about them; null when none */
+  notRestored: string | null;
+}
+
+/**
+ * Say what a restore with Legacy Made recovery did, plan by plan.
+ *
+ * A restore brings back the plans it can. A plan is left out when recovery
+ * is off for it or when its restore failed, so the screen names the plans
+ * that came back and the ones that didn't instead of saying everything did.
+ *
+ * @param ownedPlans every plan the user owns; sets the order of the names
+ * @param restoredPlanIds ids of the plans the restore brought back
+ */
+export function describeEscrowRestore(
+  ownedPlans: readonly Plan[],
+  restoredPlanIds: readonly string[],
+): EscrowRestoreSummary {
+  // An account with one plan reads as it always has.
+  if (ownedPlans.length <= 1) {
+    return {
+      title: "You’re all set",
+      restored:
+        "Your key has been restored. All of your information is unlocked and ready on this device.",
+      notRestored: null,
+    };
+  }
+
+  // 1. Sort the plans by whether they came back.
+  const restoredPlans = ownedPlans.filter((plan) =>
+    restoredPlanIds.includes(plan.id),
+  );
+  const otherPlans = ownedPlans.filter(
+    (plan) => !restoredPlanIds.includes(plan.id),
+  );
+
+  // 2. Name the plans that came back.
+  const restored =
+    restoredPlans.length === 0
+      ? "The plans with Legacy Made recovery turned on have been restored. They’re unlocked and ready on this device."
+      : restoredPlans.length === 1
+        ? `${nameInSentenceList(restoredPlans)} has been restored. It’s unlocked and ready on this device.`
+        : `${nameInSentenceList(restoredPlans)} have been restored. They’re unlocked and ready on this device.`;
+
+  // 3. Name the ones that didn't, and the way forward. The same words hold
+  //    whether recovery was off for the plan or its restore failed.
+  const notRestored =
+    otherPlans.length === 0
+      ? null
+      : otherPlans.length === 1
+        ? `${nameInSentenceList(otherPlans)} wasn’t restored this time. If it’s locked when you open it, you can try again or restore it another way.`
+        : `${nameInSentenceList(otherPlans)} weren’t restored this time. If one is locked when you open it, you can try again or restore it another way.`;
+
+  return {
+    title: notRestored ? "Here’s what was restored" : "You’re all set",
+    restored,
+    notRestored,
+  };
+}
+
+/** "Your plan, Mom’s plan, and Dad" for the start of a sentence. */
+function nameInSentenceList(plans: readonly Plan[]): string {
+  return formatNameList(
+    plans.map((plan, index) =>
+      getOwnedPlanNameInSentence(plan, index === 0 ? "start" : "middle"),
+    ),
+  );
 }

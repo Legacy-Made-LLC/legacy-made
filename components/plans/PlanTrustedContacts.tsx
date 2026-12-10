@@ -24,7 +24,7 @@ import { useTranslations } from "@/contexts/LocaleContext";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import { useTrustedContactsQuery } from "@/hooks/queries";
-import { getOwnedPlanName } from "@/lib/planDisplay";
+import { getOwnedPlanNameInSentence } from "@/lib/planDisplay";
 
 interface PlanTrustedContactsProps {
   /** A plan the user owns */
@@ -197,10 +197,7 @@ function ReadOnlyTrustedContacts({ plan }: { plan: Plan }) {
   } = useTrustedContactsQuery(plan.id);
 
   // "Open Linda's plan to …"; the user's own plan reads better as "your plan".
-  const planReference =
-    plan.planType === "self" && !plan.nickname?.trim()
-      ? "your plan"
-      : getOwnedPlanName(plan);
+  const planReference = getOwnedPlanNameInSentence(plan);
   const hasContacts = Boolean(contacts && contacts.length > 0);
 
   return (
