@@ -26,6 +26,7 @@ import "react-native-reanimated";
 
 import { DevMenu } from "@/components/dev/DevMenu";
 import { GlobalUpgradePrompt } from "@/components/entitlements";
+import { NativeSessionCleanup } from "@/components/NativeSessionCleanup";
 import Loader from "@/components/ui/Loader";
 import { PausedMutationBanner } from "@/components/ui/PausedMutationBanner";
 import { Toast } from "@/components/ui/Toast";
@@ -127,6 +128,7 @@ export default Sentry.wrap(function RootLayout() {
                 tokenCache={tokenCache}
                 publishableKey={CLERK_PUBLISHABLE_KEY}
               >
+                <NativeSessionCleanup />
                 <RevenueCatProvider>
                   <QueryProvider>
                     <RCEntitlementSync />

@@ -303,12 +303,22 @@ export function createKeysService(client: ApiClient) {
      * - Removes that device's own copies of the plan keys, and the copies
      *   other people shared with it.
      * - Keeps recovery document copies: the document still opens the plans.
-     * Returns the updated key record.
+     * - With `signOutOtherDevices`, the API first ends the user's sign-in
+     *   sessions on every device but this one. Send it only after the
+     *   person was told so. An API from before that option ignores it.
+     *
+     * @param keyVersion the lost device's key version
+     * @param options.signOutOtherDevices true once the person has agreed to
+     *   their other devices being signed out
+     * @returns the updated key record
      */
-    deactivateKey: async (keyVersion: number): Promise<UserKeyRecord> => {
+    deactivateKey: async (
+      keyVersion: number,
+      options: { signOutOtherDevices: boolean },
+    ): Promise<UserKeyRecord> => {
       return client.patch<UserKeyRecord>(
         `/encryption/keys/${keyVersion}/deactivate`,
-        {},
+        options.signOutOtherDevices ? { signOutOtherDevices: true } : {},
       );
     },
 

@@ -14,6 +14,10 @@ import { usePlan } from "@/data/PlanProvider";
 import { getKeyVersion } from "@/lib/crypto/keys";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
+import {
+  REPORT_LOST_CONFIRMATION,
+  reportLostErrorMessage,
+} from "@/lib/reportLost";
 import { useAuth } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -57,8 +61,12 @@ export default function DevicesScreen() {
     staleTime: Infinity,
   });
 
+  // Only ever sent from the confirmation below, which tells the person
+  // their other devices are signed out: that is what `signOutOtherDevices`
+  // says they agreed to.
   const deactivateMutation = useMutation({
-    mutationFn: (keyVersion: number) => keys.deactivateKey(keyVersion),
+    mutationFn: (keyVersion: number) =>
+      keys.deactivateKey(keyVersion, { signOutOtherDevices: true }),
     onSuccess: () => {
       // Refresh device list and server keys cache
       refetch();
@@ -69,24 +77,19 @@ export default function DevicesScreen() {
       }
     },
     onError: (error) => {
-      logger.error("Failed to deactivate key", error);
-      Alert.alert(
-        "Error",
-        "Could not deactivate this device. Please try again.",
-      );
+      logger.error("Failed to report a device lost", error);
+      Alert.alert("Not reported yet", reportLostErrorMessage(error));
     },
   });
 
   const handleDeactivate = (device: UserKeyRecord) => {
     Alert.alert(
-      "Report Device Lost",
-      "This will permanently deactivate the encryption key for this device. " +
-        "If someone has shared plans with you, those shares may need to be " +
-        "re-established. Continue?",
+      REPORT_LOST_CONFIRMATION.title,
+      REPORT_LOST_CONFIRMATION.message,
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "Deactivate",
+          text: REPORT_LOST_CONFIRMATION.confirmLabel,
           style: "destructive",
           onPress: () => deactivateMutation.mutate(device.keyVersion),
         },
@@ -274,9 +277,9 @@ export default function DevicesScreen() {
           color={colors.textSecondary}
         />
         <Text style={styles.infoText}>
-          Reporting a device as lost will deactivate its encryption key and
-          remove any shared encryption access tied to that device. Your other
-          devices are not affected.
+          Reporting a device lost signs it out and removes its access to your
+          plans and to plans shared with you. Your other devices are signed out
+          too. They keep their access and only need to sign in again.
         </Text>
       </View>
     </ScrollView>
