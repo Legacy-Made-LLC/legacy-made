@@ -279,7 +279,13 @@ After the pre-1.5.0 DEK is adopted, the device uploads its own `device` copy (`u
 **A deleted plan** (the owner deleted it; the API keeps it for 30 days and then removes it for good):
 
 - The app keeps the plan's DEK on the device. A plan restored within its 30 days opens with it, and nothing prunes the keys of plans that were removed for good (a follow-up; the DEK of a plan whose data no longer exists opens nothing).
-- The deleted plan leaves the owned plans, so nothing in the app reads its data, wraps its DEK for another device, or covers it with a new recovery document while it is deleted. The copies the server already holds stay as they were, so a device or backup that could open the plan before can open it again once it is restored. Known gap: a recovery document made while a plan is deleted doesn't cover that plan, and the plan's copy for the older document stays on the server.
+- The deleted plan leaves the owned plans, so nothing in the app reads its data while it is deleted. The copies the server already holds stay as they were, so a device or backup that could open the plan before can open it again once it is restored. The server hides those copies until then and hands none out.
+- Two key changes reach deleted plans too, with the DEKs this device holds (`lib/crypto/deletedPlanKeys.ts`; the list comes from `GET /plans/deleted`):
+  - **A device is linked.** After the owned plans, the sending device stores a `device` copy for the new device of each deleted plan whose DEK it holds. A restored plan then opens on the new device as well. Best-effort: a failure is logged and the link still completes.
+  - **The recovery document is replaced or removed.** A new document also wraps the DEK of each deleted plan held here, in place of that plan's older recovery copy, and removes the recovery copy of a deleted plan whose DEK isn't here. Removing the document removes the deleted plans' recovery copies with the rest. Without this, a restore would bring back a copy for a document the person no longer has, and the plan would count as covered.
+    - For a new document this is best-effort (logged): the document is already made by then. If it fails, the restored plan can still count as covered by the old document until the next new one.
+    - The coverage the screens show is about owned plans only. A restored plan is covered or not by what was done while it was deleted.
+  - Legacy Made recovery is not touched while a plan is deleted: the plan comes back with the setting it had.
 - When the deleted plan was the one in use, the app goes on with another owned plan and forgets the deleted one as the plan in use (`forgetOwnedPlan`), so restoring it later puts it back in the list without opening it.
 - Delete and restore are in `useDeletePlanMutation` and `useRestorePlanMutation`; what the screens say is in `lib/planDeletion.ts`.
 

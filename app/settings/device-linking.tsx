@@ -39,6 +39,10 @@ import {
   wrapDEK,
 } from "@/lib/crypto/keys";
 import {
+  listDeletedPlanIds,
+  shareDeletedPlanKeysWithDevice,
+} from "@/lib/crypto/deletedPlanKeys";
+import {
   isDEKRuledOutByPlanData,
   prepareDeviceKeyForRecovery,
   resolveOwnedPlanDEKs,
@@ -131,7 +135,7 @@ export default function DeviceLinkingScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
-  const { keys, entries, wishes, messages } = useApi();
+  const { keys, plans, entries, wishes, messages } = useApi();
   const content = useMemo(
     () => ({ entries, wishes, messages }),
     [entries, wishes, messages],
@@ -572,7 +576,8 @@ export default function DeviceLinkingScreen() {
    * 1. Find the owned plans this device can unlock (at least one is needed)
    * 2. Claim the session to get Device B's identity
    * 3. Look up Device B's public key among this account's device keys
-   * 4. Wrap each of those plans' DEKs with it and store the copies
+   * 4. Wrap each of those plans' DEKs with it and store the copies, then
+   *    the same for the deleted plans that can still be restored
    * 5. Re-wrap the DEKs of plans shared with us for Device B
    */
   const handleSendToDevice = useCallback(
@@ -658,6 +663,17 @@ export default function DeviceLinkingScreen() {
           throw lastSendError ?? new Error("Failed to link device");
         }
 
+        // 4b. The plans the user deleted and can still restore: the new
+        // device gets a copy of each one this device holds the key for, so
+        // a restored plan opens there too. Best-effort.
+        await shareDeletedPlanKeysWithDevice({
+          userId,
+          deletedPlanIds: await listDeletedPlanIds(plans),
+          recipientPublicKey: recipientPubKey,
+          keyVersion: newDeviceKeyVersion,
+          keys,
+        });
+
         // 5. Transfer shared plan DEKs (plans shared with us by others)
         const myKeyVersion = await getKeyVersion(userId);
         try {
@@ -732,7 +748,7 @@ export default function DeviceLinkingScreen() {
         setIsLoading(false);
       }
     },
-    [keys, content, ownedPlanIds, oldestOwnedPlanId, userId],
+    [keys, plans, content, ownedPlanIds, oldestOwnedPlanId, userId],
   );
 
   // ── Notes for the success screen (plans that were left out) ──────────
