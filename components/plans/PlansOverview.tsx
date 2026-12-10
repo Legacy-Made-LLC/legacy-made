@@ -60,7 +60,7 @@ import {
   isDroppedWhenLimitChanges,
   type AddPlanNoticeKind,
 } from "@/lib/paidLimit";
-import { describeDeleted } from "@/lib/planDeletion";
+import { canStillBeRestored, describeDeleted } from "@/lib/planDeletion";
 import { possessive } from "@/lib/planDisplay";
 import {
   DEVICE_REMOVED_MESSAGE,
@@ -78,6 +78,7 @@ interface StartPlanNotice {
  * Under "Start my plan" while a plan of the user's own is waiting in
  * "Recently deleted": the API refuses to restore it once a new one exists.
  */
+const START_HINT = "Creates a plan for your own information and wishes";
 const START_AFTER_DELETE_DETAIL =
   "Your earlier plan is under Recently deleted. It can’t be restored while you have a new one.";
 
@@ -145,7 +146,10 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
   // new one, so "Start my plan" says so before they start it.
   const { data: deletedPlans } = useDeletedPlansQuery();
   const hasDeletedOwnPlan =
-    deletedPlans?.some((plan) => plan.planType === "self") ?? false;
+    deletedPlans?.some(
+      (plan) =>
+        plan.planType === "self" && canStillBeRestored(plan, new Date()),
+    ) ?? false;
 
   // Drop a plan-limit note under "Start my plan" when the limit it describes
   // changes: after the numbers refresh (the subscription loaded, a plan was
@@ -360,8 +364,8 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
               accessibilityLabel="Start my plan"
               accessibilityHint={
                 hasDeletedOwnPlan
-                  ? START_AFTER_DELETE_DETAIL
-                  : "Creates a plan for your own information and wishes"
+                  ? `${START_HINT}. ${START_AFTER_DELETE_DETAIL}`
+                  : START_HINT
               }
               accessibilityState={{
                 disabled: isStartingPlan,

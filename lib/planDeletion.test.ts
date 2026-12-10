@@ -2,6 +2,7 @@ import { ApiClientError } from "@/api/errors";
 import type { DeletedPlan, Plan } from "@/api/types";
 
 import {
+  canStillBeRestored,
   describeDeleteConfirmation,
   describeDeleted,
   describeDeleteError,
@@ -313,6 +314,37 @@ describe("describeRestoreDeadline", () => {
     expect(
       describeRestoreDeadline(afterTheShortDay, before, "America/Chicago"),
     ).toBe("Can be restored through March 14");
+  });
+
+  it("gives the time on a last day that is 25 hours long", () => {
+    // 12:30 AM on November 1 in Chicago, before the clocks go back. The
+    // plan is removed at 11:45 PM the same day, 24 hours 15 minutes later.
+    const startOfTheLongDay = new Date("2026-11-01T05:30:00.000Z");
+    const endOfTheLongDay = makeDeletedPlan({
+      purgeAt: "2026-11-02T05:45:00.000Z",
+    });
+
+    expect(
+      describeRestoreDeadline(
+        endOfTheLongDay,
+        startOfTheLongDay,
+        "America/Chicago",
+      ),
+    ).toBe("Can be restored until 11:45 PM today");
+  });
+});
+
+describe("canStillBeRestored", () => {
+  const plan = makeDeletedPlan({ purgeAt: "2027-01-09T15:00:00.000Z" });
+
+  it("is true until the moment the plan is removed, and false from then on", () => {
+    expect(canStillBeRestored(plan, new Date("2027-01-09T14:59:59.000Z"))).toBe(
+      true,
+    );
+    expect(canStillBeRestored(plan, new Date(plan.purgeAt))).toBe(false);
+    expect(canStillBeRestored(plan, new Date("2027-01-10T00:00:00.000Z"))).toBe(
+      false,
+    );
   });
 });
 

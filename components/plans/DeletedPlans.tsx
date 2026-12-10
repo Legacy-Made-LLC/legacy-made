@@ -23,6 +23,7 @@ import { usePlanLimit } from "@/hooks/usePlanLimit";
 import { logger } from "@/lib/logger";
 import {
   describeRestoreAction,
+  canStillBeRestored,
   describeRestoreDeadline,
   describeRestoreError,
   describeRestored,
@@ -197,10 +198,13 @@ export function DeletedPlans() {
                 variant="secondary"
                 onPress={() => handleRestore(plan)}
                 loading={restoringPlanId === plan.id}
-                // One restore at a time: each changes the plan count the
-                // next is judged on.
+                // - Not once the 30 days have ended: the plan is only
+                //   waiting to be removed.
+                // - One restore at a time: each changes the plan count the
+                //   next is judged on.
                 disabled={
-                  restoringPlanId !== null && restoringPlanId !== plan.id
+                  !canStillBeRestored(plan, now) ||
+                  (restoringPlanId !== null && restoringPlanId !== plan.id)
                 }
                 accessibilityLabel={describeRestoreAction(plan)}
                 style={styles.restoreButton}

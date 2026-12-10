@@ -103,6 +103,12 @@ interface PlanContextType {
    * deleted: without this, restoring it later would open it by itself.
    */
   forgetOwnedPlan: (planId: string) => void;
+  /**
+   * Remember an owned plan as the one in use, leaving a shared plan that is
+   * being viewed open. For a restore: the plan in use stays the plan in use,
+   * even when the restored plan would otherwise be picked (the user's own).
+   */
+  keepOwnedPlanInUse: (planId: string) => void;
   /** True when the active plan is one the user manages for someone else */
   isSteward: boolean;
 
@@ -180,6 +186,13 @@ export function PlanProvider({ children }: PlanProviderProps) {
     [userStorage],
   );
 
+  const keepOwnedPlanInUse = useCallback(
+    (planId: string) => {
+      userStorage.set(ACTIVE_OWNED_PLAN_KEY, planId);
+    },
+    [userStorage],
+  );
+
   const viewSharedPlan = useCallback((sharedPlan: SharedPlan) => {
     setActiveSharedPlan(sharedPlan);
   }, []);
@@ -236,6 +249,7 @@ export function PlanProvider({ children }: PlanProviderProps) {
       oldestOwnedPlanId: findOriginalPlanId(ownedPlans),
       switchToOwnedPlan,
       forgetOwnedPlan,
+      keepOwnedPlanInUse,
       isSteward:
         activeSharedPlan === null && activeOwnedPlan?.planType === "dependent",
 
@@ -272,6 +286,7 @@ export function PlanProvider({ children }: PlanProviderProps) {
     refetch,
     switchToOwnedPlan,
     forgetOwnedPlan,
+    keepOwnedPlanInUse,
     viewSharedPlan,
     returnToOwnedPlan,
   ]);

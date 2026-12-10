@@ -55,6 +55,37 @@ export async function listDeletedPlanIds(
   }
 }
 
+/** How many times a change to a deleted plan's copies is sent, at most. */
+const DELETED_PLAN_CHANGE_TRIES = 2;
+
+/**
+ * Send a change to a deleted plan's key copies, once more if the server
+ * answers 404.
+ *
+ * - A 404 usually means the plan's 30 days ended after the list was read.
+ * - It can also mean the plan was being restored at that moment (on another
+ *   device). The same call sent again then works on the restored plan.
+ *
+ * @param change sends the change
+ * @returns false when both tries answered 404: the plan is gone
+ * @throws any other failure
+ */
+async function changeDeletedPlanCopies(
+  change: () => Promise<unknown>,
+): Promise<boolean> {
+  for (let tries = 1; tries <= DELETED_PLAN_CHANGE_TRIES; tries++) {
+    try {
+      await change();
+      return true;
+    } catch (error) {
+      const isNotFound =
+        error instanceof ApiClientError && error.statusCode === 404;
+      if (!isNotFound) throw error;
+    }
+  }
+  return false;
+}
+
 /**
  * Bring the deleted plans' recovery copies in line with a new recovery
  * document.
@@ -63,10 +94,13 @@ export async function listDeletedPlanIds(
  *   document, in place of any older one.
  * - A deleted plan whose key isn't here loses its recovery copy, as a live
  *   plan the document can't cover does.
+ * - A plan the server no longer knows (404, see changeDeletedPlanCopies) is
+ *   gone with its copies. It is left out of the outcome.
  * - Never throws. A plan that fails is logged and listed, and the others go
  *   on: the document is already made by the time this runs.
  *
- * @param params.deletedPlanIds from listDeletedPlanIds
+ * @param params.deletedPlanIds the deleted plans, read before the document
+ *   was made
  * @param params.keyVersion this device's key version, which a recovery copy
  *   carries
  * @param params.wrapForDocument wraps a plan key for the new document
@@ -88,22 +122,31 @@ export async function syncDeletedPlansToRecoveryDocument(params: {
   for (const planId of deletedPlanIds) {
     try {
       const dek = await getPlanDEK(userId, planId);
-      if (dek) {
-        await keys.rotateDek({
-          planId,
-          newDeks: [
-            {
-              recipientId: userId,
-              dekType: "recovery",
-              encryptedDek: await wrapForDocument(dek),
-              keyVersion,
-            },
-          ],
-        });
-        outcome.coveredPlanIds.push(planId);
-      } else {
-        await keys.deleteDek(planId, "recovery");
+      const encryptedDek = dek ? await wrapForDocument(dek) : null;
+      const isStillThere = await changeDeletedPlanCopies(() =>
+        encryptedDek === null
+          ? keys.deleteDek(planId, "recovery")
+          : keys.rotateDek({
+              planId,
+              newDeks: [
+                {
+                  recipientId: userId,
+                  dekType: "recovery",
+                  encryptedDek,
+                  keyVersion,
+                },
+              ],
+            }),
+      );
+      if (!isStillThere) {
+        logger.info(
+          "E2EE: A deleted plan was gone before its copy was updated",
+          { planId },
+        );
+      } else if (encryptedDek === null) {
         outcome.clearedPlanIds.push(planId);
+      } else {
+        outcome.coveredPlanIds.push(planId);
       }
     } catch (error) {
       logger.error(

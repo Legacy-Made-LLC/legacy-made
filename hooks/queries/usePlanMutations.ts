@@ -302,7 +302,8 @@ export function useDeletePlanMutation() {
  * Restore a plan the user deleted, as it was.
  *
  * - The plan leaves the deleted plans at once and rejoins the owned ones.
- *   It isn't opened: the person opens it from its page.
+ *   It isn't opened: the person opens it from its page. The one exception
+ *   is an account with no other plan, where it is the only plan to use.
  * - Rejects with an entitlement error (QUOTA_EXCEEDED) when the account has
  *   no room for it; see describeRestoreError for the other refusals.
  * - Not retried: each call can email the plan's trusted contacts.
@@ -311,16 +312,21 @@ export function useRestorePlanMutation() {
   const queryClient = useQueryClient();
   const { plans } = useApi();
   const { userId } = useAuth();
-  const { forgetOwnedPlan } = usePlan();
+  const { forgetOwnedPlan, keepOwnedPlanInUse, activeOwnedPlanId } = usePlan();
 
   return useMutation({
     retry: false,
     mutationFn: (planId: string): Promise<Plan> => plans.restore(planId),
     onSuccess: (restoredPlan) => {
-      // A restore doesn't open the plan. It was forgotten as the plan in
-      // use when it was deleted here, but not when it was deleted on
-      // another device.
+      // A restore doesn't open the plan. Before it rejoins the owned plans:
+      // - It was forgotten as the plan in use when it was deleted here, but
+      //   not when it was deleted on another device.
+      // - With no plan remembered, the user's own plan is the one in use.
+      //   Restoring it would open it, so the plan in use now is remembered.
       forgetOwnedPlan(restoredPlan.id);
+      if (activeOwnedPlanId && activeOwnedPlanId !== restoredPlan.id) {
+        keepOwnedPlanInUse(activeOwnedPlanId);
+      }
       clearJustDeletedPlan(restoredPlan.id);
       queryClient.setQueryData<DeletedPlan[]>(
         queryKeys.plan.deletedBy(userId),

@@ -161,6 +161,61 @@ describe("syncDeletedPlansToRecoveryDocument", () => {
     expect(logger.error).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves out a plan whose 30 days ended after the list was read", async () => {
+    await holdKeyFor(DELETED_HERE);
+    const keys = {
+      rotateDek: jest.fn(async () => {
+        throw new ApiClientError("Plan not found", 404);
+      }),
+      deleteDek: jest.fn(async () => undefined),
+    };
+
+    const outcome = await syncDeletedPlansToRecoveryDocument({
+      userId: USER_ID,
+      deletedPlanIds: [DELETED_HERE, DELETED_ELSEWHERE],
+      keyVersion: 3,
+      wrapForDocument,
+      keys,
+    });
+
+    // Not a failure: there is nothing left to restore, so nothing to warn
+    // the person about.
+    expect(outcome).toEqual({
+      coveredPlanIds: [],
+      clearedPlanIds: [DELETED_ELSEWHERE],
+      failedPlanIds: [],
+    });
+    // Sent twice: the first 404 could have been a restore in progress.
+    expect(keys.rotateDek).toHaveBeenCalledTimes(2);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it("covers a plan that was being restored when its copy was first sent", async () => {
+    await holdKeyFor(DELETED_HERE);
+    const keys = {
+      rotateDek: jest
+        .fn<Promise<never[]>, [unknown]>()
+        .mockRejectedValueOnce(new ApiClientError("Plan not found", 404))
+        .mockResolvedValueOnce([]),
+      deleteDek: jest.fn(async () => undefined),
+    };
+
+    const outcome = await syncDeletedPlansToRecoveryDocument({
+      userId: USER_ID,
+      deletedPlanIds: [DELETED_HERE],
+      keyVersion: 3,
+      wrapForDocument,
+      keys,
+    });
+
+    expect(outcome).toEqual({
+      coveredPlanIds: [DELETED_HERE],
+      clearedPlanIds: [],
+      failedPlanIds: [],
+    });
+    expect(keys.rotateDek).toHaveBeenCalledTimes(2);
+  });
+
   it("does nothing with no deleted plan", async () => {
     const keys = { rotateDek: jest.fn(), deleteDek: jest.fn() };
 

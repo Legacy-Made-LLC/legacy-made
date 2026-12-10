@@ -219,9 +219,9 @@ export function describeRestoreWindow(
   const purgeAt = new Date(plan.purgeAt);
   if (purgeAt.getTime() <= now.getTime()) return null;
 
-  const isLastDay =
-    purgeAt.getTime() - now.getTime() < 24 * HOUR_MS &&
-    formatDay(purgeAt, timeZone) === formatDay(now, timeZone);
+  // Same month and day means the same day: the window is 30 days long.
+  // Not "less than 24 hours left", which is wrong on a 25-hour day.
+  const isLastDay = formatDay(purgeAt, timeZone) === formatDay(now, timeZone);
   if (isLastDay) {
     const time = purgeAt.toLocaleTimeString("en-US", {
       hour: "numeric",
@@ -231,6 +231,17 @@ export function describeRestoreWindow(
     return `until ${time} today`;
   }
   return `through ${formatDayBefore(purgeAt, timeZone)}`;
+}
+
+/**
+ * Whether a deleted plan can still be restored. A plan stays in the list
+ * for a while after its 30 days end, until the server removes it.
+ *
+ * @param plan the deleted plan
+ * @param now the current time
+ */
+export function canStillBeRestored(plan: DeletedPlan, now: Date): boolean {
+  return new Date(plan.purgeAt).getTime() > now.getTime();
 }
 
 /**
