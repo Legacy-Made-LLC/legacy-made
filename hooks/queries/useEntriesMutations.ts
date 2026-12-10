@@ -19,7 +19,7 @@ import type {
 } from "@/api/types";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
 import { dekForSave } from "@/lib/crypto/saveKey";
-import { keepSaveInItsPlan } from "@/lib/savePlan";
+import { keepSaveInItsPlan, PlanChangedError } from "@/lib/savePlan";
 import {
   encryptForCreate,
   encryptForUpdate,
@@ -226,8 +226,22 @@ export function useCreateEntry<T = Record<string, unknown>>(
 
       return { previousEntries, previousEntitlements };
     },
-    onError: (_err, _data, context) => {
+    onError: (err, _data, context) => {
       if (!planId || !taskKey) return;
+
+      // Refused after a plan switch: undo the optimistic entry in the plan
+      // the save was started for, and leave the plan on screen alone.
+      if (err instanceof PlanChangedError) {
+        const startedForKey = queryKeys.entries.byTaskKey(
+          err.startedForPlanId,
+          taskKey,
+        );
+        if (context?.previousEntries) {
+          queryClient.setQueryData(startedForKey, context.previousEntries);
+        }
+        queryClient.invalidateQueries({ queryKey: startedForKey });
+        return;
+      }
 
       // Rollback entries on error
       if (context?.previousEntries) {

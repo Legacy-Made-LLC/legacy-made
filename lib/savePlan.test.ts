@@ -16,6 +16,19 @@ describe("keepSaveInItsPlan", () => {
     );
   });
 
+  it("names the plan the save was started for, so that plan is cleaned up", () => {
+    const save = { title: "Bank account" };
+    keepSaveInItsPlan(save, "own-plan");
+    let refusal: unknown;
+    try {
+      keepSaveInItsPlan(save, "shared-plan");
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(PlanChangedError);
+    expect((refusal as PlanChangedError).startedForPlanId).toBe("own-plan");
+  });
+
   it("keeps refusing, and allows the save again back in its own plan", () => {
     const save = { title: "Bank account" };
     keepSaveInItsPlan(save, "shared-plan");

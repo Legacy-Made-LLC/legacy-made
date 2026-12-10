@@ -1,5 +1,6 @@
 import { ApiClientError } from "@/api/errors";
 import { EncryptionNotReadyError } from "@/lib/crypto/saveKey";
+import { PlanChangedError } from "@/lib/savePlan";
 import { retryDelay, shouldRetryMutation } from "./queryClient";
 
 jest.mock("@sentry/react-native", () => ({
@@ -26,6 +27,12 @@ describe("retrying a failed save", () => {
       expect(notReady.message).not.toMatch(/quota|limit/i);
       expect((notReady as { code?: unknown }).code).toBeUndefined();
     });
+  });
+
+  it("never retries a save refused because the user switched plans", () => {
+    const planChanged = new PlanChangedError("own-plan");
+    expect(shouldRetryMutation(0, planChanged)).toBe(false);
+    expect(shouldRetryMutation(1, planChanged)).toBe(false);
   });
 
   describe("any other failure", () => {

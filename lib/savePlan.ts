@@ -12,9 +12,13 @@ const planOfSave = new WeakMap<object, string>();
 
 /** Thrown by a retry that would run against a different plan. */
 export class PlanChangedError extends Error {
-  constructor() {
+  /** The plan the save was started for, where its optimistic update lives. */
+  readonly startedForPlanId: string;
+
+  constructor(startedForPlanId: string) {
     super("Another plan was opened before the save ran");
     this.name = "PlanChangedError";
+    this.startedForPlanId = startedForPlanId;
   }
 }
 
@@ -33,5 +37,5 @@ export function keepSaveInItsPlan(saveVariables: object, planId: string): void {
     planOfSave.set(saveVariables, planId);
     return;
   }
-  if (startedFor !== planId) throw new PlanChangedError();
+  if (startedFor !== planId) throw new PlanChangedError(startedFor);
 }

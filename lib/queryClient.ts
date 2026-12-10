@@ -10,6 +10,7 @@ import * as Sentry from '@sentry/react-native';
 import { ApiClientError } from '@/api/errors';
 import { EncryptionNotReadyError } from '@/lib/crypto/saveKey';
 import { isEntitlementError } from '@/lib/entitlementHelpers';
+import { PlanChangedError } from '@/lib/savePlan';
 
 /**
  * Skip retries for server-confirmed 401/403 errors — these indicate real auth
@@ -58,6 +59,8 @@ export function shouldRetryMutation(failureCount: number, error: Error): boolean
   if (error instanceof EncryptionNotReadyError) {
     return failureCount < KEY_WAIT_RETRIES;
   }
+  // The user moved to another plan; a retry would be refused again.
+  if (error instanceof PlanChangedError) return false;
   // Retry mutations once, but skip 401/403
   return shouldRetry(failureCount, error, 1);
 }
