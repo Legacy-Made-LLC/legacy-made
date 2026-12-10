@@ -3,9 +3,14 @@
  *
  * Restores encryption keys from Legacy Made's server-side escrow backup.
  * The server decrypts the DEK via AWS KMS and returns it over TLS.
+ *
+ * Legacy Made recovery is set plan by plan, so with several owned plans
+ * this restores the plans that have it turned on. The wording for such an
+ * account doesn't promise that every plan comes back.
  */
 
 import { colors, spacing, typography } from "@/constants/theme";
+import { usePlan } from "@/data/PlanProvider";
 import { useShowTab } from "@/hooks/usePlanSwitching";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { Ionicons } from "@expo/vector-icons";
@@ -27,6 +32,9 @@ export default function RecoverEscrowScreen() {
   // (the recovery prompt replaces it; My Devices opens over it).
   const showTab = useShowTab();
   const { recoverFromEscrow, completeRecovery } = useCrypto();
+  const { ownedPlans } = usePlan();
+  // An account with one plan reads exactly as it did before.
+  const hasSeveralPlans = ownedPlans.length > 1;
 
   const [isRecovering, setIsRecovering] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,8 +86,9 @@ export default function RecoverEscrowScreen() {
             </View>
             <Text style={styles.successTitle}>You&apos;re all set</Text>
             <Text style={styles.successDescription}>
-              Your key has been restored. All of your information is unlocked
-              and ready on this device.
+              {hasSeveralPlans
+                ? "The plans with Legacy Made recovery turned on have been restored. They’re unlocked and ready on this device."
+                : "Your key has been restored. All of your information is unlocked and ready on this device."}
             </Text>
             <Pressable
               style={styles.doneButton}
@@ -92,8 +101,9 @@ export default function RecoverEscrowScreen() {
           <>
             <Text style={styles.heading}>Restore your access</Text>
             <Text style={styles.body}>
-              Legacy Made stored a protected recovery backup for your account.
-              We can use it to restore access on this device.
+              {hasSeveralPlans
+                ? "Legacy Made stored a protected recovery backup for the plans you turned it on for. We can use it to restore those plans on this device."
+                : "Legacy Made stored a protected recovery backup for your account. We can use it to restore access on this device."}
             </Text>
 
             <View style={styles.infoCard}>

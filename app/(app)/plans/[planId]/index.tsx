@@ -6,9 +6,11 @@
  * - "Open this plan" when it isn't the open one
  * - a way to edit its name and details
  * - who can see it (see PlanTrustedContacts)
+ * - its Legacy Made recovery switch (see PlanRecoverySwitch)
  *
  * For a plan shared with the user: its name, who shared it, the access they
- * were given, and "Open this plan".
+ * were given, and "Open this plan". Recovery belongs to the plan's owner, so
+ * it isn't shown here.
  *
  * Nothing here opens a plan by accident: switching only happens through the
  * "Open this plan" button.
@@ -22,6 +24,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { describeSharedPlanAccess } from "@/components/family/SharedPlanCard";
 import { OpenNowBadge, PlanAvatar } from "@/components/plans/PlanAvatar";
+import { PlanRecoverySwitch } from "@/components/plans/PlanRecoverySwitch";
 import { PlanTrustedContacts } from "@/components/plans/PlanTrustedContacts";
 import { AnimatedListItem } from "@/components/ui/AnimatedListItem";
 import { Button } from "@/components/ui/Button";
@@ -187,6 +190,19 @@ function OwnedPlanDetail({ item }: { item: OwnedPlanListItem }) {
 
       <AnimatedListItem index={2}>
         <PlanTrustedContacts plan={plan} isOpen={item.isOpen} />
+      </AnimatedListItem>
+
+      <AnimatedListItem index={3}>
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Recovery</Text>
+          <Card>
+            <PlanRecoverySwitch
+              plan={plan}
+              title="Legacy Made recovery"
+              description="Legacy Made can store a protected recovery backup for this plan, used only if you request help restoring access."
+            />
+          </Card>
+        </View>
       </AnimatedListItem>
     </>
   );

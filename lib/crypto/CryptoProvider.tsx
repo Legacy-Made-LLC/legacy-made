@@ -86,6 +86,14 @@ interface CryptoContextType {
   backupStatus: KeyBackupStatus;
   /** Whether the backup status query has successfully loaded (false while loading or errored) */
   backupStatusLoaded: boolean;
+  /**
+   * Whether `backupStatus` holds a status read from the server:
+   * - "ready": it does. Stays "ready" when a later refresh fails, because
+   *   the status from the last good read is kept.
+   * - "failed": the read failed and there is nothing to show.
+   * - "loading": not read yet.
+   */
+  backupStatusState: BackupStatusState;
   /** Get the DEK for a shared plan (unwrap with our private key) */
   getSharedPlanDEK: (
     planId: string,
@@ -99,6 +107,9 @@ interface CryptoContextType {
   completeRecovery: () => Promise<void>;
 }
 
+/** See `backupStatusState` on the crypto context. */
+export type BackupStatusState = "loading" | "ready" | "failed";
+
 const CryptoContext = createContext<CryptoContextType | null>(null);
 
 /** Backup status before the query has loaded. */
@@ -107,7 +118,7 @@ const NO_BACKUPS: KeyBackupStatus = {
     configured: false,
     createdAt: null,
     removedAt: null,
-    uncoveredPlanIds: [],
+    plans: [],
   },
   recoveryPhrase: {
     configured: false,
@@ -180,6 +191,12 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
     () => backupStatusQuery.data ?? NO_BACKUPS,
     [backupStatusQuery.data],
   );
+  const backupStatusState: BackupStatusState =
+    backupStatusQuery.data !== undefined
+      ? "ready"
+      : backupStatusQuery.isError
+        ? "failed"
+        : "loading";
 
   // ── Shared plan DEK (via query) ──────────────────────────────────────
 
@@ -543,6 +560,10 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
     await queryClient.refetchQueries({
       queryKey: queryKeys.crypto.keyVersion(userId),
     });
+    // Plans this device couldn't unlock before may be unlocked now.
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.crypto.planKeysOnDevice(userId),
+    });
     logger.info("E2EE: Recovery complete, key queries settled");
   }, [userId, queryClient]);
 
@@ -564,6 +585,7 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
       decryptFile,
       backupStatus,
       backupStatusLoaded,
+      backupStatusState,
       getSharedPlanDEK,
       recoverFromEscrow,
       clearSharedDEKCache,
@@ -584,6 +606,7 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
       decryptFile,
       backupStatus,
       backupStatusLoaded,
+      backupStatusState,
       getSharedPlanDEK,
       recoverFromEscrow,
       clearSharedDEKCache,

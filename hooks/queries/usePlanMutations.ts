@@ -16,6 +16,7 @@ import { useOnboardingContext } from "@/data/OnboardingContext";
 import { storePlanDEK } from "@/lib/crypto/keys";
 import { type PlanContentApi, prepareNewPlanDEK } from "@/lib/crypto/planKeys";
 import { escrowPlanKeys } from "./useKeyBackupMutations";
+import { newPlanStartsWithEscrow } from "@/lib/escrowPlans";
 import { logger } from "@/lib/logger";
 import { findCreatedPlan, mayHaveCreatedPlan } from "@/lib/planCreation";
 import { queryKeys } from "@/lib/queryKeys";
@@ -33,25 +34,40 @@ interface CreatePlanMutationOptions {
 }
 
 /**
- * If the user has Legacy Made recovery (escrow) turned on, put the new
- * plan's key in escrow too, so the backup keeps covering every plan.
+ * Give a new plan its starting setting for Legacy Made recovery (escrow).
  *
- * Best effort: a failure is logged and the key backup screen shows the plan
- * as not covered, with a way to add it.
+ * The new plan copies the user's own plan, or the oldest plan they own when
+ * they have no own plan (see newPlanStartsWithEscrow). When that plan has
+ * recovery on, the new plan's key is put in escrow too.
+ *
+ * Best effort: a failure is logged and leaves the new plan's switch off,
+ * where the user can turn it on.
+ *
+ * @param newPlanId the plan that was just created
+ * @param ownedPlansBefore the plans owned before it, when they were loaded
  */
-async function extendEscrowToNewPlan(
+async function startNewPlanEscrow(
   newPlanId: string,
+  ownedPlansBefore: readonly Plan[] | undefined,
   userId: string,
+  plans: PlansService,
   keys: KeysService,
   content: PlanContentApi,
 ): Promise<void> {
   try {
-    const copies = await keys.listDeks();
-    const escrowIsOn = copies.some(
-      (copy) => copy.dekType === "escrow" && copy.planId !== newPlanId,
+    // 1. The plans the new one can copy its setting from.
+    const otherOwnedPlans = (ownedPlansBefore ?? (await plans.list())).filter(
+      (plan) => plan.id !== newPlanId,
     );
-    if (!escrowIsOn) return;
 
+    // 2. The plans that have recovery on.
+    const copies = await keys.listDeks();
+    const escrowPlanIds = copies
+      .filter((copy) => copy.dekType === "escrow")
+      .map((copy) => copy.planId);
+    if (!newPlanStartsWithEscrow(otherOwnedPlans, escrowPlanIds)) return;
+
+    // 3. Turn it on for the new plan.
     await escrowPlanKeys(
       // A new plan is never the oldest one, so no pre-multi-plan key applies.
       { planIds: [newPlanId], oldestPlanId: null, userId },
@@ -59,9 +75,11 @@ async function extendEscrowToNewPlan(
       content,
     );
   } catch (error) {
-    logger.error("E2EE: Couldn't add the new plan to escrow recovery", error, {
-      planId: newPlanId,
-    });
+    logger.error(
+      "E2EE: Couldn't turn on escrow recovery for the new plan",
+      error,
+      { planId: newPlanId },
+    );
   }
 }
 
@@ -128,9 +146,10 @@ export function useCreatePlanMutation({
     mutationFn: async (input: CreatePlanInput): Promise<Plan> => {
       if (!userId) throw new Error("Not signed in");
 
-      const planIdsBefore = queryClient
-        .getQueryData<Plan[]>(queryKeys.plan.ownedBy(userId))
-        ?.map((plan) => plan.id);
+      const ownedPlansBefore = queryClient.getQueryData<Plan[]>(
+        queryKeys.plan.ownedBy(userId),
+      );
+      const planIdsBefore = ownedPlansBefore?.map((plan) => plan.id);
 
       const prepared = await prepareNewPlanDEK(userId, keys);
       let plan: Plan;
@@ -148,8 +167,8 @@ export function useCreatePlanMutation({
         if (!existing) throw error;
         // The key made for this request is not stored: the plan found may
         // not be the one this request made. Its key comes from the copy the
-        // server holds for this device, and the key backup screen offers to
-        // add the plan to escrow recovery.
+        // server holds for this device, and its Legacy Made recovery switch
+        // starts off (the user can turn it on).
         logger.info("Plan found after a failed create request", {
           planId: existing.id,
           createError: error instanceof Error ? error.message : String(error),
@@ -169,11 +188,14 @@ export function useCreatePlanMutation({
             error,
           );
         });
-        await extendEscrowToNewPlan(plan.id, userId, keys, {
-          entries,
-          wishes,
-          messages,
-        });
+        await startNewPlanEscrow(
+          plan.id,
+          ownedPlansBefore,
+          userId,
+          plans,
+          keys,
+          { entries, wishes, messages },
+        );
       }
       return plan;
     },
@@ -193,7 +215,8 @@ export function useCreatePlanMutation({
       );
       // Plan count is part of the user's entitlements (plan limit).
       queryClient.invalidateQueries({ queryKey: queryKeys.entitlements.all() });
-      // The new plan changes which plans each backup covers.
+      // The new plan has its own recovery setting, and isn't in a recovery
+      // document made before it.
       queryClient.invalidateQueries({
         queryKey: queryKeys.crypto.backupStatusAll(),
       });

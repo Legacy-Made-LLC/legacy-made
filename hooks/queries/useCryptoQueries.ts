@@ -31,9 +31,10 @@ import {
   uploadOwnDeviceCopy,
 } from "@/lib/crypto/planKeys";
 import type {
-  KeyBackupMethodStatus,
   KeyBackupStatus,
+  RecoveryDocumentStatus,
 } from "@/lib/crypto/types";
+import { buildEscrowStatus, getEscrowPlanStatuses } from "@/lib/escrowPlans";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
 
@@ -124,9 +125,52 @@ export function usePlanE2EEStatusQuery(
 }
 
 /**
+ * Query whether this device holds the key of a plan the user owns, without
+ * keeping the key in the query cache.
+ *
+ * Used where an action needs the key but the plan isn't the open one, e.g.
+ * turning Legacy Made recovery on for a plan from its switch.
+ *
+ * @param isOldestOwnedPlan whether `planId` is the oldest plan the user owns
+ * @param isNeeded false skips the check (it can read from the server)
+ * @returns data is true when the plan can be unlocked here; the query errors
+ *   when the server can't be reached
+ */
+export function usePlanKeyOnDeviceQuery(
+  userId: string | null | undefined,
+  planId: string,
+  isOldestOwnedPlan: boolean,
+  isNeeded: boolean,
+) {
+  const { keys, entries, wishes, messages } = useApi();
+  return useQuery({
+    queryKey: queryKeys.crypto.planKeyOnDevice(userId!, planId),
+    queryFn: async (): Promise<boolean> => {
+      const dek = await resolveOwnedPlanDEK({
+        userId: userId!,
+        planId,
+        isOldestOwnedPlan,
+        keys,
+        content: { entries, wishes, messages },
+      });
+      return dek !== null;
+    },
+    enabled: !!userId && isNeeded,
+    // Checked again each time a screen asks: a key can reach this device
+    // between visits (device linking, a recovery), and the check is a local
+    // read when the key is already here.
+    staleTime: 0,
+  });
+}
+
+/**
  * Query backup status (escrow + recovery document) across the user's plans.
  * Server DEK records are the single source of truth.
  * Also fetches recovery events to populate `removedAt` for revoked methods.
+ *
+ * - Escrow (Legacy Made recovery) is reported plan by plan: each plan has
+ *   its own switch.
+ * - The recovery document lists the plans it doesn't open.
  *
  * @param planIds ids of the plans the user owns
  */
@@ -156,20 +200,17 @@ export function useBackupStatusQuery(planIds: string[], isReady: boolean) {
               new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
           )[0]?.createdAt ?? null;
 
-      /** One method's state from the DEK copies of that type */
-      const statusFor = (
-        dekType: "escrow" | "recovery",
-        removedEventType: string,
-      ): KeyBackupMethodStatus => {
+      /** The recovery document's state from the `recovery` DEK copies */
+      const recoveryDocumentStatus = (): RecoveryDocumentStatus => {
         const copies = dekRecords.filter(
           (record) =>
-            record.dekType === dekType && planIds.includes(record.planId),
+            record.dekType === "recovery" && planIds.includes(record.planId),
         );
         if (copies.length === 0) {
           return {
             configured: false,
             createdAt: null,
-            removedAt: latestEventAt(removedEventType),
+            removedAt: latestEventAt("recovery_key_deregistered"),
             uncoveredPlanIds: [],
           };
         }
@@ -183,8 +224,11 @@ export function useBackupStatusQuery(planIds: string[], isReady: boolean) {
       };
 
       return {
-        escrow: statusFor("escrow", "escrow_revoked"),
-        recoveryPhrase: statusFor("recovery", "recovery_key_deregistered"),
+        escrow: buildEscrowStatus(
+          getEscrowPlanStatuses(planIds, dekRecords),
+          latestEventAt("escrow_revoked"),
+        ),
+        recoveryPhrase: recoveryDocumentStatus(),
       };
     },
     enabled: planIds.length > 0 && isReady,
@@ -255,6 +299,9 @@ function invalidateKeyQueries(
   queryClient.invalidateQueries({ queryKey: queryKeys.crypto.hasKeys(userId) });
   queryClient.invalidateQueries({
     queryKey: queryKeys.crypto.planDeks(userId),
+  });
+  queryClient.invalidateQueries({
+    queryKey: queryKeys.crypto.planKeysOnDevice(userId),
   });
   queryClient.invalidateQueries({
     queryKey: queryKeys.crypto.keyVersion(userId),

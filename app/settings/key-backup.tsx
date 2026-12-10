@@ -10,6 +10,7 @@ import { keyBackupStyles as shared } from "@/components/settings/keyBackupStyles
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
+import { describeEscrowCoverage } from "@/lib/escrowPlans";
 import { getOwnedPlanNames } from "@/lib/planDisplay";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack, useRouter } from "expo-router";
@@ -24,9 +25,11 @@ export default function KeyBackupScreen() {
   const { ownedPlans } = usePlan();
 
   /**
-   * A short line for a method that doesn't cover every owned plan yet.
-   * @param uncoveredPlanIds owned plans the method doesn't cover
-   * @returns null when the method covers everything
+   * A short line for a recovery document that doesn't open every owned plan
+   * yet. (Legacy Made recovery has no such line: a plan with its switch off
+   * is a choice, not a gap.)
+   * @param uncoveredPlanIds owned plans the document doesn't open
+   * @returns null when the document opens every plan
    */
   const coverageGapText = (uncoveredPlanIds: string[]): string | null => {
     const names = getOwnedPlanNames(ownedPlans, uncoveredPlanIds);
@@ -38,6 +41,13 @@ export default function KeyBackupScreen() {
 
   const hasAnyRecoveryMethod =
     backupStatus.escrow.configured || backupStatus.recoveryPhrase.configured;
+
+  // With several owned plans, Legacy Made recovery is set plan by plan, so
+  // its card says how many plans it is on for instead of a single date.
+  // With one plan the card reads as it always has.
+  const escrowPlans = backupStatus.escrow.plans;
+  const escrowCoverage =
+    escrowPlans.length > 1 ? describeEscrowCoverage(escrowPlans) : null;
 
   const options = [
     {
@@ -52,7 +62,8 @@ export default function KeyBackupScreen() {
       isConfigured: backupStatus.escrow.configured,
       createdAt: backupStatus.escrow.createdAt,
       removedAt: backupStatus.escrow.removedAt,
-      coverageGap: coverageGapText(backupStatus.escrow.uncoveredPlanIds),
+      coverage: escrowCoverage,
+      coverageGap: null,
       route: "/settings/key-backup-escrow",
       configuredText: "Turned on",
       removedText: "Turned off",
@@ -69,6 +80,7 @@ export default function KeyBackupScreen() {
       isConfigured: backupStatus.recoveryPhrase.configured,
       createdAt: backupStatus.recoveryPhrase.createdAt,
       removedAt: backupStatus.recoveryPhrase.removedAt,
+      coverage: null,
       coverageGap: coverageGapText(
         backupStatus.recoveryPhrase.uncoveredPlanIds,
       ),
@@ -133,7 +145,29 @@ export default function KeyBackupScreen() {
                   {option.description}
                 </Text>
               </View>
-              {option.isConfigured && (
+              {option.coverage && (
+                <View style={styles.statusContainer}>
+                  <Ionicons
+                    name={
+                      option.isConfigured ? "checkmark-circle" : "close-circle"
+                    }
+                    size={16}
+                    color={
+                      option.isConfigured ? colors.success : colors.textTertiary
+                    }
+                  />
+                  <Text
+                    style={
+                      option.isConfigured
+                        ? styles.configuredText
+                        : styles.removedText
+                    }
+                  >
+                    {option.coverage}
+                  </Text>
+                </View>
+              )}
+              {!option.coverage && option.isConfigured && (
                 <View style={styles.statusContainer}>
                   <Ionicons
                     name="checkmark-circle"
@@ -160,7 +194,7 @@ export default function KeyBackupScreen() {
                   </Text>
                 </View>
               )}
-              {!option.isConfigured && option.removedAt && (
+              {!option.coverage && !option.isConfigured && option.removedAt && (
                 <View style={styles.statusContainer}>
                   <Ionicons
                     name="close-circle"

@@ -14,8 +14,11 @@ export {
 export type {
   EncryptedEntryMetadata,
   EncryptedPayload,
+  EscrowBackupStatus,
+  EscrowPlanStatus,
   KeyBackupMethodStatus,
   KeyBackupStatus,
+  RecoveryDocumentStatus,
 } from "./types";
 
 // AES-256-GCM

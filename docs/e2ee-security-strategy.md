@@ -259,9 +259,14 @@ After the pre-1.5.0 DEK is adopted, the device uploads its own `device` copy (`u
 
 **Backups and recovery cover plans one by one:**
 
-- Escrow holds one copy per plan. When escrow is on, a new plan's DEK is added to it at creation (best effort; the key backup screen offers to add any plan that was missed).
-- A recovery document wraps every plan's DEK that exists when it is made, under one set of 12 words. The words aren't kept, so a plan added later is not covered until the user makes a new document. Backup status lists the plans each method doesn't cover (`uncoveredPlanIds`).
-- Recovery (escrow, document, device linking) restores every plan it can. It keeps the device's key pair when the server still lists it as active, so plans the device already unlocks keep working, and registers a new key pair only otherwise.
+- Escrow (Legacy Made recovery) is set plan by plan. Each owned plan has its own switch: on means escrow holds a copy of that plan's DEK, off means it holds none.
+  - The switch is on the Legacy Made recovery screen (one row per owned plan; an account with one plan sees a single on/off) and on the plan's page. Both use `PlanRecoverySwitch` and `usePlanEscrowSwitch`. Only the plan's owner sees it; a trusted contact never does.
+  - A plan with the switch off is the owner's choice. The app never reports it as a gap, and backup status has no "not covered" list for escrow (`escrow.plans` gives each plan's setting and the date it was turned on).
+  - Turning a plan on needs its DEK, so it can only be done on a device that unlocks the plan. Turning it off needs no key, and asks for confirmation because it removes a way back in.
+  - A new plan starts with the setting of the user's own plan, or of the oldest plan the account owns when it has no own plan (`newPlanStartsWithEscrow` in `lib/escrowPlans.ts`). Best effort: a failure is logged and leaves the new plan's switch off. An account's first plan starts off.
+  - The API sends one security email for each plan turned on or off.
+- A recovery document wraps every plan's DEK that exists when it is made, under one set of 12 words. The words aren't kept, so a plan added later is not covered until the user makes a new document. Backup status lists the plans the document doesn't cover (`recoveryPhrase.uncoveredPlanIds`).
+- Recovery (escrow, document, device linking) restores every plan it can. Escrow recovery is offered when at least one owned plan has it on, and restores only the plans that do; a plan that stays locked brings up the recovery screen when it is opened, with the other ways to restore it. Recovery keeps the device's key pair when the server still lists it as active, so plans the device already unlocks keep working, and registers a new key pair only otherwise.
 - Device linking: the existing device wraps every owned plan's DEK for the new device's key.
 
 **A device whose key the server deactivated** (reported lost from another device in My Devices):
@@ -394,7 +399,7 @@ When sharing files via the iOS share sheet, encrypted files are downloaded, decr
 
 ## T6. Key Backup & Account Recovery
 
-> **Several plans (1.5.0+):** each flow below runs once per owned plan. See "Several Plans per Account" in T3 for what each backup covers and how recovery treats the device key.
+> **Several plans (1.5.0+):** each flow below runs once per owned plan. Escrow is turned on or off for each plan separately. See "Several Plans per Account" in T3 for what each backup covers and how recovery treats the device key.
 
 ### Option A — Legacy Made Escrow (Optional Opt-In)
 
@@ -418,7 +423,7 @@ When sharing files via the iOS share sheet, encrypted files are downloaded, decr
 
 > _"Enabling Legacy Made account recovery allows us to decrypt and retrieve your plan data if you lose access to all your devices. Your data is protected by industry-standard security practices and our recovery key is stored in a dedicated hardware security system. This is optional — you can use a personal backup instead."_
 
-**UI:** `app/settings/key-backup-escrow.tsx`
+**UI:** `app/settings/key-backup-escrow.tsx`, and the same switch on each owned plan's page (`components/plans/PlanRecoverySwitch.tsx`)
 
 ### Option B — Recovery Document (BIP-39 Mnemonic + PDF)
 
@@ -465,7 +470,7 @@ Backup status is tracked per-method using `AsyncStorage` flags and server-side D
 
 | Method                | Tracking Mechanism                                                                                                                                 |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Escrow**            | Server-side: checks DEK records for `dekType: "escrow"` via `keys.listDeks(planId)`                                                                |
+| **Escrow**            | Server-side: checks DEK records for `dekType: "escrow"` via `keys.listDeks()`, one status per owned plan                                           |
 | **Recovery document** | Server-side: checks DEK records for `dekType: "recovery"` via `keys.listDeks(planId)`, with `AsyncStorage` flag `e2ee_backup_document` as fallback |
 
 The backup hub screen (`app/settings/key-backup.tsx`) displays the status of each backup method. Status is loaded on crypto initialization and refreshed when the backup screens are visited.
@@ -690,15 +695,16 @@ The recovery key never exists in application code, environment variables, or the
 
 ### Backup & Recovery UI
 
-| File                                 | Role                                                                     |
-| ------------------------------------ | ------------------------------------------------------------------------ |
-| `app/settings/key-backup.tsx`        | Backup hub — shows all backup options with status indicators             |
-| `app/settings/key-backup-escrow.tsx` | Escrow opt-in UI (sets `AsyncStorage` flag on success)                   |
-| `app/settings/key-backup-phrase.tsx` | Recovery document generation — 12-word mnemonic, PDF with QR code        |
-| `app/settings/recovery.tsx`          | Recovery prompt — full-screen interception when `needsRecovery` is true  |
-| `app/settings/recover-escrow.tsx`    | Escrow recovery UI — calls `recoverFromEscrow()` + `completeRecovery()`  |
-| `app/settings/recover-document.tsx`  | Recovery document restore — QR scan + manual 12-word entry               |
-| `app/settings/device-linking.tsx`    | Multi-device linking UI (supports `?mode=receive` from recovery context) |
+| File                                      | Role                                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------ |
+| `app/settings/key-backup.tsx`             | Backup hub — shows all backup options with status indicators             |
+| `app/settings/key-backup-escrow.tsx`      | Escrow opt-in UI: one on/off, or one switch per plan with several plans  |
+| `components/plans/PlanRecoverySwitch.tsx` | One plan's escrow switch, shared by the screen above and the plan's page |
+| `app/settings/key-backup-phrase.tsx`      | Recovery document generation — 12-word mnemonic, PDF with QR code        |
+| `app/settings/recovery.tsx`               | Recovery prompt — full-screen interception when `needsRecovery` is true  |
+| `app/settings/recover-escrow.tsx`         | Escrow recovery UI — calls `recoverFromEscrow()` + `completeRecovery()`  |
+| `app/settings/recover-document.tsx`       | Recovery document restore — QR scan + manual 12-word entry               |
+| `app/settings/device-linking.tsx`         | Multi-device linking UI (supports `?mode=receive` from recovery context) |
 
 ### Removed Files
 

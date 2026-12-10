@@ -20,9 +20,11 @@ import {
   resolveOwnedPlanDEKs,
 } from "@/lib/crypto/planKeys";
 import {
+  type KeyBackupStatus,
   RECOVERY_DOCUMENT_PBKDF2_ITERATIONS,
   RECOVERY_DOCUMENT_PBKDF2_SALT,
 } from "@/lib/crypto/types";
+import { applyEscrowChange } from "@/lib/escrowPlans";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
 import { entropyToMnemonic } from "@scure/bip39";
@@ -52,12 +54,25 @@ export interface BackupCoverage {
 }
 
 /**
+ * None of the plans a backup was asked to cover has its key on this device,
+ * and nothing else went wrong. The way forward is to get the plan onto this
+ * device (open it and restore it), not to try again.
+ */
+export class NoPlanKeyOnDeviceError extends Error {
+  constructor() {
+    super("No encryption key found");
+    this.name = "NoPlanKeyOnDeviceError";
+  }
+}
+
+/**
  * Run one step per plan and sort the plans by whether it worked.
  *
  * @param planIds every plan the backup should cover
  * @param run the step; return false (or throw) when the plan wasn't covered
  * @param failureMessage logged with the error when a step throws
- * @throws the last error when no plan was covered at all
+ * @throws when no plan was covered at all: the last error a step threw, or
+ *   NoPlanKeyOnDeviceError when no step threw
  */
 async function coverPlans(
   planIds: string[],
@@ -82,7 +97,7 @@ async function coverPlans(
   }
 
   if (coveredPlanIds.length === 0) {
-    throw lastError ?? new Error("No encryption key found");
+    throw lastError ?? new NoPlanKeyOnDeviceError();
   }
   return { coveredPlanIds, uncoveredPlanIds, failedPlanIds };
 }
@@ -311,7 +326,8 @@ async function encryptDekForEscrow(
  *
  * @param content reads a plan's data, so a key the server holds for this
  *   device can be checked before it is used (see resolveOwnedPlanDEK)
- * @throws when no plan could be covered
+ * @throws when no plan could be covered (NoPlanKeyOnDeviceError when the
+ *   only reason is that no key is on this device)
  */
 export async function escrowPlanKeys(
   { planIds, oldestPlanId, userId }: BackupPlansInput,
@@ -344,9 +360,9 @@ export async function escrowPlanKeys(
 }
 
 /**
- * Enable KMS escrow for the user's plans.
- * Pass every owned plan to turn escrow on, or only the plans not covered yet
- * to extend it to plans added since.
+ * Enable KMS escrow for the plans given.
+ * Used by the one-plan layout of the Legacy Made recovery screen; a plan's
+ * own switch uses useSetPlanEscrowMutation.
  */
 export function useEnableEscrowMutation() {
   const queryClient = useQueryClient();
@@ -370,7 +386,7 @@ export function useEnableEscrowMutation() {
 }
 
 /**
- * Revoke KMS escrow for the user's plans.
+ * Revoke KMS escrow for the plans given.
  * Server deletes each plan's escrowed DEK.
  */
 export function useRevokeEscrowMutation() {
@@ -403,6 +419,125 @@ export function useRevokeEscrowMutation() {
     },
     onError: (err) => {
       logger.error("E2EE: Failed to revoke escrow recovery", err);
+    },
+  });
+}
+
+/** One flip of a plan's Legacy Made recovery switch. */
+export interface SetPlanEscrowInput {
+  /** A plan the user owns */
+  planId: string;
+  /** True to turn recovery on for the plan, false to turn it off */
+  turnOn: boolean;
+  /** Id of the oldest plan the user owns (see resolveOwnedPlanDEK) */
+  oldestPlanId: string | null;
+  userId: string;
+}
+
+/**
+ * How a flip of the switch ended:
+ * - "changed": the server holds the new setting.
+ * - "key_not_on_device": recovery couldn't be turned on because this device
+ *   doesn't hold the plan's key. Nothing changed, and trying again won't
+ *   help until the plan is on this device.
+ */
+export type SetPlanEscrowResult = "changed" | "key_not_on_device";
+
+/**
+ * Turn Legacy Made recovery (KMS escrow) on or off for one plan.
+ *
+ * - On: encrypts the plan's key for escrow on this device and stores it.
+ * - Off: the server deletes the plan's escrow copy. Needs no key, and a
+ *   plan that has no copy counts as already off.
+ * - Each change is confirmed by the server before anything is shown. The
+ *   cached backup status is then updated in place, so the switch doesn't
+ *   wait on (or depend on) the refresh that follows.
+ *
+ * Use one instance per switch: `isPending`, `error` and `data` then belong
+ * to that plan alone.
+ */
+export function useSetPlanEscrowMutation() {
+  const queryClient = useQueryClient();
+  const { keys, entries, wishes, messages } = useApi();
+
+  return useMutation({
+    mutationFn: async ({
+      planId,
+      turnOn,
+      oldestPlanId,
+      userId,
+    }: SetPlanEscrowInput): Promise<SetPlanEscrowResult> => {
+      if (turnOn) {
+        try {
+          await escrowPlanKeys(
+            { planIds: [planId], oldestPlanId, userId },
+            keys,
+            { entries, wishes, messages },
+          );
+        } catch (error) {
+          if (!(error instanceof NoPlanKeyOnDeviceError)) throw error;
+          // Expected on a device the plan's key hasn't reached: a result,
+          // not a failure, so it isn't retried or reported as a bug.
+          logger.info("E2EE: Plan key isn't on this device; escrow not on", {
+            planId,
+          });
+          return "key_not_on_device";
+        }
+        return "changed";
+      }
+
+      try {
+        await keys.revokeEscrow(planId);
+      } catch (error) {
+        // 404: the plan has no escrow copy (turned off on another device),
+        // so it is already off.
+        const alreadyOff =
+          error instanceof ApiClientError && error.statusCode === 404;
+        if (!alreadyOff) throw error;
+        logger.info("E2EE: Escrow recovery was already off for the plan", {
+          planId,
+        });
+      }
+      return "changed";
+    },
+    onSuccess: (result, { planId, turnOn }) => {
+      if (result !== "changed") return;
+
+      // 1. Show the confirmed change in every cached backup status.
+      const changedAt = new Date().toISOString();
+      queryClient.setQueriesData<KeyBackupStatus>(
+        { queryKey: queryKeys.crypto.backupStatusAll() },
+        (status) =>
+          status && {
+            ...status,
+            escrow: applyEscrowChange(status.escrow, {
+              planId,
+              isOn: turnOn,
+              at: changedAt,
+            }),
+          },
+      );
+
+      // 2. Read the server's version (exact dates, changes made elsewhere).
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.crypto.backupStatusAll(),
+      });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.crypto.recoveryEvents(),
+      });
+    },
+    onError: (error, { planId, turnOn }) => {
+      logger.error(
+        turnOn
+          ? "E2EE: Failed to enable escrow recovery for a plan"
+          : "E2EE: Failed to revoke escrow recovery for a plan",
+        error,
+        { planId },
+      );
+      // The request may have reached the server before it failed here.
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.crypto.backupStatusAll(),
+      });
     },
   });
 }

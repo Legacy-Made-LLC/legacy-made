@@ -4,14 +4,16 @@
  * The user opts in to having Legacy Made store their DEKs (encrypted with AWS KMS).
  * Includes clear disclosure about what this means for privacy.
  *
- * Escrow covers plans one by one:
- * - Turning it on covers every plan the user owns; turning it off removes all.
- * - A plan added after escrow was turned on isn't covered until the user adds
- *   it here ("Add to recovery").
- * - A plan this device can't unlock can't be added from this device.
+ * Recovery is set plan by plan:
+ * - An account with one owned plan sees one on/off for that plan.
+ * - An account with several owned plans sees one switch per plan (the same
+ *   switch as on each plan's page, see PlanRecoverySwitch).
+ * - A plan with the switch off is the owner's choice. Nothing here calls it
+ *   a gap or asks for it to be added.
  */
 
-import { useApi } from "@/api";
+import type { Plan } from "@/api/types";
+import { PlanRecoverySwitch } from "@/components/plans/PlanRecoverySwitch";
 import { keyBackupStyles as shared } from "@/components/settings/keyBackupStyles";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
@@ -20,9 +22,7 @@ import {
   useRevokeEscrowMutation,
 } from "@/hooks/queries/useKeyBackupMutations";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
-import { resolveOwnedPlanDEKs } from "@/lib/crypto/planKeys";
-import { logger } from "@/lib/logger";
-import { formatNameList, getOwnedPlanNames } from "@/lib/planDisplay";
+import { getOwnedPlanName } from "@/lib/planDisplay";
 import { useAuth } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack } from "expo-router";
@@ -38,11 +38,74 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function KeyBackupEscrowScreen() {
+  const { ownedPlans } = usePlan();
+
+  return (
+    <>
+      <Stack.Screen options={{ title: "Recovery With Legacy Made" }} />
+      {ownedPlans.length > 1 ? (
+        <SeveralPlansRecovery ownedPlans={ownedPlans} />
+      ) : (
+        <OnePlanRecovery />
+      )}
+    </>
+  );
+}
+
+/** What both layouts say at the bottom of the screen. */
+function RecoveryDisclaimer() {
+  return (
+    <Text style={styles.disclaimer}>
+      Your recovery backup is only used if you request help restoring your
+      account. Legacy Made will never access your information without your
+      permission.
+    </Text>
+  );
+}
+
+/**
+ * Several owned plans: a short intro, then one switch per plan.
+ * @param ownedPlans every plan the user owns, in the Plans tab's order
+ */
+function SeveralPlansRecovery({ ownedPlans }: { ownedPlans: Plan[] }) {
+  const insets = useSafeAreaInsets();
+
+  // The user's own plan first, then the plans they manage in list order.
+  const plansInOrder = [
+    ...ownedPlans.filter((plan) => plan.planType === "self"),
+    ...ownedPlans.filter((plan) => plan.planType !== "self"),
+  ];
+
+  return (
+    <ScrollView
+      style={shared.container}
+      contentContainerStyle={[
+        shared.content,
+        { paddingBottom: insets.bottom + spacing.xl },
+      ]}
+    >
+      <Text style={styles.intro}>
+        Legacy Made can securely store a protected recovery backup for each
+        plan. Choose the plans you’d like it for.
+      </Text>
+
+      {plansInOrder.map((plan) => (
+        <View key={plan.id} style={[shared.statusBanner, styles.planCard]}>
+          <PlanRecoverySwitch plan={plan} title={getOwnedPlanName(plan)} />
+        </View>
+      ))}
+
+      <RecoveryDisclaimer />
+    </ScrollView>
+  );
+}
+
+/** One owned plan: a single on/off for it. */
+function OnePlanRecovery() {
   const insets = useSafeAreaInsets();
   const { backupStatus } = useCrypto();
   const { ownedPlans, oldestOwnedPlanId } = usePlan();
   const { userId } = useAuth();
-  const { keys, entries, wishes, messages } = useApi();
 
   const ownedPlanIds = useMemo(
     () => ownedPlans.map((plan) => plan.id),
@@ -65,128 +128,38 @@ export default function KeyBackupEscrowScreen() {
 
   const [isRevoked, setIsRevoked] = useState(false);
   const [isComplete, setIsComplete] = useState(backupStatus.escrow.configured);
-  // Plans the last "turn on" / "add" couldn't reach because their key isn't
-  // on this device
-  const [notAddedPlanIds, setNotAddedPlanIds] = useState<string[]>([]);
-  // Plans whose save failed in the last "turn on" / "add"
-  const [failedPlanIds, setFailedPlanIds] = useState<string[]>([]);
 
-  const enableError = enableMutationError?.message ?? null;
-  const revokeError = revokeMutationError?.message ?? null;
+  const error =
+    enableMutationError?.message ?? revokeMutationError?.message ?? null;
 
-  /**
-   * Put the given plans' keys in escrow, and remember the ones that couldn't
-   * be added.
-   * @param planIds every owned plan (turn on) or only the uncovered ones (add)
-   */
-  const enableFor = useCallback(
-    async (planIds: string[]) => {
-      if (planIds.length === 0 || !userId) return;
+  const handleEnable = useCallback(async () => {
+    if (ownedPlanIds.length === 0 || !userId) return;
 
-      resetEnable();
-      setNotAddedPlanIds([]);
-      setFailedPlanIds([]);
-      try {
-        const coverage = await enableEscrow({
-          planIds,
-          oldestPlanId: oldestOwnedPlanId,
-          userId,
-        });
-        setNotAddedPlanIds(
-          coverage.uncoveredPlanIds.filter(
-            (planId) => !coverage.failedPlanIds.includes(planId),
-          ),
-        );
-        setFailedPlanIds(coverage.failedPlanIds);
-        setIsComplete(true);
-      } catch {
-        // Error is captured by the mutation's onError + derived `enableError`.
-        // With several plans, the usual cause is that none of these plans is
-        // unlocked on this device. Say that instead of a generic error.
-        if (ownedPlanIds.length <= 1) return;
-        try {
-          const unlocked = await resolveOwnedPlanDEKs({
-            userId,
-            planIds,
-            oldestPlanId: oldestOwnedPlanId,
-            keys,
-            content: { entries, wishes, messages },
-          });
-          if (unlocked.size === 0) {
-            resetEnable();
-            setNotAddedPlanIds(planIds);
-          }
-        } catch (checkError) {
-          // Keep showing the mutation's error
-          logger.error(
-            "E2EE: Couldn't check which plans are unlocked on this device",
-            checkError,
-          );
-        }
-      }
-    },
-    [
-      userId,
-      ownedPlanIds,
-      oldestOwnedPlanId,
-      keys,
-      entries,
-      wishes,
-      messages,
-      enableEscrow,
-      resetEnable,
-    ],
-  );
-
-  const handleEnable = useCallback(
-    () => enableFor(ownedPlanIds),
-    [enableFor, ownedPlanIds],
-  );
+    resetEnable();
+    try {
+      await enableEscrow({
+        planIds: ownedPlanIds,
+        oldestPlanId: oldestOwnedPlanId,
+        userId,
+      });
+      setIsComplete(true);
+    } catch {
+      // Error is captured by the mutation's onError + derived `error`
+    }
+  }, [userId, ownedPlanIds, oldestOwnedPlanId, enableEscrow, resetEnable]);
 
   const handleRevoke = useCallback(async () => {
     if (ownedPlanIds.length === 0) return;
 
     resetRevoke();
-    setNotAddedPlanIds([]);
-    setFailedPlanIds([]);
     try {
       await revokeEscrow({ planIds: ownedPlanIds });
       setIsComplete(false);
       setIsRevoked(true);
     } catch {
-      // Error is captured by the mutation's onError + derived `revokeError`
+      // Error is captured by the mutation's onError + derived `error`
     }
   }, [ownedPlanIds, revokeEscrow, resetRevoke]);
-
-  // Plans escrow doesn't cover yet (added after it was turned on, or not
-  // unlocked on the device that turned it on)
-  const uncoveredPlanIds = isComplete
-    ? backupStatus.escrow.uncoveredPlanIds
-    : [];
-  const uncoveredPlanNameList = getOwnedPlanNames(ownedPlans, uncoveredPlanIds);
-  const hasUncoveredPlans = uncoveredPlanNameList.length > 0;
-  const uncoveredPlanNames = formatNameList(uncoveredPlanNameList);
-  const handleAddUncovered = () => enableFor(uncoveredPlanIds);
-
-  const notAddedPlanNames = getOwnedPlanNames(ownedPlans, notAddedPlanIds);
-  const notAddedNotice =
-    notAddedPlanNames.length === 0
-      ? null
-      : notAddedPlanNames.length === 1
-        ? `${notAddedPlanNames[0]} couldn\u2019t be added because it isn\u2019t available on this device yet. Once it is, you can add it here.`
-        : `${formatNameList(notAddedPlanNames)} couldn\u2019t be added because they aren\u2019t available on this device yet. Once they are, you can add them here.`;
-
-  // Plans whose key is here but whose save didn't go through
-  const failedPlanNames = getOwnedPlanNames(ownedPlans, failedPlanIds);
-  const failedNotice =
-    failedPlanNames.length === 0
-      ? null
-      : `${formatNameList(failedPlanNames)} couldn\u2019t be added just now. Please try again in a moment.`;
-
-  // Errors sit next to the action they came from: with the "Add to recovery"
-  // card showing, a failed add is reported under it.
-  const addError = hasUncoveredPlans ? (enableError ?? failedNotice) : null;
-  const error = hasUncoveredPlans ? revokeError : (enableError ?? revokeError);
 
   // Derive content for the shared layout based on current state
   const formatDate = (date: string) =>
@@ -240,142 +213,92 @@ export default function KeyBackupEscrowScreen() {
       };
 
   return (
-    <>
-      <Stack.Screen options={{ title: "Recovery With Legacy Made" }} />
-      <ScrollView
-        style={shared.container}
-        contentContainerStyle={[
-          shared.content,
-          { paddingBottom: insets.bottom + spacing.xl },
-        ]}
-      >
-        <View style={shared.statusBanner}>
-          <Ionicons
-            name={stateConfig.bannerIcon}
-            size={22}
-            color={stateConfig.bannerIconColor}
-          />
-          <View style={shared.statusBannerContent}>
-            <Text style={shared.statusBannerTitle}>
-              {stateConfig.bannerTitle}
+    <ScrollView
+      style={shared.container}
+      contentContainerStyle={[
+        shared.content,
+        { paddingBottom: insets.bottom + spacing.xl },
+      ]}
+    >
+      <View style={shared.statusBanner}>
+        <Ionicons
+          name={stateConfig.bannerIcon}
+          size={22}
+          color={stateConfig.bannerIconColor}
+        />
+        <View style={shared.statusBannerContent}>
+          <Text style={shared.statusBannerTitle}>
+            {stateConfig.bannerTitle}
+          </Text>
+          {stateConfig.bannerDate && (
+            <Text style={shared.statusBannerDate}>
+              {stateConfig.bannerDate}
             </Text>
-            {stateConfig.bannerDate && (
-              <Text style={shared.statusBannerDate}>
-                {stateConfig.bannerDate}
-              </Text>
-            )}
-          </View>
+          )}
         </View>
+      </View>
 
-        {hasUncoveredPlans && (
-          <Pressable
-            style={({ pressed }) => [
-              shared.optionCard,
-              pressed && shared.optionCardPressed,
-            ]}
-            onPress={handleAddUncovered}
-            disabled={isEnablePending}
-            accessibilityRole="button"
-            accessibilityLabel="Add to recovery"
-          >
-            <View style={shared.optionIcon}>
-              {isEnablePending ? (
-                <ActivityIndicator color={colors.primary} />
-              ) : (
-                <Ionicons
-                  name="add-circle-outline"
-                  size={22}
-                  color={colors.primary}
-                />
-              )}
-            </View>
-            <View style={shared.optionContent}>
-              <Text style={shared.optionTitle}>Add to recovery</Text>
-              <Text style={shared.optionDescription}>
-                Legacy Made recovery doesn&apos;t cover {uncoveredPlanNames}{" "}
-                yet.
-              </Text>
-            </View>
+      <Text style={shared.guidedPrompt}>{stateConfig.prompt}</Text>
+
+      {error && (
+        <View style={shared.errorCard}>
+          <Ionicons name="alert-circle" size={16} color={colors.error} />
+          <Text style={shared.errorText}>{error}</Text>
+        </View>
+      )}
+
+      <Pressable
+        style={({ pressed }) => [
+          shared.optionCard,
+          pressed && shared.optionCardPressed,
+        ]}
+        onPress={stateConfig.actionOnPress}
+        disabled={stateConfig.actionPending}
+      >
+        <View style={shared.optionIcon}>
+          {stateConfig.actionPending ? (
+            <ActivityIndicator color={stateConfig.actionIconColor} />
+          ) : (
             <Ionicons
-              name="chevron-forward"
-              size={20}
-              color={colors.textTertiary}
-              style={shared.chevron}
+              name={stateConfig.actionIcon}
+              size={22}
+              color={stateConfig.actionIconColor}
             />
-          </Pressable>
-        )}
+          )}
+        </View>
+        <View style={shared.optionContent}>
+          <Text style={shared.optionTitle}>{stateConfig.actionTitle}</Text>
+          <Text style={shared.optionDescription}>
+            {stateConfig.actionDescription}
+          </Text>
+        </View>
+        <Ionicons
+          name="chevron-forward"
+          size={20}
+          color={colors.textTertiary}
+          style={shared.chevron}
+        />
+      </Pressable>
 
-        {addError && (
-          <View style={shared.errorCard}>
-            <Ionicons name="alert-circle" size={16} color={colors.error} />
-            <Text style={shared.errorText}>{addError}</Text>
-          </View>
-        )}
-
-        {notAddedNotice && (
-          <View style={shared.noticeCard}>
-            <Ionicons
-              name="information-circle-outline"
-              size={20}
-              color={colors.primary}
-            />
-            <Text style={shared.noticeText}>{notAddedNotice}</Text>
-          </View>
-        )}
-
-        <Text style={shared.guidedPrompt}>{stateConfig.prompt}</Text>
-
-        {error && (
-          <View style={shared.errorCard}>
-            <Ionicons name="alert-circle" size={16} color={colors.error} />
-            <Text style={shared.errorText}>{error}</Text>
-          </View>
-        )}
-
-        <Pressable
-          style={({ pressed }) => [
-            shared.optionCard,
-            pressed && shared.optionCardPressed,
-          ]}
-          onPress={stateConfig.actionOnPress}
-          disabled={stateConfig.actionPending}
-        >
-          <View style={shared.optionIcon}>
-            {stateConfig.actionPending ? (
-              <ActivityIndicator color={stateConfig.actionIconColor} />
-            ) : (
-              <Ionicons
-                name={stateConfig.actionIcon}
-                size={22}
-                color={stateConfig.actionIconColor}
-              />
-            )}
-          </View>
-          <View style={shared.optionContent}>
-            <Text style={shared.optionTitle}>{stateConfig.actionTitle}</Text>
-            <Text style={shared.optionDescription}>
-              {stateConfig.actionDescription}
-            </Text>
-          </View>
-          <Ionicons
-            name="chevron-forward"
-            size={20}
-            color={colors.textTertiary}
-            style={shared.chevron}
-          />
-        </Pressable>
-
-        <Text style={styles.disclaimer}>
-          Your recovery backup is only used if you request help restoring your
-          account. Legacy Made will never access your information without your
-          permission.
-        </Text>
-      </ScrollView>
-    </>
+      <RecoveryDisclaimer />
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  intro: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.body,
+    color: colors.textSecondary,
+    lineHeight: typography.sizes.body * typography.lineHeights.normal,
+  },
+  // A plan's card: the shared card look, with the switch row and its notes
+  // stacked inside
+  planCard: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: 0,
+  },
   disclaimer: {
     fontFamily: typography.fontFamily.regular,
     fontSize: typography.sizes.caption,

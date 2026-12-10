@@ -96,6 +96,11 @@ export const queryKeys = {
     // The DEK of one plan the user owns
     planDek: (userId: string, planId: string) =>
       ['crypto', 'planDek', userId, planId] as const,
+    // Whether this device holds each owned plan's key (no key is cached)
+    planKeysOnDevice: (userId: string) =>
+      ['crypto', 'planKeyOnDevice', userId] as const,
+    planKeyOnDevice: (userId: string, planId: string) =>
+      ['crypto', 'planKeyOnDevice', userId, planId] as const,
     keyVersion: (userId: string) => ['crypto', 'keyVersion', userId] as const,
     e2eeStatus: (planId: string) => ['crypto', 'e2eeStatus', planId] as const,
     // Backup status across the given owned plans (invalidate with backupStatusAll)
