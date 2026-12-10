@@ -105,6 +105,9 @@ export interface HeldPendingContact {
 /** How many times one contact's save is tried before giving up. */
 export const MAX_SAVE_ATTEMPTS = 3;
 
+/** How long to wait after a failed save before checking again, in ms. */
+export const SAVE_RETRY_DELAY_MS = 20_000;
+
 /** Progress of the held contact's save. */
 interface SaveProgress {
   /** Id for the entry, the same on every attempt (see claimPendingContactSave) */

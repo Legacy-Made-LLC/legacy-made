@@ -244,6 +244,19 @@ describe("saving the held contact", () => {
     );
   });
 
+  it("ignores a failed save for a contact that was cleared meanwhile", () => {
+    holdPendingContact(contact, "user_new");
+    const newEntryId = entryIds();
+    claimPendingContactSave(contact, newEntryId);
+
+    // Signed out while the save was running.
+    clearPendingContact();
+    settlePendingContactSave(contact, false);
+
+    expect(getHeldPendingContact()).toBeNull();
+    expect(claimPendingContactSave(contact, newEntryId)).toBeNull();
+  });
+
   it("starts over for a contact handed over later", () => {
     holdPendingContact(contact, "user_first");
     const newEntryId = entryIds();

@@ -37,6 +37,7 @@ import { useSharedPlanStatusPolling } from "@/hooks/useSharedPlanStatusPolling";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { logger } from "@/lib/logger";
 import {
+  SAVE_RETRY_DELAY_MS,
   canSavePendingContact,
   claimPendingContactSave,
   settlePendingContactSave,
@@ -202,7 +203,19 @@ const AppContent = React.memo(function AppContent() {
   // can change between attempts.
   const createContactMutation = useCreateEntry("contacts.primary", {
     retry: false,
+    requireEncryption: true,
   });
+  // Bumped a while after a failed save, to run the checks below again
+  const [contactSaveRetries, setContactSaveRetries] = useState(0);
+  const contactSaveRetryTimer = useRef<ReturnType<typeof setTimeout>>(null);
+  useEffect(
+    () => () => {
+      if (contactSaveRetryTimer.current) {
+        clearTimeout(contactSaveRetryTimer.current);
+      }
+    },
+    [],
+  );
 
   // Save the contact typed during onboarding once the new account's plan is
   // open and its encryption key is ready. A save before the key is ready
@@ -211,6 +224,7 @@ const AppContent = React.memo(function AppContent() {
   useEffect(() => {
     if (
       !pendingContact ||
+      !planId ||
       !canSavePendingContact({
         hasPlan: !!planId,
         isViewingSharedPlan,
@@ -229,6 +243,7 @@ const AppContent = React.memo(function AppContent() {
 
     createContact({
       id: entryId,
+      expectedPlanId: planId,
       title: fullName,
       notes: undefined,
       completionStatus: "draft",
@@ -248,10 +263,13 @@ const AppContent = React.memo(function AppContent() {
       })
       .catch((error) => {
         logger.error("Couldn't save the contact from onboarding", error);
-        // The contact stays held. It is tried again when these checks next
-        // pass afresh: the key is reloaded each time the app comes back to
-        // the foreground.
+        // The contact stays held. Check again in a while; the claim above
+        // stops after MAX_SAVE_ATTEMPTS.
         settlePendingContactSave(pendingContact, false);
+        contactSaveRetryTimer.current = setTimeout(
+          () => setContactSaveRetries((count) => count + 1),
+          SAVE_RETRY_DELAY_MS,
+        );
       });
   }, [
     pendingContact,
@@ -259,6 +277,7 @@ const AppContent = React.memo(function AppContent() {
     isViewingSharedPlan,
     isPlanKeyReady,
     createContact,
+    contactSaveRetries,
   ]);
 
   // Show loading while plan is being fetched

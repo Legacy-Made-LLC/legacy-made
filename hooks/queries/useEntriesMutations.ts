@@ -68,6 +68,11 @@ const rethrowEntryQuota = (error: unknown): never => {
 interface CreateEntryData<T = Record<string, unknown>> {
   /** Optional client-generated UUID */
   id?: string;
+  /**
+   * The plan this entry was meant for. The save is refused if another plan
+   * is open by the time it runs. For saves that no tap started.
+   */
+  expectedPlanId?: string;
   title?: string;
   notes?: string | null;
   metadata: T;
@@ -110,10 +115,12 @@ function updateEntriesQuota(
  * @param options.retry pass false to turn off the automatic retry, for a
  *   caller that checks its own conditions before every attempt. A retry
  *   runs later, with whatever plan and encryption key are current by then.
+ * @param options.requireEncryption pass true to refuse the save when no
+ *   encryption key is loaded, where it would otherwise be sent unencrypted
  */
 export function useCreateEntry<T = Record<string, unknown>>(
   taskKey: string | undefined,
-  options?: { retry?: false },
+  options?: { retry?: false; requireEncryption?: true },
 ) {
   const queryClient = useQueryClient();
   const { planId, isReadOnly } = usePlan();
@@ -130,6 +137,12 @@ export function useCreateEntry<T = Record<string, unknown>>(
       }
       if (!planId || !taskKey) {
         throw new Error("Plan ID and task key are required");
+      }
+      if (data.expectedPlanId && data.expectedPlanId !== planId) {
+        throw new Error("Another plan was opened before the save ran");
+      }
+      if (options?.requireEncryption && !crypto?.activeDEK) {
+        throw new Error("Encryption key not ready");
       }
 
       // Client-side quota check to provide immediate feedback

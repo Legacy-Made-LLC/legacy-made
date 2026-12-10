@@ -97,9 +97,9 @@ export function useSignOut(): () => Promise<SignOutResult> {
 
     try {
       queryClient.clear();
+      await signOut();
       // An onboarding contact that was never saved doesn't outlive the session
       clearPendingContact();
-      await signOut();
       return "signed_out";
     } catch (err) {
       logger.error("Sign-out failed", err);

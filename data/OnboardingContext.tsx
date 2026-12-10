@@ -10,7 +10,6 @@ import React, {
 import { useGlobalStorageValue, useKeyValue } from "@/contexts/KeyValueContext";
 import { logger } from "@/lib/logger";
 import {
-  clearPendingContact,
   getHeldPendingContact,
   holdPendingContact,
   pendingContactFor,
@@ -40,7 +39,6 @@ interface OnboardingContextType {
   pendingContact: PendingContact | null;
   /** Hand the contact over at sign-up, for the account just created. */
   setPendingContact: (contact: PendingContact, userId: string) => void;
-  clearPendingContact: () => void;
 
   // Contact form state
   contactFirstName: string;
@@ -139,7 +137,6 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         isOnboardingStateLoaded: true,
         pendingContact,
         setPendingContact: holdPendingContact,
-        clearPendingContact,
         contactFirstName,
         setContactFirstName,
         contactLastName,
