@@ -8,6 +8,7 @@ import { MutationCache, QueryClient } from '@tanstack/react-query';
 import * as Sentry from '@sentry/react-native';
 
 import { ApiClientError } from '@/api/errors';
+import { EncryptionNotReadyError } from '@/lib/crypto/saveKey';
 import { isEntitlementError } from '@/lib/entitlementHelpers';
 
 /**
@@ -37,15 +38,43 @@ function shouldRetry(failureCount: number, error: Error, maxRetries: number): bo
 }
 
 /**
+ * How long a save waits for the plan's key before it gives up: up to 10 more
+ * tries, one second apart. Each try runs with the key loaded by then, and
+ * sends nothing while there is none.
+ * - Covers a new account's first seconds, while its key is being set up.
+ * - Covers the moment the key is reloaded after the app was in the background.
+ */
+const KEY_WAIT_RETRIES = 10;
+const KEY_WAIT_DELAY_MS = 1_000;
+
+/**
+ * Whether a failed mutation is tried again.
+ *
+ * @param failureCount - Failures so far, starting at 0 for the first one.
+ * @param error - What the last attempt threw.
+ * @returns True to try again after `retryDelay`.
+ */
+export function shouldRetryMutation(failureCount: number, error: Error): boolean {
+  if (error instanceof EncryptionNotReadyError) {
+    return failureCount < KEY_WAIT_RETRIES;
+  }
+  // Retry mutations once, but skip 401/403
+  return shouldRetry(failureCount, error, 1);
+}
+
+/**
  * Exponential backoff with special handling for 429 (Too Many Requests).
  *
  * 429s use a longer base delay (10s) since the server's rate-limit window
  * is typically 10–60s. Normal errors use the TanStack default (1s base).
  */
-function retryDelay(failureCount: number, error: Error): number {
+export function retryDelay(failureCount: number, error: Error): number {
   if (error instanceof ApiClientError && error.statusCode === 429) {
     // 10s, 20s, 40s — respects the server's 10s short-window TTL
     return Math.min(10_000 * 2 ** (failureCount - 1), 60_000);
+  }
+  if (error instanceof EncryptionNotReadyError) {
+    return KEY_WAIT_DELAY_MS;
   }
   // Default exponential backoff: 1s, 2s, 4s...
   return Math.min(1_000 * 2 ** (failureCount - 1), 30_000);
@@ -100,8 +129,8 @@ export function createQueryClient() {
         // If the request fails and the device is offline, retries pause until reconnect.
         // If the device actually has internet (false negative), the request just succeeds.
         networkMode: 'offlineFirst',
-        // Retry mutations once, but skip 401/403
-        retry: (failureCount, error) => shouldRetry(failureCount, error, 1),
+        // Once for most errors; longer while a save waits for the plan's key
+        retry: shouldRetryMutation,
         // Exponential backoff — longer delays for 429s
         retryDelay,
       },
