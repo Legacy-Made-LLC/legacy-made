@@ -272,8 +272,8 @@ After the pre-1.5.0 DEK is adopted, the device uploads its own `device` copy (`u
     - The person is told when this happens: the result screen says the plan is ready on the device, that its backup didn't match the key already there, and how to replace the backup if everything in the plan shows on the device (turn Legacy Made recovery off and back on, or create a new recovery document). The device kept its key because it opened one of the plan's items, which doesn't prove the backup is the wrong one, so the screen doesn't tell the person to replace it outright. Legacy Made recovery that ran by itself from the recovery screen shows no result screen, so there the mismatch is only logged.
     - A device upgraded from before 1.5.0 may still hold its DEK where older versions stored it. When the oldest plan is among the plans recovered, `keepRecoveredPlanDEKs` moves that key to it first, under the rules of `resolveOwnedPlanDEK`, so a recovered key can't take the place of one that works on the device. If that step can't read the plan's items, the oldest plan is reported as not restored and the other plans go on.
     - A device whose key was deactivated never gets that DEK back. Registering its new key retires the pre-1.5.0 DEK first (`retireLegacyDEK`, called from `prepareDeviceKeyForRecovery`): once the device has an active key again, nothing else would tell it apart from a device that was never reported lost. This holds whether or not the oldest plan is among the plans recovered. The DEK stays in the keychain, marked as belonging to no plan.
-    - Plans are kept one by one. A plan whose key isn't on the device afterward (its items couldn't be read to check a key the device already held, or the key couldn't be stored) is reported as not restored; the others still come back. A plan whose key is on the device counts as restored even if the upload of the device's copy failed: the plan opens, and the copy is uploaded the next time the plan is opened (`uploadOwnDeviceCopy`).
-  - The recovery screen waits for the plan list. When the list failed to load it can't tell which copies are for the person's plans, so it offers every option and runs its check if the list loads. The restore screens read the list again when a restore is started without it, through the query client (`PlanProvider`'s `refetch`), which doesn't wait for a connection: offline the person gets the "couldn't load your plans" notice at once, and when the list did load they are asked to try again.
+    - Plans are kept one by one. A plan whose key isn't on the device afterward (its items couldn't be read to check a key the device already held, or the key couldn't be stored) is reported as not restored; the others still come back. A plan whose key is on the device counts as restored even if the upload of the device's copy failed: the plan opens, and when the server has no copy for this device's key, the copy is uploaded the next time the plan is opened (`uploadOwnDeviceCopy`). A copy the server already holds for this device's key is not replaced by that later upload.
+  - The recovery screen waits for the plan list. When the list failed to load it can't tell which copies are for the person's plans, so it offers every option and runs its check if the list loads. The Legacy Made recovery and recovery document screens read the list again when a restore is started without it, through the query client (`PlanProvider`'s `refetch`), which doesn't wait for a connection: offline the person gets the "couldn't load your plans" notice at once, and when the list did load they are asked to try again. Device linking starts the same read without waiting for it, and shows the notice either way.
 - Device linking: the existing device wraps every owned plan's DEK for the new device's key.
 
 **A device whose key the server deactivated** (reported lost from another device in My Devices):
@@ -293,16 +293,16 @@ After the pre-1.5.0 DEK is adopted, the device uploads its own `device` copy (`u
 
 ### SecureStore Key Names
 
-| Key                               | Contents                                                         |
-| --------------------------------- | ---------------------------------------------------------------- |
-| `e2ee_private_key`                | RSA-OAEP-2048 private key (PKCS8 DER, base64)                    |
-| `e2ee_public_key`                 | RSA-OAEP-2048 public key (SPKI DER, base64)                      |
-| `e2ee_plan_dek_<userId>_<planId>` | One plan's AES-256-GCM DEK (32 bytes raw, base64)                |
-| `e2ee_plan_dek_index`             | JSON list of plan ids with a stored DEK (used to clear them)     |
-| `e2ee_dek`                        | Pre-1.5.0 single DEK. Read-only now; adopted for the oldest plan |
-| `e2ee_legacy_dek_plan`            | The plan `e2ee_dek` was matched to                               |
-| `e2ee_key_version`                | Server-assigned version string                                   |
-| `e2ee_key_id`                     | Optional key ID                                                  |
+| Key                               | Contents                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| `e2ee_private_key`                | RSA-OAEP-2048 private key (PKCS8 DER, base64)                             |
+| `e2ee_public_key`                 | RSA-OAEP-2048 public key (SPKI DER, base64)                               |
+| `e2ee_plan_dek_<userId>_<planId>` | One plan's AES-256-GCM DEK (32 bytes raw, base64)                         |
+| `e2ee_plan_dek_index`             | JSON list of plan ids with a stored DEK (used to clear them)              |
+| `e2ee_dek`                        | Pre-1.5.0 single DEK. Read-only now; adopted for the oldest plan          |
+| `e2ee_legacy_dek_plan`            | The plan `e2ee_dek` was matched to, or `retired` when no plan may take it |
+| `e2ee_key_version`                | Server-assigned version string                                            |
+| `e2ee_key_id`                     | Optional key ID                                                           |
 
 All names except `e2ee_plan_dek_*` are suffixed with `_<userId>`.
 

@@ -30,6 +30,7 @@ import {
   getKeyVersion,
   getLegacyDEK,
   getLegacyDEKPlanId,
+  isLegacyDEKRetired,
   getPlanDEK,
   getPrivateKey,
   getPublicKey,
@@ -997,8 +998,11 @@ export async function ensureDeviceKey(
  * session can replace, so it must not overwrite a key that is working here.
  *
  * The upload comes last and may fail without failing the call: the plan
- * opens on this device either way, and the copy is uploaded the next time
- * the plan is opened (see useDeviceCopySyncMutation).
+ * opens on this device either way.
+ * - When the server has no copy for this device's key, the copy is uploaded
+ *   the next time the plan is opened (see useDeviceCopySyncMutation).
+ * - When the server already has a copy for this device's key, that copy
+ *   stays as it is: the later upload never replaces a stored copy.
  *
  * @param dek the DEK the recovery method returned
  * @returns "kept-own-key" when the device's own DEK was kept instead
@@ -1116,11 +1120,15 @@ export async function keepRecoveredPlanDEKs(
   let lastError: unknown = null;
   let plansToKeep = recovered;
 
-  // Step 1: the pre-1.5.0 key, if this device still holds one.
+  // Step 1: the pre-1.5.0 key, if this device still holds one that a plan
+  // may take. A retired one is left alone: there is nothing to settle.
   const recoversOldestPlan =
     oldestPlanId !== null &&
     recovered.some(({ planId }) => planId === oldestPlanId);
-  if (recoversOldestPlan && (await getLegacyDEK(userId)) !== null) {
+  const holdsUsableLegacyDEK =
+    (await getLegacyDEK(userId)) !== null &&
+    !(await isLegacyDEKRetired(userId));
+  if (recoversOldestPlan && holdsUsableLegacyDEK) {
     try {
       await resolveOwnedPlanDEK({
         userId,

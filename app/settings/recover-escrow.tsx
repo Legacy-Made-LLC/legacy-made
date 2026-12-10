@@ -43,8 +43,7 @@ const PLANS_NOT_LOADED_MESSAGE =
   "We couldn\u2019t load your plans just now. Please check your connection and try again.";
 
 /** Shown when the plans loaded on this try, so the next one can restore. */
-const PLANS_JUST_LOADED_MESSAGE =
-  "Your plans have loaded now. Please try again.";
+const PLANS_JUST_LOADED_MESSAGE = "Your plans are ready now. Please try again.";
 
 export default function RecoverEscrowScreen() {
   const insets = useSafeAreaInsets();

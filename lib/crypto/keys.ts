@@ -276,6 +276,14 @@ export async function retireLegacyDEK(userId: string): Promise<void> {
   await setLegacyDEKPlanId(userId, LEGACY_DEK_RETIRED);
 }
 
+/**
+ * Whether the pre-multi-plan DEK was retired on this device (see
+ * retireLegacyDEK), so no plan will ever take it.
+ */
+export async function isLegacyDEKRetired(userId: string): Promise<boolean> {
+  return (await getLegacyDEKPlanId(userId)) === LEGACY_DEK_RETIRED;
+}
+
 /** Plan ids that have a DEK stored on this device (for clearing them). */
 async function getPlanDEKIndex(userId: string): Promise<string[]> {
   const raw = await SecureStore.getItemAsync(

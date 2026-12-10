@@ -62,7 +62,9 @@ interface PlanContextType {
    * Reads the user's plans again.
    *
    * - Never throws: a failed load shows up in `error`.
-   * - Doesn't wait for a connection: offline it answers right away.
+   * - Doesn't wait for a connection: offline it answers right away. (If the
+   *   connection drops while a failed read is waiting to be retried, it
+   *   answers once the device is back online.)
    *
    * @returns Whether the plan list is loaded once the read has ended
    */

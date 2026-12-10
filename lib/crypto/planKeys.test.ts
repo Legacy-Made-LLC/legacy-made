@@ -52,6 +52,7 @@ import {
   getPlanDEK,
   getPrivateKey,
   getPublicKey,
+  retireLegacyDEK,
   storeDEK,
   storeKeyVersion,
   storePlanDEK,
@@ -2383,6 +2384,30 @@ describe("keepRecoveredPlanDEKs", () => {
       expect(await getPlanDEK(USER_ID, OLDEST_PLAN)).toBeNull();
       expect(await getLegacyDEKPlanId(USER_ID)).toBeNull();
       await expectSameDEK(await getPlanDEK(USER_ID, NEWER_PLAN), newerDEK);
+    });
+
+    it("doesn't settle an old key that was retired: the recovered key is taken as it comes", async () => {
+      const fake = makeFakeKeysApi();
+      await registerThisDevice(fake);
+      await storeDEK(await generateDEK(), USER_ID);
+      await retireLegacyDEK(USER_ID);
+      const recoveredDEK = await generateDEK();
+
+      const outcome = await keepRecoveredPlanDEKs(
+        [{ planId: OLDEST_PLAN, dek: recoveredDEK }],
+        {
+          userId: USER_ID,
+          oldestPlanId: OLDEST_PLAN,
+          device: await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake)),
+          keys: apiOf(fake),
+          content: NOTHING_ENCRYPTED,
+        },
+      );
+
+      expect(outcome.adoptedPlanIds).toEqual([OLDEST_PLAN]);
+      await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), recoveredDEK);
+      // Nothing was read to check the old key against.
+      expect(fake.calls).not.toContain("getMyDeks");
     });
 
     it("keeps a deactivated device's old key retired when the oldest plan isn't among those recovered", async () => {

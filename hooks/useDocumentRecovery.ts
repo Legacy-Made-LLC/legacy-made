@@ -26,7 +26,7 @@ import { logger } from "@/lib/logger";
 import { useAuth } from "@clerk/expo";
 import { mnemonicToEntropy, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import QuickCrypto from "react-native-quick-crypto";
 
 /** Shown when the person's plans couldn't be loaded, so nothing was tried. */
@@ -34,8 +34,7 @@ const PLANS_NOT_LOADED_MESSAGE =
   "We couldn’t load your plans just now. Please check your connection and try again.";
 
 /** Shown when the plans loaded on this try, so the next one can recover. */
-const PLANS_JUST_LOADED_MESSAGE =
-  "Your plans have loaded now. Please try again.";
+const PLANS_JUST_LOADED_MESSAGE = "Your plans are ready now. Please try again.";
 
 /**
  * @returns
@@ -67,10 +66,20 @@ export function useDocumentRecovery() {
     keptOwnKeyPlanIds: string[];
   } | null>(null);
 
+  // True while a recovery runs. A ref, because the scanner can report the
+  // same code twice before `isRecovering` reaches the next render, and two
+  // recoveries at once could each register a device key.
+  const isRunningRef = useRef(false);
+
   const recoverFromMnemonic = useCallback(
     async (mnemonicString: string) => {
-      if (!userId) return;
+      if (isRunningRef.current) return;
+      if (!userId) {
+        setError("You’ve been signed out. Please sign in and try again.");
+        return;
+      }
 
+      isRunningRef.current = true;
       setIsRecovering(true);
       setError(null);
 
@@ -194,6 +203,7 @@ export function useDocumentRecovery() {
         logger.error("E2EE: Recovery from recovery document failed", err);
         setError(err instanceof Error ? err.message : "Recovery failed");
       } finally {
+        isRunningRef.current = false;
         setIsRecovering(false);
       }
     },
