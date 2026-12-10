@@ -38,6 +38,7 @@ import {
   wrapDEK,
 } from "@/lib/crypto/keys";
 import {
+  isDEKRuledOutByPlanData,
   prepareDeviceKeyForRecovery,
   resolveOwnedPlanDEKs,
   uploadOwnDeviceCopy,
@@ -343,19 +344,43 @@ export default function DeviceLinkingScreen() {
         copiesByPlanId: Map<string, DekRecord>,
       ) => {
         // 7a. Unwrap each copy and keep the DEK under its plan.
+        // - The server doesn't record who stored a copy, so a key that
+        //   opens none of the plan's encrypted items is not kept.
+        // - A plan whose items can't be read right now is left for later:
+        //   its copy stays on the server and is checked when the plan is
+        //   next opened (see resolveOwnedPlanDEK).
         const receivedPlanIds: string[] = [];
         for (const [planId, copy] of copiesByPlanId) {
+          let dek: CryptoKey;
           try {
-            const dek = await unwrapDEK(copy.encryptedDek, privateKey);
-            await storePlanDEK(dek, userId, planId);
-            receivedPlanIds.push(planId);
+            dek = await unwrapDEK(copy.encryptedDek, privateKey);
           } catch (unwrapError) {
             logger.error(
               "E2EE: Couldn't open a plan key copy from the source device",
               unwrapError,
               { planId },
             );
+            continue;
           }
+          try {
+            if (await isDEKRuledOutByPlanData(dek, planId, content)) {
+              logger.error(
+                "E2EE: A linked plan key doesn't open the plan's data",
+                undefined,
+                { planId },
+              );
+              continue;
+            }
+          } catch (checkError) {
+            logger.error(
+              "E2EE: Couldn't check a linked plan key against the plan's data",
+              checkError,
+              { planId },
+            );
+            continue;
+          }
+          await storePlanDEK(dek, userId, planId);
+          receivedPlanIds.push(planId);
         }
         if (receivedPlanIds.length === 0) {
           // Back to the start, with the countdown stopped

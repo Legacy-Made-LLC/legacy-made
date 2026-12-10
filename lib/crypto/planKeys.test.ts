@@ -63,6 +63,7 @@ import {
 import {
   DeviceKeyRevokedError,
   ensureDeviceKey,
+  isDEKRuledOutByPlanData,
   type PlanContentApi,
   PlanKeyHeldElsewhereError,
   prepareDeviceKeyForRecovery,
@@ -489,6 +490,200 @@ describe("resolveOwnedPlanDEK", () => {
       expect(await getPlanDEK(USER_ID, OLDEST_PLAN)).toBeNull();
     });
 
+    it("is kept over a different server copy when both open something the plan holds, and that copy is replaced", async () => {
+      const fake = makeFakeKeysApi();
+      const keyPair = await registerThisDevice(fake);
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+      // Someone signed in to the account stored a copy of a key of their
+      // own for this device, and added an item encrypted with it.
+      const plantedDEK = await generateDEK();
+      fake.addDek(OLDEST_PLAN, 1, await wrapDEK(plantedDEK, keyPair.publicKey));
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+        content: await planContentEncryptedWith(plantedDEK, legacyDEK),
+      });
+
+      await expectSameDEK(resolved, legacyDEK);
+      await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), legacyDEK);
+      await expectSameDEK(
+        await unwrapDEK(fake.dekRecords[0].encryptedDek, keyPair.privateKey),
+        legacyDEK,
+      );
+    });
+
+    it("is kept when replacing the wrong server copy fails", async () => {
+      const fake = makeFakeKeysApi();
+      const keyPair = await registerThisDevice(fake);
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+      fake.addDek(
+        OLDEST_PLAN,
+        1,
+        await wrapDEK(await generateDEK(), keyPair.publicKey),
+      );
+      const keys = {
+        ...apiOf(fake),
+        storeDek: async () => {
+          throw new Error("Network request failed");
+        },
+      };
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys,
+        content: await planContentEncryptedWith(legacyDEK),
+      });
+
+      await expectSameDEK(resolved, legacyDEK);
+      await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), legacyDEK);
+    });
+
+    it("is matched to the server copy without reading the plan's data when both are the same key", async () => {
+      const fake = makeFakeKeysApi();
+      const keyPair = await registerThisDevice(fake);
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+      fake.addDek(OLDEST_PLAN, 1, await wrapDEK(legacyDEK, keyPair.publicKey));
+      const listAll = jest.fn(async () => {
+        throw new Error("Network request failed");
+      });
+      const content = {
+        entries: { listAll },
+        wishes: { listAll },
+        messages: { listAll },
+      } as unknown as PlanContentApi;
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+        content,
+      });
+
+      await expectSameDEK(resolved, legacyDEK);
+      expect(listAll).not.toHaveBeenCalled();
+      expect(fake.calls).not.toContain("storeDek");
+    });
+
+    it("throws when it differs from the server copy and the plan's data can't be read", async () => {
+      const fake = makeFakeKeysApi();
+      const keyPair = await registerThisDevice(fake);
+      await storeDEK(await generateDEK(), USER_ID);
+      fake.addDek(
+        OLDEST_PLAN,
+        1,
+        await wrapDEK(await generateDEK(), keyPair.publicKey),
+      );
+      const content = await planContentEncryptedWith();
+      content.messages.listAll = async () => {
+        throw new Error("Network request failed");
+      };
+
+      await expect(
+        resolveOwnedPlanDEK({
+          userId: USER_ID,
+          planId: OLDEST_PLAN,
+          isOldestOwnedPlan: true,
+          keys: apiOf(fake),
+          content,
+        }),
+      ).rejects.toThrow("Network request failed");
+      expect(await getPlanDEK(USER_ID, OLDEST_PLAN)).toBeNull();
+      expect(fake.calls).not.toContain("storeDek");
+    });
+
+    it("is adopted when this device's own server copy can't be read and the plan holds nothing to check, and that copy is left alone", async () => {
+      const fake = makeFakeKeysApi();
+      await registerThisDevice(fake);
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+      fake.addDek(OLDEST_PLAN, 1, "not a wrapped key");
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+        content: NOTHING_ENCRYPTED,
+      });
+
+      await expectSameDEK(resolved, legacyDEK);
+      expect(fake.calls).not.toContain("storeDek");
+    });
+
+    it("replaces this device's own server copy when it can't be read and the key opens what the plan holds", async () => {
+      const fake = makeFakeKeysApi();
+      const keyPair = await registerThisDevice(fake);
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+      fake.addDek(OLDEST_PLAN, 1, "not a wrapped key");
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+        content: await planContentEncryptedWith(legacyDEK),
+      });
+
+      await expectSameDEK(resolved, legacyDEK);
+      expect(fake.dekRecords).toHaveLength(1);
+      await expectSameDEK(
+        await unwrapDEK(fake.dekRecords[0].encryptedDek, keyPair.privateKey),
+        legacyDEK,
+      );
+    });
+
+    it("is not adopted on a device the server no longer lists when another device has a copy and the plan holds nothing to check", async () => {
+      const fake = makeFakeKeysApi();
+      // This device has a key pair the server has no record of.
+      const keyPair = await generateKeyPair();
+      await storePrivateKey(keyPair.privateKey, USER_ID);
+      await storeKeyVersion(7, USER_ID);
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+      await addUpgradedTablet(fake, legacyDEK);
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+        content: NOTHING_ENCRYPTED,
+      });
+
+      expect(resolved).toBeNull();
+      expect(await getPlanDEK(USER_ID, OLDEST_PLAN)).toBeNull();
+    });
+
+    it("is adopted on a device the server no longer lists when it opens what the plan holds", async () => {
+      const fake = makeFakeKeysApi();
+      const keyPair = await generateKeyPair();
+      await storePrivateKey(keyPair.privateKey, USER_ID);
+      await storeKeyVersion(7, USER_ID);
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+      await addUpgradedTablet(fake, legacyDEK);
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        isOldestOwnedPlan: true,
+        keys: apiOf(fake),
+        content: await planContentEncryptedWith(legacyDEK),
+      });
+
+      await expectSameDEK(resolved, legacyDEK);
+    });
+
     it("is not adopted on a device whose key the server has deactivated", async () => {
       const fake = makeFakeKeysApi();
       await registerThisDevice(fake);
@@ -723,6 +918,107 @@ describe("resolveOwnedPlanDEK", () => {
     await expectSameDEK(resolved, dek);
   });
 
+  it("keeps a server copy that opens an entry or a message", async () => {
+    for (const kind of ["entries", "messages"] as const) {
+      (SecureStore as unknown as { __clear: () => void }).__clear();
+      const fake = makeFakeKeysApi();
+      const keyPair = await registerThisDevice(fake);
+      const dek = await generateDEK();
+      fake.addDek(NEWER_PLAN, 1, await wrapDEK(dek, keyPair.publicKey));
+      const item = {
+        metadata: {
+          isEncrypted: true,
+          encrypted: await encryptString("{}", dek),
+        },
+      };
+      // The plan's wishes are under another key, so only this item shows
+      // the key is the plan's.
+      const content = await planContentEncryptedWith(await generateDEK());
+      content[kind].listAll = (async () => [
+        item,
+      ]) as unknown as PlanContentApi[typeof kind]["listAll"];
+
+      const resolved = await resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: NEWER_PLAN,
+        isOldestOwnedPlan: false,
+        keys: apiOf(fake),
+        content,
+      });
+
+      await expectSameDEK(resolved, dek);
+    }
+  });
+
+  it("keeps a server copy when the plan's only encrypted item isn't in the app's format", async () => {
+    const fake = makeFakeKeysApi();
+    const keyPair = await registerThisDevice(fake);
+    const dek = await generateDEK();
+    fake.addDek(NEWER_PLAN, 1, await wrapDEK(dek, keyPair.publicKey));
+    const content = {
+      entries: {
+        listAll: async () => [
+          { metadata: { isEncrypted: true, encrypted: "not a payload" } },
+          { metadata: { isEncrypted: true, encrypted: { ct: 5 } } },
+        ],
+      },
+      wishes: { listAll: async () => [] },
+      messages: { listAll: async () => [] },
+    } as unknown as PlanContentApi;
+
+    const resolved = await resolveOwnedPlanDEK({
+      userId: USER_ID,
+      planId: NEWER_PLAN,
+      isOldestOwnedPlan: false,
+      keys: apiOf(fake),
+      content,
+    });
+
+    await expectSameDEK(resolved, dek);
+  });
+
+  it("doesn't keep a server copy when the plan's data can't be read, and throws so the plan isn't treated as locked", async () => {
+    const fake = makeFakeKeysApi();
+    const keyPair = await registerThisDevice(fake);
+    fake.addDek(
+      NEWER_PLAN,
+      1,
+      await wrapDEK(await generateDEK(), keyPair.publicKey),
+    );
+    const content = await planContentEncryptedWith();
+    content.wishes.listAll = async () => {
+      throw new Error("Network request failed");
+    };
+
+    await expect(
+      resolveOwnedPlanDEK({
+        userId: USER_ID,
+        planId: NEWER_PLAN,
+        isOldestOwnedPlan: false,
+        keys: apiOf(fake),
+        content,
+      }),
+    ).rejects.toThrow("Network request failed");
+    expect(await getPlanDEK(USER_ID, NEWER_PLAN)).toBeNull();
+  });
+
+  it("leaves the plan locked when this device's server copy can't be read and it has no other key", async () => {
+    const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
+    fake.addDek(NEWER_PLAN, 1, "not a wrapped key");
+
+    const resolved = await resolveOwnedPlanDEK({
+      userId: USER_ID,
+      planId: NEWER_PLAN,
+      isOldestOwnedPlan: false,
+      keys: apiOf(fake),
+      content: NOTHING_ENCRYPTED,
+    });
+
+    expect(resolved).toBeNull();
+    expect(fake.calls).not.toContain("storeDek");
+  });
+
   it("throws when the server can't be reached, so the plan isn't treated as locked", async () => {
     const fake = makeFakeKeysApi();
     await registerThisDevice(fake);
@@ -741,6 +1037,44 @@ describe("resolveOwnedPlanDEK", () => {
         keys,
         content: NOTHING_ENCRYPTED,
       }),
+    ).rejects.toThrow("Network request failed");
+  });
+});
+
+describe("isDEKRuledOutByPlanData", () => {
+  it("rules out a key that opens none of the plan's encrypted items", async () => {
+    const content = await planContentEncryptedWith(await generateDEK());
+
+    expect(
+      await isDEKRuledOutByPlanData(await generateDEK(), NEWER_PLAN, content),
+    ).toBe(true);
+  });
+
+  it("doesn't rule out a key that opens one item among others it can't", async () => {
+    const dek = await generateDEK();
+    const content = await planContentEncryptedWith(await generateDEK(), dek);
+
+    expect(await isDEKRuledOutByPlanData(dek, NEWER_PLAN, content)).toBe(false);
+  });
+
+  it("doesn't rule out a key when the plan holds nothing encrypted", async () => {
+    expect(
+      await isDEKRuledOutByPlanData(
+        await generateDEK(),
+        NEWER_PLAN,
+        await planContentEncryptedWith(null),
+      ),
+    ).toBe(false);
+  });
+
+  it("throws when the plan's data can't be read", async () => {
+    const content = await planContentEncryptedWith();
+    content.entries.listAll = async () => {
+      throw new Error("Network request failed");
+    };
+
+    await expect(
+      isDEKRuledOutByPlanData(await generateDEK(), NEWER_PLAN, content),
     ).rejects.toThrow("Network request failed");
   });
 });
@@ -1234,6 +1568,25 @@ describe("uploadOwnDeviceCopy", () => {
 
     expect(uploaded).toBe(false);
     expect(fake.dekRecords).toEqual([]);
+  });
+
+  it("uploads nothing when the server's record of this device's key can't be read", async () => {
+    const fake = makeFakeKeysApi();
+    // A device linked by an older app version: private half only.
+    const keyPair = await generateKeyPair();
+    await storePrivateKey(keyPair.privateKey, USER_ID);
+    const record = fake.addKey("not a public key");
+    await storeKeyVersion(record.keyVersion, USER_ID);
+
+    const uploaded = await uploadOwnDeviceCopy({
+      userId: USER_ID,
+      planId: OLDEST_PLAN,
+      dek: await generateDEK(),
+      keys: apiOf(fake),
+    });
+
+    expect(uploaded).toBe(false);
+    expect(fake.calls).not.toContain("storeDek");
   });
 
   it("does nothing on a device the server doesn't list as active", async () => {

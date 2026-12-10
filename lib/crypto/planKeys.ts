@@ -114,9 +114,13 @@ function isActiveDeviceKey(key: UserKeyRecord): boolean {
 /**
  * Get the DEK of a plan the current user owns, for use on this device.
  *
- * A key from the server is never taken on trust: anyone signed in to the
- * account can store a copy for this device's key. Before this device keeps a
- * key it didn't already hold, the key is checked against what the plan holds.
+ * Anyone signed in to the account can store a copy for this device's key, so
+ * before this device keeps a key it didn't already hold, the key is checked
+ * against the plan's encrypted items.
+ * - The check protects a device upgrading from before 1.5.0: its own key
+ *   wins over a different server copy while it opens one of the items.
+ * - It is not authentication. See "Several Plans per Account" in
+ *   docs/e2ee-security-strategy.md for what it doesn't cover.
  *
  * @returns the DEK, or null when this device can't unlock the plan yet (it
  *   needs recovery or linking, or the plan has no DEK at all)
@@ -141,15 +145,23 @@ export async function resolveOwnedPlanDEK({
     getPrivateKey(userId),
     getKeyVersion(userId),
   ]);
-  let serverCopies: DekRecord[] = [];
+  const legacy = isOldestOwnedPlan
+    ? await findAdoptableLegacyDEK({ userId, planId, keyVersion, keys })
+    : null;
+  const hasDeviceKey = privateKey !== null && keyVersion != null;
+  const serverCopies: DekRecord[] =
+    hasDeviceKey || legacy ? await keys.getMyDeks(planId, userId) : [];
   let serverDEK: CryptoKey | null = null;
+  // True when the server holds a copy for this device's key that the device
+  // can't unwrap (damaged, or wrapped for a different key).
+  let ownCopyIsUnreadable = false;
   if (privateKey && keyVersion != null) {
-    serverCopies = await keys.getMyDeks(planId, userId);
     const deviceCopy = findDeviceCopy(serverCopies, keyVersion);
     if (deviceCopy) {
       try {
         serverDEK = await unwrapDEK(deviceCopy.encryptedDek, privateKey);
       } catch (error) {
+        ownCopyIsUnreadable = true;
         logger.error(
           "E2EE: Couldn't unwrap this device's plan key copy",
           error,
@@ -157,9 +169,6 @@ export async function resolveOwnedPlanDEK({
       }
     }
   }
-  const legacy = isOldestOwnedPlan
-    ? await findAdoptableLegacyDEK({ userId, planId, keyVersion, keys })
-    : null;
 
   // The plan's encrypted items, read at most once.
   let encryptedItems: Promise<EncryptedPayload[]> | null = null;
@@ -216,18 +225,26 @@ export async function resolveOwnedPlanDEK({
   // - When another device already has a copy (it upgraded first and put its
   //   own back), only if the key opens something the plan holds. No device
   //   uploads a copy for another, so this device has to show its key is the
-  //   plan's before it uploads its own (see uploadOwnDeviceCopy).
+  //   plan's before it uploads its own (see uploadOwnDeviceCopy). This
+  //   holds whether or not the server still lists this device's key.
+  // - A copy under this device's own key version doesn't count as another
+  //   device's, even when the device can't read it.
   if (!legacy) return null;
   const legacyCheck = await checkAgainstPlan(legacy.dek);
   if (legacyCheck === "does-not-open") return null;
-  const anotherDeviceHasACopy =
-    legacy.serverListsThisDevice &&
-    serverCopies.some((copy) => copy.dekType === "device");
+  const anotherDeviceHasACopy = serverCopies.some(
+    (copy) => copy.dekType === "device" && copy.keyVersion !== keyVersion,
+  );
   if (anotherDeviceHasACopy && legacyCheck !== "opens") return null;
 
   logger.info("E2EE: Adopting the pre-multi-plan key for the oldest plan");
   await storePlanDEK(legacy.dek, userId, planId);
   await setLegacyDEKPlanId(userId, planId);
+  // The copy the server holds for this device is unreadable and the plan's
+  // data opens with this key, so put a readable copy in its place.
+  if (ownCopyIsUnreadable && legacyCheck === "opens") {
+    await replaceOwnDeviceCopy({ userId, planId, dek: legacy.dek, keys });
+  }
   return legacy.dek;
 }
 
@@ -241,14 +258,14 @@ export async function resolveOwnedPlanDEK({
  * - Not on a device whose key the server has deactivated.
  *
  * @param keyVersion this device's key version, or null when it has none
- * @returns the DEK and whether the server lists this device's key, or null
+ * @returns the DEK, or null when this device may not use it for the plan
  */
 async function findAdoptableLegacyDEK(params: {
   userId: string;
   planId: string;
   keyVersion: number | null;
   keys: Pick<KeysService, "getMyKeys">;
-}): Promise<{ dek: CryptoKey; serverListsThisDevice: boolean } | null> {
+}): Promise<{ dek: CryptoKey } | null> {
   const { userId, planId, keyVersion, keys } = params;
   const dek = await getLegacyDEK(userId);
   if (!dek) return null;
@@ -256,11 +273,11 @@ async function findAdoptableLegacyDEK(params: {
   const boundPlanId = await getLegacyDEKPlanId(userId);
   if (boundPlanId !== null && boundPlanId !== planId) return null;
 
-  if (keyVersion == null) return { dek, serverListsThisDevice: false };
+  if (keyVersion == null) return { dek };
   const serverKeys = await keys.getMyKeys();
   const thisDeviceKey = serverKeys.find((key) => key.keyVersion === keyVersion);
   if (thisDeviceKey && !thisDeviceKey.isActive) return null;
-  return { dek, serverListsThisDevice: thisDeviceKey !== undefined };
+  return { dek };
 }
 
 /** What checking a key against a plan's encrypted items found. */
@@ -274,6 +291,10 @@ type ContentCheck =
 
 /**
  * The encrypted payload of every entry, wish and message a plan holds.
+ *
+ * A payload that isn't in the app's format is left out: no key opens it, so
+ * it says nothing about whether a key is the plan's.
+ *
  * @throws when the server can't be reached
  */
 async function listEncryptedItems(
@@ -288,15 +309,31 @@ async function listEncryptedItems(
   return lists
     .flat()
     .filter(isEncryptedEntry)
-    .map((item) => item.metadata.encrypted);
+    .map((item): unknown => item.metadata.encrypted)
+    .filter(isEncryptedPayload);
+}
+
+/** True for a value in the app's encrypted text format. */
+function isEncryptedPayload(value: unknown): value is EncryptedPayload {
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    "ct" in value &&
+    typeof value.ct === "string" &&
+    "iv" in value &&
+    typeof value.iv === "string"
+  );
 }
 
 /**
  * Check a key against a plan's encrypted items.
  *
- * AES-GCM decryption fails for any key but the one an item was encrypted
- * with, so one item that opens is proof. Every item is tried before giving
- * up, so one damaged item doesn't rule the right key out.
+ * - AES-GCM decryption fails for any key but the one an item was encrypted
+ *   with, so an item that opens was encrypted with this key.
+ * - Every item is tried before giving up, so one damaged item, or one item
+ *   under another key, doesn't rule the right key out.
+ * - It says nothing about who stored the item: anyone signed in to the
+ *   account can add one under a key of their own. See "Several Plans per
+ *   Account" in docs/e2ee-security-strategy.md for what the check covers.
  */
 async function checkDEKAgainstItems(
   dek: CryptoKey,
@@ -313,6 +350,23 @@ async function checkDEKAgainstItems(
   }
   logger.info("E2EE: A key doesn't open any of the plan's data");
   return "does-not-open";
+}
+
+/**
+ * Whether a plan's data rules a key out: the plan holds encrypted items and
+ * the key opens none of them. For a key that arrived from somewhere else
+ * (device linking), before the device keeps it.
+ *
+ * @returns false when the key opens an item or the plan has none to try
+ * @throws when the server can't be reached
+ */
+export async function isDEKRuledOutByPlanData(
+  dek: CryptoKey,
+  planId: string,
+  content: PlanContentApi,
+): Promise<boolean> {
+  const encryptedItems = await listEncryptedItems(planId, content);
+  return (await checkDEKAgainstItems(dek, encryptedItems)) === "does-not-open";
 }
 
 /** Two DEKs are the same key when their raw bytes match. */
@@ -774,8 +828,10 @@ async function findActiveDeviceKey(
   // with the private key, by wrapping a throwaway key with it and unwrapping
   // that with the private key. A record that doesn't pair is another
   // device's key, and a copy uploaded under its version would be useless.
-  const serverPublicKey = await importPublicKey(record.publicKey);
+  // A record that can't even be imported doesn't pair either.
+  let serverPublicKey: CryptoKey;
   try {
+    serverPublicKey = await importPublicKey(record.publicKey);
     const probe = await generateDEK();
     await unwrapDEK(await wrapDEK(probe, serverPublicKey), privateKey);
   } catch (error) {
