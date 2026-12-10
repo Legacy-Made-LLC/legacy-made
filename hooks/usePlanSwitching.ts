@@ -15,13 +15,22 @@ import { useCallback } from "react";
 import type { Plan, SharedPlan } from "@/api/types";
 import { usePlanTransition } from "@/contexts/PlanTransitionContext";
 import { usePlan } from "@/data/PlanProvider";
-import { isShowingTabs } from "@/lib/navigationState";
+import { getShowTabActions } from "@/lib/navigationState";
 import { getOwnedPlanName, getSharedPlanName } from "@/lib/planDisplay";
-import { router, useNavigationContainerRef, type Href } from "expo-router";
+import { router, useNavigationContainerRef } from "expo-router";
 
 import { toast } from "./useToast";
 
-const HOME_TAB: Href = "/(app)/(tabs)/home";
+/** Route name inside the tab navigator for each tab that can be shown. */
+const TAB_ROUTE_NAMES = {
+  "/(app)/(tabs)/home": "home",
+  "/(app)/(tabs)/plans": "plans",
+} as const;
+
+/** Link to a tab that useShowTab can show. */
+export type TabHref = keyof typeof TAB_ROUTE_NAMES;
+
+const HOME_TAB: TabHref = "/(app)/(tabs)/home";
 
 /**
  * Returns a function that shows one of the tabs, closing anything open over
@@ -29,26 +38,33 @@ const HOME_TAB: Href = "/(app)/(tabs)/home";
  *
  * It reads the navigation state when called, because it can be asked for
  * from a tab, from a screen over the tabs (plan detail, the header's plan
- * list), from a screen that has already closed, or while the tabs aren't
- * mounted (behind a loader, or with the welcome list in their place).
+ * list), from a root-level screen (Settings, a modal, an invitation), from a
+ * screen that has already closed, or while the tabs aren't mounted (behind a
+ * loader, or with the welcome list in their place).
  *
- * - On the tabs: push, which the tab navigator turns into a tab switch.
- * - Anywhere else: pop to the tabs. A push there would stop at a navigator
- *   higher up and add a second copy of the tabs, or of the whole signed-in
- *   app, that Back would then reveal.
+ * getShowTabActions works out what to dispatch for each of those, so the
+ * app stack never ends up with a second copy of the tabs that Back would
+ * reveal. The actions go straight to the navigators they name.
  */
 export function useShowTab() {
   const navigationRef = useNavigationContainerRef();
 
   return useCallback(
-    (tabHref: Href) => {
-      const rootState = navigationRef.isReady()
-        ? navigationRef.getRootState()
-        : undefined;
-      if (isShowingTabs(rootState)) {
-        router.push(tabHref);
-      } else {
+    (tabHref: TabHref) => {
+      const actions = navigationRef.isReady()
+        ? getShowTabActions(
+            navigationRef.getRootState(),
+            TAB_ROUTE_NAMES[tabHref],
+          )
+        : null;
+      if (!actions) {
+        // The root stack hasn't mounted yet, so nothing can be open over
+        // the tabs: leave it to Expo Router's own handling of the link.
         router.dismissTo(tabHref);
+        return;
+      }
+      for (const action of actions) {
+        navigationRef.dispatch(action);
       }
     },
     [navigationRef],

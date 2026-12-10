@@ -94,7 +94,8 @@ export default function InvitationScreen() {
   const router = useRouter();
   const { isSignedIn, isLoaded: isAuthLoaded } = useAuth();
   const { globalStorage } = useKeyValue();
-  const { setPendingPlanIntent, clearPendingContact } = useOnboardingContext();
+  const { setPendingPlanIntent, clearPendingPlanIntent, clearPendingContact } =
+    useOnboardingContext();
   const acceptMutation = useAcceptAccessInvitation();
   const declineMutation = useDeclineAccessInvitation();
   const { data: sharedPlans } = useSharedPlansQuery();
@@ -124,14 +125,18 @@ export default function InvitationScreen() {
       })
       .catch((err) => {
         if (err instanceof ApiClientError) {
-          if (err.statusCode === 404) {
-            setState({ kind: "expired" });
-          } else if (err.statusCode === 401) {
+          if (err.statusCode === 404 || err.statusCode === 401) {
+            // Expected: the link is old, or the invitation was withdrawn.
+            logger.info("Invitation link is no longer valid", {
+              statusCode: err.statusCode,
+            });
             setState({ kind: "expired" });
           } else {
+            logger.error("Couldn't load the invitation", err);
             setState({ kind: "error", message: err.message });
           }
         } else {
+          logger.error("Couldn't load the invitation", err);
           setState({
             kind: "error",
             message: "Something went wrong. Please try again.",
@@ -186,6 +191,7 @@ export default function InvitationScreen() {
       setState({ kind: "done", outcome: "accepted", invitation: inv });
       toast.success({ title: "Invitation accepted" });
     } catch (err) {
+      logger.error("Couldn't accept the invitation", err);
       const message =
         err instanceof ApiClientError
           ? err.message
@@ -210,6 +216,7 @@ export default function InvitationScreen() {
               await declineMutation.mutateAsync(token);
               setState({ kind: "done", outcome: "declined" });
             } catch (err) {
+              logger.error("Couldn't decline the invitation", err);
               const message =
                 err instanceof ApiClientError
                   ? err.message
@@ -226,6 +233,12 @@ export default function InvitationScreen() {
     if (isSignedIn) {
       router.replace("/(app)/(tabs)/home");
     } else {
+      // Leaving for the sign-in screens without accepting anything.
+      // Whatever an earlier trip through onboarding or an earlier invitation
+      // asked for (a plan, a contact on it) is dropped, so it can't be
+      // applied to the account they sign in to next.
+      clearPendingPlanIntent();
+      clearPendingContact();
       router.replace("/(auth)");
     }
   };

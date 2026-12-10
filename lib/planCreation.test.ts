@@ -29,6 +29,9 @@ const alreadyHasOwnPlan = new ApiClientError(
   409,
 );
 const serverError = new ApiClientError("Internal server error", 500);
+const badGateway = new ApiClientError("Bad gateway", 502);
+const serviceUnavailable = new ApiClientError("Service unavailable", 503);
+const gatewayTimeout = new ApiClientError("Gateway timeout", 504);
 const badRequest = new ApiClientError("Check the names", 400);
 
 const forLinda = {
@@ -43,13 +46,19 @@ describe("mayHaveCreatedPlan", () => {
     expect(mayHaveCreatedPlan(timedOut, { planType: "self" })).toBe(true);
   });
 
+  it("is true when something in front of the API answered for it", () => {
+    expect(mayHaveCreatedPlan(badGateway, forLinda)).toBe(true);
+    expect(mayHaveCreatedPlan(serviceUnavailable, forLinda)).toBe(true);
+    expect(mayHaveCreatedPlan(gatewayTimeout, { planType: "self" })).toBe(true);
+  });
+
   it("is true when the server says the user's own plan exists", () => {
     expect(mayHaveCreatedPlan(alreadyHasOwnPlan, { planType: "self" })).toBe(
       true,
     );
   });
 
-  it("is false when the server answered with a refusal or an error", () => {
+  it("is false when the API answered with a refusal or its own error", () => {
     expect(mayHaveCreatedPlan(serverError, forLinda)).toBe(false);
     expect(mayHaveCreatedPlan(badRequest, forLinda)).toBe(false);
     expect(mayHaveCreatedPlan(alreadyHasOwnPlan, forLinda)).toBe(false);
@@ -96,6 +105,54 @@ describe("findCreatedPlan", () => {
       findCreatedPlan({
         error: noResponse,
         input: { ...forLinda, forName: " Linda " },
+        planIdsBefore: ["self-1"],
+        ownedNow: [selfPlan, lindaPlan],
+      }),
+    ).toBe(lindaPlan);
+  });
+
+  it("matches the name whatever the spacing inside it", () => {
+    const maryAnnPlan = makePlan({
+      id: "mary-ann-1",
+      planType: "dependent",
+      forName: "Mary Ann",
+      forRelationship: "mother",
+    });
+    expect(
+      findCreatedPlan({
+        error: noResponse,
+        input: { ...forLinda, forName: "  Mary   Ann " },
+        planIdsBefore: ["self-1"],
+        ownedNow: [selfPlan, maryAnnPlan],
+      }),
+    ).toBe(maryAnnPlan);
+  });
+
+  it("finds the first plan of an account that owned none before", () => {
+    // What first-plan setup asks once a later refresh brings in the plans.
+    expect(
+      findCreatedPlan({
+        error: gatewayTimeout,
+        input: forLinda,
+        planIdsBefore: [],
+        ownedNow: [lindaPlan],
+      }),
+    ).toBe(lindaPlan);
+    expect(
+      findCreatedPlan({
+        error: serverError,
+        input: forLinda,
+        planIdsBefore: [],
+        ownedNow: [lindaPlan],
+      }),
+    ).toBeNull();
+  });
+
+  it("returns the plan after a gateway error", () => {
+    expect(
+      findCreatedPlan({
+        error: gatewayTimeout,
+        input: forLinda,
         planIdsBefore: ["self-1"],
         ownedNow: [selfPlan, lindaPlan],
       }),
@@ -151,7 +208,7 @@ describe("findCreatedPlan", () => {
     ).toBe(newerLindaPlan);
   });
 
-  it("returns nothing when the server answered with an error", () => {
+  it("returns nothing when the API answered with an error", () => {
     expect(
       findCreatedPlan({
         error: serverError,

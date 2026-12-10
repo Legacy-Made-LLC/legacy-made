@@ -13,13 +13,17 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import * as Notifications from "expo-notifications";
-import { useRouter } from "expo-router";
+import { useNavigationContainerRef, useRouter } from "expo-router";
 import { useCallback, useEffect } from "react";
 
 import { useShowTab } from "@/hooks/usePlanSwitching";
 import { toast } from "@/hooks/useToast";
 import { logger } from "@/lib/logger";
+import { getOpenAppScreenActions } from "@/lib/navigationState";
 import { queryKeys } from "@/lib/queryKeys";
+
+/** Name of the plan detail screen in the signed-in app's stack. */
+const PLAN_DETAIL_ROUTE = "plans/[planId]/index";
 
 // ── Notification data types ─────────────────────────────────────────────────
 type InvitationAcceptedData = {
@@ -56,8 +60,38 @@ type NotificationData =
 
 export function useNotificationListeners() {
   const router = useRouter();
+  const navigationRef = useNavigationContainerRef();
   const showTab = useShowTab();
   const queryClient = useQueryClient();
+
+  /**
+   * Open a plan's detail screen over the tabs, so Back leads to them.
+   *
+   * A link isn't enough here. With a root-level screen in front (Settings,
+   * a modal, an invitation) it adds a second copy of the signed-in app, and
+   * behind a loader it leaves plan detail as the app's only screen.
+   * getOpenAppScreenActions covers both.
+   */
+  const showPlanDetail = useCallback(
+    (planId: string) => {
+      const actions = navigationRef.isReady()
+        ? getOpenAppScreenActions(navigationRef.getRootState(), {
+            name: PLAN_DETAIL_ROUTE,
+            params: { planId },
+          })
+        : null;
+      if (!actions) {
+        // The root stack hasn't mounted yet: leave it to Expo Router's own
+        // handling of the link.
+        router.navigate({ pathname: "/plans/[planId]", params: { planId } });
+        return;
+      }
+      for (const action of actions) {
+        navigationRef.dispatch(action);
+      }
+    },
+    [navigationRef, router],
+  );
 
   // ── Invalidate query caches based on notification type ──────────────────
   const invalidateCachesForNotification = useCallback(
@@ -133,9 +167,10 @@ export function useNotificationListeners() {
         // Route based on notification type
         const notifData = data as NotificationData | undefined;
         // A tap can arrive while the tabs aren't mounted (an account with
-        // no plan sees the welcome list, a loader covers the app at launch),
-        // so tabs are shown with showTab and the plan screen with navigate.
-        // A plain push there adds a second copy of the tabs or of the app.
+        // no plan sees the welcome list, a loader covers the app at launch)
+        // or with a root-level screen in front. showTab and showPlanDetail
+        // read the navigation state first; a plain push or navigate there
+        // adds a second copy of the tabs or of the app.
         if (notifData?.type === "reminder") {
           showTab("/(app)/(tabs)/home");
         } else if (
@@ -143,10 +178,7 @@ export function useNotificationListeners() {
           notifData?.type === "invitation_declined"
         ) {
           // A trusted contact answered: show that plan and who can see it.
-          router.navigate({
-            pathname: "/plans/[planId]",
-            params: { planId: notifData.planId },
-          });
+          showPlanDetail(notifData.planId);
         } else {
           showTab("/(app)/(tabs)/plans");
         }
@@ -154,5 +186,5 @@ export function useNotificationListeners() {
     );
 
     return () => subscription.remove();
-  }, [router, showTab, invalidateCachesForNotification]);
+  }, [showTab, showPlanDetail, invalidateCachesForNotification]);
 }

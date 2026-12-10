@@ -7,6 +7,7 @@ import type { Pillar } from "@/api/types";
 import { NotificationPermissionPrompt } from "@/components/notifications/NotificationPermissionPrompt";
 import { InviteFamilyPrompt } from "@/components/plans/InviteFamilyPrompt";
 import { PlansOverview } from "@/components/plans/PlansOverview";
+import Loader from "@/components/ui/Loader";
 import { colors, typography } from "@/constants/theme";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
@@ -67,13 +68,22 @@ function HomeTabIcon({ focused }: { focused: boolean }) {
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const { isLockedPillar, isViewOnlyPillar } = useEntitlements();
-  const { canAccessPillar, isViewingSharedPlan, planId } = usePlan();
+  const { canAccessPillar, isViewingSharedPlan, planId, hasNoOwnedPlans } =
+    usePlan();
 
   // No plan is open: the account owns none yet and isn't looking at a shared
   // one. Every tab is about the open plan, so show the list of plans and the
   // ways to start one instead. The tabs come back once a plan is open.
   if (!planId) {
-    return <PlansOverview variant="welcome" />;
+    // Only once the owned plans have loaded and there are none. The layout
+    // above holds this screen back until then (offline at launch, the list
+    // may never have loaded); the loader is a second guard against showing
+    // "no plans yet" to an account whose plans simply aren't here.
+    return hasNoOwnedPlans ? (
+      <PlansOverview variant="welcome" />
+    ) : (
+      <Loader branded />
+    );
   }
 
   // Check if each pillar is effectively locked:

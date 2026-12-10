@@ -304,6 +304,18 @@ const AppContent = React.memo(function AppContent() {
     );
   }
 
+  // The owned plans have never loaded, without an error: the first fetch is
+  // paused (the device is offline, so the query reports neither loading nor
+  // a failure) or hasn't started. Wait here; the app below would show the
+  // welcome list, as if the account owned no plan.
+  if (!hasLoadedOwnedPlans && !isViewingSharedPlan) {
+    return onlineManager.isOnline() ? (
+      <Loader branded />
+    ) : (
+      <ErrorScreen isOffline onRetry={refetchPlan} />
+    );
+  }
+
   return (
     <FirstPlanSetupContext.Provider value={firstPlanSetup}>
       <View style={styles.container}>

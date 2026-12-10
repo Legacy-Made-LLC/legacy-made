@@ -8,6 +8,7 @@ import { useAuth } from "@clerk/expo";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useApi } from "@/api";
+import { ApiClientError } from "@/api/errors";
 import type { KeysService } from "@/api/keys";
 import type { PlansService } from "@/api/plans";
 import type { NewPlanDetails, Plan, UpdatePlanRequest } from "@/api/types";
@@ -86,13 +87,14 @@ async function lookForCreatedPlan(
  * Create a plan for the user or for someone they help.
  *
  * - Account with device keys: makes the plan's DEK, sends a copy wrapped for
- *   each device with the request, and stores the DEK on this device.
+ *   this device with the request, and stores the DEK on this device.
  * - Account with no keys yet (its first plan): creates the plan alone;
  *   CryptoProvider sets up encryption once the plan is in use.
  * - Never sent twice: a second request for the same person would make a
- *   second plan. When a request fails with no answer, or the server says the
- *   user's own plan exists, the owned plans are read once and a plan that
- *   matches is returned as the result.
+ *   second plan. When a request fails with no answer from the API (nothing
+ *   came back, or a gateway answered for it), or the server says the user's
+ *   own plan exists, the owned plans are read once and a plan that matches
+ *   is returned as the result.
  *
  * Rejects with an entitlement error (QUOTA_EXCEEDED) at the plan limit.
  */
@@ -131,6 +133,10 @@ export function useCreatePlanMutation() {
         // add the plan to escrow recovery.
         logger.info("Plan found after a failed create request", {
           planId: existing.id,
+          createError: error instanceof Error ? error.message : String(error),
+          ...(error instanceof ApiClientError
+            ? { createStatusCode: error.statusCode }
+            : {}),
         });
         return existing;
       }

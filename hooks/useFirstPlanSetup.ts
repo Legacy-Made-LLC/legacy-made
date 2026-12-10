@@ -22,11 +22,13 @@ import {
 } from "react";
 
 import { useApi } from "@/api";
+import type { NewPlanDetails } from "@/api/types";
 import { useOnboardingContext } from "@/data/OnboardingContext";
 import { usePlan } from "@/data/PlanProvider";
 import { useCreatePlanMutation } from "@/hooks/queries/usePlanMutations";
 import { DeviceKeyRevokedError, ensureDeviceKey } from "@/lib/crypto/planKeys";
 import { logger } from "@/lib/logger";
+import { findCreatedPlan } from "@/lib/planCreation";
 import { planDetailsForIntent } from "@/lib/planIntent";
 import { queryKeys } from "@/lib/queryKeys";
 
@@ -42,9 +44,10 @@ export interface FirstPlanSetup {
   /** See FirstPlanSetupStatus */
   status: FirstPlanSetupStatus;
   /**
-   * The plan onboarding asked for couldn't be created. The status is
-   * "choose", so the user can try again (retryCreate) or pick something
-   * else.
+   * The plan onboarding asked for couldn't be created, and the account
+   * still has no plan and still has that answer. The status is "choose", so
+   * the user can try again (retryCreate) or pick something else. It turns
+   * false by itself once the account owns a plan or the answer is dropped.
    */
   createFailed: boolean;
   /**
@@ -56,8 +59,8 @@ export interface FirstPlanSetup {
   retryCreate: () => void;
   /**
    * Id of the plan created from the onboarding answers in this run of the
-   * app; null until then. The contact typed in onboarding goes on this plan
-   * and no other.
+   * app (or found to have been, after a request that failed); null until
+   * then. The contact typed in onboarding goes on this plan and no other.
    */
   createdPlanId: string | null;
   /**
@@ -75,6 +78,20 @@ const FIRST_PLAN_SETUP_NOT_NEEDED: FirstPlanSetup = {
   createdPlanId: null,
   isPreparingDevice: false,
 };
+
+/** A request for the plan onboarding asked for that failed. */
+interface FailedCreate {
+  /** What the request rejected with */
+  error: unknown;
+  /** The plan that was asked for */
+  requested: NewPlanDetails;
+}
+
+/**
+ * The plans owned before a first-plan request: none. The request is only
+ * sent for an account that owns no plan.
+ */
+const NO_PLAN_IDS: readonly string[] = [];
 
 /**
  * Carries the first-plan state from the signed-in layout, which runs the
@@ -104,15 +121,20 @@ export function useFirstPlanSetup(): FirstPlanSetup {
     isLoading: isPlanLoading,
     switchToOwnedPlan,
   } = usePlan();
-  const { pendingPlanIntent, clearPendingPlanIntent } = useOnboardingContext();
+  const { pendingPlanIntent, clearPendingPlanIntent, clearPendingContact } =
+    useOnboardingContext();
   const createPlanAsync = useCreatePlanMutation().mutateAsync;
 
-  const [createFailed, setCreateFailed] = useState(false);
+  // The last request for the onboarding plan, if it failed. Cleared by
+  // retryCreate.
+  const [failedCreate, setFailedCreate] = useState<FailedCreate | null>(null);
   const [createdPlanId, setCreatedPlanId] = useState<string | null>(null);
   // Bumped by retryCreate so the create step runs again.
   const [createAttempt, setCreateAttempt] = useState(0);
   const [isPreparingDevice, setIsPreparingDevice] = useState(false);
   const hasStartedCreate = useRef(false);
+  // True from sending the request for the onboarding plan until it settles.
+  const isCreateInFlight = useRef(false);
   const deviceKeyEnsuredFor = useRef<string | null>(null);
 
   const requestedPlan = useMemo(
@@ -127,16 +149,19 @@ export function useFirstPlanSetup(): FirstPlanSetup {
   useEffect(() => {
     if (!hasNoOwnedPlans || !requestedPlan || hasStartedCreate.current) return;
     hasStartedCreate.current = true;
+    isCreateInFlight.current = true;
 
     createPlanAsync(requestedPlan)
       .then((plan) => {
+        isCreateInFlight.current = false;
         setCreatedPlanId(plan.id);
         switchToOwnedPlan(plan.id);
         clearPendingPlanIntent();
       })
       .catch((error) => {
+        isCreateInFlight.current = false;
         logger.error("Couldn't create the plan chosen in onboarding", error);
-        setCreateFailed(true);
+        setFailedCreate({ error, requested: requestedPlan });
       });
   }, [
     hasNoOwnedPlans,
@@ -149,21 +174,66 @@ export function useFirstPlanSetup(): FirstPlanSetup {
 
   const retryCreate = useCallback(() => {
     hasStartedCreate.current = false;
-    setCreateFailed(false);
+    setFailedCreate(null);
     setCreateAttempt((attempt) => attempt + 1);
   }, []);
 
-  // An onboarding answer is only for an account's first plan. It is dropped
-  // once the account owns one:
+  // An onboarding answer is only for an account's first plan. Once the
+  // account owns a plan the answer is dropped, with the contact typed
+  // alongside it unless the plan is the one the answer asked for:
   // - someone went through onboarding, then signed in to an account that
   //   already has plans
-  // - the request failed, but the plan turned out to exist, or the user
-  //   started a different plan instead
+  // - the request failed, and the user started a different plan instead
+  // - the request failed, but the plan turned out to exist
   useEffect(() => {
-    if (ownsAPlan && pendingPlanIntent) {
-      clearPendingPlanIntent();
+    if (!ownsAPlan || !pendingPlanIntent) return;
+    // The request for the onboarding plan is still out (the plan seen here
+    // came from a refresh that was faster than its answer). The request
+    // drops the answer when it succeeds, and this runs again when it fails.
+    if (isCreateInFlight.current) return;
+
+    // Step 1: a request that failed without an answer may still have made
+    // the plan, which a later refresh of the owned plans then brought in.
+    const planLeftBehind = failedCreate
+      ? findCreatedPlan({
+          error: failedCreate.error,
+          input: failedCreate.requested,
+          planIdsBefore: NO_PLAN_IDS,
+          ownedNow: ownedPlans,
+        })
+      : null;
+
+    if (planLeftBehind) {
+      // Step 2a: it is the onboarding plan after all. Open it, and let the
+      // contact typed in onboarding be saved on it.
+      logger.info("Onboarding plan found after its create request failed", {
+        planId: planLeftBehind.id,
+      });
+      setCreatedPlanId(planLeftBehind.id);
+      switchToOwnedPlan(planLeftBehind.id);
+    } else {
+      // Step 2b: a plan onboarding didn't ask for. The contact isn't for it.
+      clearPendingContact();
     }
-  }, [ownsAPlan, pendingPlanIntent, clearPendingPlanIntent]);
+
+    // Step 3: either way the answer has done its job.
+    clearPendingPlanIntent();
+  }, [
+    ownsAPlan,
+    pendingPlanIntent,
+    failedCreate,
+    ownedPlans,
+    switchToOwnedPlan,
+    clearPendingContact,
+    clearPendingPlanIntent,
+  ]);
+
+  // A failure is only reported while it is why the account has no plan.
+  // Once a plan is owned, or the answer is dropped, there is nothing left to
+  // retry, and "Start my plan" must start a plan instead of calling
+  // retryCreate.
+  const createFailed =
+    failedCreate !== null && hasNoOwnedPlans && requestedPlan !== null;
 
   const failedPlanForName =
     createFailed && requestedPlan?.planType === "dependent"
@@ -172,7 +242,7 @@ export function useFirstPlanSetup(): FirstPlanSetup {
 
   let status: FirstPlanSetupStatus = "not_needed";
   if (hasNoOwnedPlans) {
-    status = requestedPlan && !createFailed ? "creating" : "choose";
+    status = requestedPlan && !failedCreate ? "creating" : "choose";
   }
 
   // With no plan and none on the way, give this device a key. Plan setup

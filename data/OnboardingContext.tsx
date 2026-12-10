@@ -1,8 +1,11 @@
+import { useAuth } from "@clerk/expo";
 import React, {
   createContext,
   ReactNode,
   useCallback,
   useContext,
+  useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -125,6 +128,42 @@ interface OnboardingProviderProps {
   children: ReactNode;
 }
 
+/**
+ * Tells the provider when the signed-in user is replaced: the user id
+ * changes to another id (a different account) or to none (signed out, or
+ * the session ended some other way).
+ *
+ * Signing in (none → an id) is not reported. That is the moment sign-up
+ * completes, which is when the pending answers are needed.
+ *
+ * Renders nothing. It is a component of its own so that Clerk's re-renders
+ * (one for every token refresh) stay out of the provider and its consumers.
+ */
+function SignedInUserWatcher({
+  onUserReplaced,
+}: {
+  /** Called once each time the signed-in user is replaced */
+  onUserReplaced: () => void;
+}) {
+  const { isLoaded, userId } = useAuth();
+  // The user id seen last; undefined until Clerk has loaded.
+  const lastUserId = useRef<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    const previousUserId = lastUserId.current;
+    const currentUserId = userId ?? null;
+    lastUserId.current = currentUserId;
+
+    const hadSignedInUser = typeof previousUserId === "string";
+    if (hadSignedInUser && previousUserId !== currentUserId) {
+      onUserReplaced();
+    }
+  }, [isLoaded, userId, onUserReplaced]);
+
+  return null;
+}
+
 export function OnboardingProvider({ children }: OnboardingProviderProps) {
   const [pendingContact, setPendingContact] = useState<PendingContact | null>(
     null,
@@ -214,6 +253,16 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
     setPendingPlanIntent(null);
   }, [setPendingPlanIntent]);
 
+  // The pending answers belong to whoever was about to sign up. They are
+  // dropped when the signed-in user is replaced, so one account's answers
+  // can't become another account's plan or contact. useSignOut clears them
+  // too; this also covers a session that ends without it.
+  const dropPendingAnswers = useCallback(() => {
+    logger.info("Signed-in user replaced: dropping pending onboarding answers");
+    setPendingPlanIntent(null);
+    setPendingContact(null);
+  }, [setPendingPlanIntent]);
+
   const clearContactAnswers = useCallback(() => {
     setContactFirstName("");
     setContactLastName("");
@@ -278,6 +327,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         resetOnboardingState,
       }}
     >
+      <SignedInUserWatcher onUserReplaced={dropPendingAnswers} />
       {children}
     </OnboardingContext.Provider>
   );
