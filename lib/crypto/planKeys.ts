@@ -250,19 +250,33 @@ export async function wrapDEKForOwnDevices(
  * - Account with no keys yet (its first plan): nothing. CryptoProvider sets
  *   up the device key and the plan's DEK after the plan is created.
  *
+ * This device always gets a copy. If only the account's other devices have
+ * keys, this one registers its key first; otherwise the plan's key would
+ * live only in this device's local store, with nothing on the server to
+ * fetch it back from.
+ *
  * @returns null for an account with no device keys yet
+ * @throws DeviceKeyRevokedError when the server has deactivated this
+ *   device's key: a removed device doesn't create plans
  */
 export async function prepareNewPlanDEK(
-  keys: Pick<KeysService, "getMyKeys">,
+  userId: string,
+  keys: Pick<KeysService, "getMyKeys" | "registerKey">,
 ): Promise<{ dek: CryptoKey; copies: PlanDekCopy[] } | null> {
+  // 1. An account with no device key at all: plan setup handles it.
   const myKeys = await keys.getMyKeys();
-  const hasDeviceKey = myKeys.some(
-    (key) => key.isActive && key.keyType === "device",
-  );
-  if (!hasDeviceKey) return null;
+  if (!myKeys.some(isActiveDeviceKey)) return null;
 
+  // 2. Make sure this device's key is one of them.
+  const thisDevice = await ensureDeviceKey(userId, keys);
+  const isAlreadyListed = myKeys.some(
+    (key) => isActiveDeviceKey(key) && key.keyVersion === thisDevice.keyVersion,
+  );
+  const deviceKeys = isAlreadyListed ? myKeys : await keys.getMyKeys();
+
+  // 3. A new DEK, wrapped for every active device key.
   const dek = await generateDEK();
-  const copies = await wrapDEKForOwnDevices(dek, myKeys);
+  const copies = await wrapDEKForOwnDevices(dek, deviceKeys);
   return { dek, copies };
 }
 

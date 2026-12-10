@@ -98,6 +98,14 @@ const NOTHING_LEFT_OUT: LinkOutcome = {
   openedPlanId: null,
 };
 
+/**
+ * Linking moves the keys of plans the account owns. An account that owns no
+ * plan has none to move; a plan shared with it opens on another device once
+ * its owner shares the key again.
+ */
+const NO_OWNED_PLAN_MESSAGE =
+  "Linking a device moves the encryption keys for plans you own, and this account doesn\u2019t own one yet.";
+
 export default function DeviceLinkingScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -190,9 +198,8 @@ export default function DeviceLinkingScreen() {
     setStatusMessage("Generating encryption keys...");
 
     try {
-      if (ownedPlanIds.length === 0 || !userId) {
-        throw new Error("No plan or user available");
-      }
+      if (!userId) throw new Error("No user available");
+      if (ownedPlanIds.length === 0) throw new Error(NO_OWNED_PLAN_MESSAGE);
 
       // 1. The plans to link: owned plans this device can't unlock. With
       // none, an earlier attempt already brought every key over (the UI
@@ -468,9 +475,8 @@ export default function DeviceLinkingScreen() {
       setStatusMessage("Claiming session...");
 
       try {
-        if (ownedPlanIds.length === 0 || !userId) {
-          throw new Error("No plan or user available");
-        }
+        if (!userId) throw new Error("No user available");
+        if (ownedPlanIds.length === 0) throw new Error(NO_OWNED_PLAN_MESSAGE);
 
         // 1. The DEKs of the owned plans this device can unlock. Checked
         // before the session is claimed, so a device with nothing to give

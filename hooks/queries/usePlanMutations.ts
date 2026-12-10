@@ -69,7 +69,7 @@ export function useCreatePlanMutation() {
     mutationFn: async (input: CreatePlanInput): Promise<Plan> => {
       if (!userId) throw new Error("Not signed in");
 
-      const prepared = await prepareNewPlanDEK(keys);
+      const prepared = await prepareNewPlanDEK(userId, keys);
       const plan = await plans.create(
         prepared ? { ...input, deks: prepared.copies } : input,
       );

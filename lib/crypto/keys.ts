@@ -276,6 +276,36 @@ async function getPlanDEKIndex(userId: string): Promise<string[]> {
   }
 }
 
+/** Index updates wait here for the one before them to finish. */
+let planDEKIndexQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Change the list of plans this device holds a DEK for.
+ *
+ * Updates run one at a time. Each reads the list and writes it back, so two
+ * that overlapped (keys for several plans arriving together) could each
+ * write a list missing the other's plan.
+ *
+ * @param change returns the new list from the current one
+ */
+function updatePlanDEKIndex(
+  userId: string,
+  change: (index: string[]) => string[],
+): Promise<void> {
+  const update = planDEKIndexQueue.then(async () => {
+    const index = await getPlanDEKIndex(userId);
+    const changed = change(index);
+    if (changed === index) return;
+    await SecureStore.setItemAsync(
+      scopedKey(PLAN_DEK_INDEX_PREFIX, userId),
+      JSON.stringify(changed),
+    );
+  });
+  // A failed update is reported to its own caller and doesn't block later ones
+  planDEKIndexQueue = update.catch(() => undefined);
+  return update;
+}
+
 /**
  * Store a plan's DEK on this device.
  * @param planId the plan the DEK encrypts
@@ -290,13 +320,9 @@ export async function storePlanDEK(
     keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
   });
 
-  const index = await getPlanDEKIndex(userId);
-  if (!index.includes(planId)) {
-    await SecureStore.setItemAsync(
-      scopedKey(PLAN_DEK_INDEX_PREFIX, userId),
-      JSON.stringify([...index, planId]),
-    );
-  }
+  await updatePlanDEKIndex(userId, (index) =>
+    index.includes(planId) ? index : [...index, planId],
+  );
 }
 
 /**
@@ -318,13 +344,9 @@ export async function deletePlanDEK(
   planId: string,
 ): Promise<void> {
   await SecureStore.deleteItemAsync(planDEKKey(userId, planId));
-  const index = await getPlanDEKIndex(userId);
-  if (index.includes(planId)) {
-    await SecureStore.setItemAsync(
-      scopedKey(PLAN_DEK_INDEX_PREFIX, userId),
-      JSON.stringify(index.filter((id) => id !== planId)),
-    );
-  }
+  await updatePlanDEKIndex(userId, (index) =>
+    index.includes(planId) ? index.filter((id) => id !== planId) : index,
+  );
 }
 
 /**

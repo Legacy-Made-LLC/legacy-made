@@ -28,7 +28,7 @@ export function useMessagesQuery<T = Record<string, unknown>>(
   const { planId } = usePlan();
   const { messages } = useApi();
   const crypto = useOptionalCrypto();
-  const cryptoReady = !crypto || (crypto.isReady && !crypto.isActiveDEKLoading);
+  const cryptoReady = !crypto || crypto.isActivePlanReady;
 
   return useQuery({
     queryKey: queryKeys.messages.byTaskKey(planId!, taskKey!),
@@ -64,7 +64,7 @@ export function useMessageQuery<T = Record<string, unknown>>(
   const { planId } = usePlan();
   const { messages } = useApi();
   const crypto = useOptionalCrypto();
-  const cryptoReady = !crypto || (crypto.isReady && !crypto.isActiveDEKLoading);
+  const cryptoReady = !crypto || crypto.isActivePlanReady;
 
   return useQuery({
     queryKey: queryKeys.messages.single(planId!, messageId!),
@@ -95,8 +95,7 @@ export function useMessageQuery<T = Record<string, unknown>>(
         queryKeys.messages.all(planId),
       );
       return allData?.find((msg) => msg.id === messageId) as
-        | Message<T>
-        | undefined;
+        Message<T> | undefined;
     },
     initialDataUpdatedAt: () => {
       if (!planId) return undefined;

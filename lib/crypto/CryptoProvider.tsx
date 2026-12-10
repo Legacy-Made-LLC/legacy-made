@@ -59,6 +59,14 @@ interface CryptoContextType {
   activeDEK: CryptoKey | null;
   /** True while resolving a shared plan's DEK */
   isActiveDEKLoading: boolean;
+  /**
+   * Whether the content of the plan on screen can be fetched and decrypted.
+   * - An owned plan: its DEK is loaded (`isReady`).
+   * - A shared plan: the lookup for its DEK has finished. That doesn't wait
+   *   on a DEK of the user's own, so someone who owns no plan can read a
+   *   plan shared with them.
+   */
+  isActivePlanReady: boolean;
   /** True when viewing a shared plan but no DEK exists for the contact */
   sharedPlanDEKUnavailable: boolean;
   /**
@@ -193,6 +201,9 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
 
   // The DEK to use for all encrypt/decrypt operations
   const activeDEK = isViewingSharedPlan ? sharedDEK : dekCryptoKey;
+
+  // Whether the plan on screen can be read (see CryptoContextType)
+  const isActivePlanReady = isViewingSharedPlan ? !isActiveDEKLoading : isReady;
 
   // ── Mutations ────────────────────────────────────────────────────────
 
@@ -543,6 +554,7 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
       dekCryptoKey,
       activeDEK,
       isActiveDEKLoading,
+      isActivePlanReady,
       sharedPlanDEKUnavailable,
       needsRecovery,
       encrypt,
@@ -562,6 +574,7 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
       dekCryptoKey,
       activeDEK,
       isActiveDEKLoading,
+      isActivePlanReady,
       sharedPlanDEKUnavailable,
       needsRecovery,
       encrypt,

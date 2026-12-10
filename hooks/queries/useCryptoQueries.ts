@@ -138,7 +138,12 @@ export function useBackupStatusQuery(planIds: string[], isReady: boolean) {
       // in loading/error state rather than returning a false "not configured".
       const [dekRecords, recoveryEvents] = await Promise.all([
         keys.listDeks(),
-        keys.listRecoveryEvents().catch(() => []),
+        // Events only add the "removed on" dates, so the status still loads
+        // without them.
+        keys.listRecoveryEvents().catch((error) => {
+          logger.error("E2EE: Couldn't load recovery events", error);
+          return [];
+        }),
       ]);
 
       /** When the newest event of a type happened, or null */

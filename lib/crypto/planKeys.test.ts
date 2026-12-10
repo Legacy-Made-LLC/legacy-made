@@ -474,11 +474,38 @@ describe("resolveOwnedPlanDEK", () => {
 describe("prepareNewPlanDEK", () => {
   it("returns nothing for an account with no device keys", async () => {
     const fake = makeFakeKeysApi();
-    expect(await prepareNewPlanDEK(apiOf(fake))).toBeNull();
+    expect(await prepareNewPlanDEK(USER_ID, apiOf(fake))).toBeNull();
+    expect(fake.calls).not.toContain("registerKey");
+  });
+
+  it("registers this device first when only other devices have keys", async () => {
+    const fake = makeFakeKeysApi();
+    const otherDevice = await generateKeyPair();
+    fake.addKey(await exportPublicKey(otherDevice.publicKey));
+
+    const prepared = await prepareNewPlanDEK(USER_ID, apiOf(fake));
+
+    expect(fake.calls).toContain("registerKey");
+    expect(await getKeyVersion(USER_ID)).toBe(2);
+    expect(prepared?.copies.map((copy) => copy.keyVersion)).toEqual([1, 2]);
+  });
+
+  it("refuses on a device whose key the server deactivated", async () => {
+    const fake = makeFakeKeysApi();
+    const otherDevice = await generateKeyPair();
+    fake.addKey(await exportPublicKey(otherDevice.publicKey));
+    await registerThisDevice(fake);
+    fake.keyRecords[1].isActive = false;
+
+    await expect(
+      prepareNewPlanDEK(USER_ID, apiOf(fake)),
+    ).rejects.toBeInstanceOf(DeviceKeyRevokedError);
+    expect(fake.keyRecords).toHaveLength(2);
   });
 
   it("wraps the new key once for each active device key", async () => {
     const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
     const phone = await generateKeyPair();
     const tablet = await generateKeyPair();
     const retired = await generateKeyPair();
@@ -490,17 +517,18 @@ describe("prepareNewPlanDEK", () => {
       keyType: "recovery",
     });
 
-    const prepared = await prepareNewPlanDEK(apiOf(fake));
+    const prepared = await prepareNewPlanDEK(USER_ID, apiOf(fake));
 
     expect(prepared).not.toBeNull();
     if (!prepared) return;
-    expect(prepared.copies.map((copy) => copy.keyVersion)).toEqual([1, 2]);
+    // Key 1 is this device; the retired and recovery keys get no copy.
+    expect(prepared.copies.map((copy) => copy.keyVersion)).toEqual([1, 2, 3]);
     await expectSameDEK(
-      await unwrapDEK(prepared.copies[0].encryptedDek, phone.privateKey),
+      await unwrapDEK(prepared.copies[1].encryptedDek, phone.privateKey),
       prepared.dek,
     );
     await expectSameDEK(
-      await unwrapDEK(prepared.copies[1].encryptedDek, tablet.privateKey),
+      await unwrapDEK(prepared.copies[2].encryptedDek, tablet.privateKey),
       prepared.dek,
     );
   });
@@ -946,7 +974,7 @@ describe("ensureDeviceKey", () => {
     const fake = makeFakeKeysApi();
     await ensureDeviceKey(USER_ID, apiOf(fake));
 
-    const prepared = await prepareNewPlanDEK(apiOf(fake));
+    const prepared = await prepareNewPlanDEK(USER_ID, apiOf(fake));
 
     expect(prepared?.copies.map((copy) => copy.keyVersion)).toEqual([1]);
   });

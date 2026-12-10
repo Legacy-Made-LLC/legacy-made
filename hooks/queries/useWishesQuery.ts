@@ -32,7 +32,7 @@ export function useWishesQuery<T = Record<string, unknown>>(
   const { planId } = usePlan();
   const { wishes } = useApi();
   const crypto = useOptionalCrypto();
-  const cryptoReady = !crypto || (crypto.isReady && !crypto.isActiveDEKLoading);
+  const cryptoReady = !crypto || crypto.isActivePlanReady;
 
   return useQuery({
     queryKey: queryKeys.wishes.byTaskKey(planId!, taskKey!),
@@ -77,7 +77,7 @@ export function useWishQuery<T = Record<string, unknown>>(
   const { planId } = usePlan();
   const { wishes } = useApi();
   const crypto = useOptionalCrypto();
-  const cryptoReady = !crypto || (crypto.isReady && !crypto.isActiveDEKLoading);
+  const cryptoReady = !crypto || crypto.isActivePlanReady;
 
   return useQuery({
     queryKey: queryKeys.wishes.single(planId!, wishId!),

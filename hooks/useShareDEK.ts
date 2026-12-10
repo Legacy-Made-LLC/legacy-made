@@ -27,7 +27,9 @@ import { queryKeys } from "@/lib/queryKeys";
 export function useShareDEK() {
   const { keys } = useApi();
   const { dekCryptoKey } = useCrypto();
-  const { planId } = usePlan();
+  // The owned plan in use: the plan `dekCryptoKey` belongs to. Never the
+  // plan on screen, which can be a plan someone else shared.
+  const { activeOwnedPlanId: planId } = usePlan();
   const queryClient = useQueryClient();
 
   return useMutation({

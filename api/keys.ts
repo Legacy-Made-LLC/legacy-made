@@ -298,8 +298,11 @@ export function createKeysService(client: ApiClient) {
     },
 
     /**
-     * Deactivate a key (report as lost). Sets is_active = false,
-     * deletes DEK records for that keyVersion.
+     * Deactivate a key (report as lost).
+     * - Sets is_active = false.
+     * - Removes that device's own copies of the plan keys, and the copies
+     *   other people shared with it.
+     * - Keeps recovery document copies: the document still opens the plans.
      * Returns the updated key record.
      */
     deactivateKey: async (keyVersion: number): Promise<UserKeyRecord> => {

@@ -18,6 +18,7 @@ import type {
   Wish,
 } from "@/api/types";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
+import { dekForSave } from "@/lib/crypto/saveKey";
 import {
   decryptIfEncrypted,
   encryptForCreate,
@@ -154,11 +155,13 @@ export function useCreateWish<T = Record<string, unknown>>(
         metadataSchema: data.metadataSchema,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         const encrypted = await encryptForCreate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
-          crypto.activeDEK,
+          saveDEK,
         );
         return wishes
           .create({
@@ -361,8 +364,10 @@ export function useUpdateWish<T = Record<string, unknown>>(
         metadataSchema: data.metadataSchema,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         const currentWishes = queryClient.getQueryData<Wish<T>[]>(
           queryKeys.wishes.byTaskKey(planId, taskKey!),
         );
@@ -377,7 +382,7 @@ export function useUpdateWish<T = Record<string, unknown>>(
         const encrypted = await encryptForUpdate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
           currentMetadata,
-          crypto.activeDEK,
+          saveDEK,
         );
         return wishes.update(planId, wishId, {
           ...baseRequest,

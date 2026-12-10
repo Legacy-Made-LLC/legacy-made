@@ -8,6 +8,7 @@
 import { useApi } from "@/api";
 import type { UserKeyRecord } from "@/api/keys";
 import { colors, spacing, typography } from "@/constants/theme";
+import { usePlan } from "@/data/PlanProvider";
 import { getKeyVersion } from "@/lib/crypto/keys";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
@@ -30,6 +31,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 export default function DevicesScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { ownedPlans } = usePlan();
   const { keys } = useApi();
   const { userId } = useAuth();
   const queryClient = useQueryClient();
@@ -134,21 +136,25 @@ export default function DevicesScreen() {
         encryption key.
       </Text>
 
-      <Pressable
-        onPress={() => router.push("/settings/device-linking" as never)}
-        style={({ pressed }) => [
-          styles.linkDeviceButton,
-          pressed && styles.linkDeviceButtonPressed,
-        ]}
-      >
-        <Ionicons name="link-outline" size={20} color={colors.primary} />
-        <Text style={styles.linkDeviceText}>Link a New Device</Text>
-        <Ionicons
-          name="chevron-forward"
-          size={20}
-          color={colors.textTertiary}
-        />
-      </Pressable>
+      {/* Linking moves the keys of plans the account owns, so it is only
+          offered once there is one. */}
+      {ownedPlans.length > 0 && (
+        <Pressable
+          onPress={() => router.push("/settings/device-linking" as never)}
+          style={({ pressed }) => [
+            styles.linkDeviceButton,
+            pressed && styles.linkDeviceButtonPressed,
+          ]}
+        >
+          <Ionicons name="link-outline" size={20} color={colors.primary} />
+          <Text style={styles.linkDeviceText}>Link a New Device</Text>
+          <Ionicons
+            name="chevron-forward"
+            size={20}
+            color={colors.textTertiary}
+          />
+        </Pressable>
+      )}
 
       {sortedDevices.length === 0 && (
         <View style={styles.emptyState}>
