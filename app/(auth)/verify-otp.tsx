@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/Input";
 import { colors, spacing, typography } from "@/constants/theme";
 import { useOnboardingContext } from "@/data/OnboardingContext";
 import { logger } from "@/lib/logger";
+import { buildPendingContact } from "@/lib/pendingContact";
 
 export default function VerifyOtpScreen() {
   const { signIn } = useSignIn();
@@ -30,7 +31,15 @@ export default function VerifyOtpScreen() {
     mode: "sign-in" | "sign-up";
   }>();
 
-  const { setHasCompletedInitialOnboarding } = useOnboardingContext();
+  const {
+    setHasCompletedInitialOnboarding,
+    contactFirstName,
+    contactLastName,
+    contactRelationship,
+    contactPhone,
+    contactEmail,
+    setPendingContact,
+  } = useOnboardingContext();
   const [code, setCode] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
@@ -76,6 +85,18 @@ export default function VerifyOtpScreen() {
         }
 
         if (signUp!.status === "complete") {
+          // Someone who typed a contact in onboarding and then signed up
+          // from this screen keeps it, as on the onboarding screens.
+          const contact = buildPendingContact({
+            contactFirstName,
+            contactLastName,
+            contactRelationship,
+            contactPhone,
+            contactEmail,
+          });
+          if (contact && signUp!.createdUserId) {
+            setPendingContact(contact, signUp!.createdUserId);
+          }
           setHasCompletedInitialOnboarding(true);
           await signUp!.finalize();
           router.replace("/(app)");
