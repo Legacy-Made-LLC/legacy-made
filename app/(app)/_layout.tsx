@@ -35,6 +35,7 @@ import { useReminderPrompt } from "@/hooks/useReminderPrompt";
 import { useSharedPlanStatusPolling } from "@/hooks/useSharedPlanStatusPolling";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { logger } from "@/lib/logger";
+import { canSavePendingContact } from "@/lib/pendingContact";
 
 // Custom header that doesn't add safe area inset (our parent Header handles it)
 // Supports custom options: headerDescription for subtitle text
@@ -137,6 +138,7 @@ const AppContent = React.memo(function AppContent() {
   const { pendingContact, clearPendingContact } = useOnboardingContext();
   const {
     planId,
+    isViewingSharedPlan,
     isLoading: isPlanLoading,
     error: planError,
     refetch: refetchPlan,
@@ -183,44 +185,69 @@ const AppContent = React.memo(function AppContent() {
     dismissPrompt: dismissReminderPrompt,
   } = useReminderPrompt(userPrefs?.notifications?.reminders?.enabled);
 
+  // Access crypto context for recovery detection, and to wait for a new
+  // account's key before saving to its plan
+  const crypto = useCrypto();
+  const isPlanKeyReady = crypto.isReady;
+
   const [menuVisible, setMenuVisible] = useState(false);
   const hasSavedPendingContact = useRef(false);
 
   // Create entry mutation for saving onboarding contact
   const createContactMutation = useCreateEntry("contacts.primary");
 
-  // Save the pending contact from onboarding after authentication and plan is ready
+  // Save the contact typed during onboarding once the new account's plan is
+  // open and its encryption key is ready. A save before the key is ready
+  // would be sent unencrypted.
+  const createContact = createContactMutation.mutateAsync;
   useEffect(() => {
-    if (pendingContact && planId && !hasSavedPendingContact.current) {
-      hasSavedPendingContact.current = true;
-      // Combine firstName and lastName for the Contact type
-      const fullName =
-        `${pendingContact.firstName} ${pendingContact.lastName}`.trim();
-
-      createContactMutation
-        .mutateAsync({
-          title: fullName,
-          notes: undefined,
-          completionStatus: "draft",
-          metadata: {
-            firstName: pendingContact.firstName,
-            lastName: pendingContact.lastName,
-            relationship: pendingContact.relationship,
-            phone: pendingContact.phone || "",
-            email: pendingContact.email,
-            isPrimary: true,
-          },
-          metadataSchema: CONTACT_METADATA_SCHEMA,
-        })
-        .then(() => {
-          clearPendingContact();
-          // TanStack Query handles cache invalidation automatically
-        });
+    if (
+      !pendingContact ||
+      hasSavedPendingContact.current ||
+      !canSavePendingContact({
+        hasPlan: !!planId,
+        isViewingSharedPlan,
+        isPlanKeyReady,
+      })
+    ) {
+      return;
     }
-  }, [pendingContact, planId, createContactMutation, clearPendingContact]);
+    hasSavedPendingContact.current = true;
+    // Combine firstName and lastName for the Contact type
+    const fullName =
+      `${pendingContact.firstName} ${pendingContact.lastName}`.trim();
 
-  // Access crypto context for recovery detection
-  const crypto = useCrypto();
+    createContact({
+      title: fullName,
+      notes: undefined,
+      completionStatus: "draft",
+      metadata: {
+        firstName: pendingContact.firstName,
+        lastName: pendingContact.lastName,
+        relationship: pendingContact.relationship,
+        phone: pendingContact.phone || "",
+        email: pendingContact.email,
+        isPrimary: true,
+      },
+      metadataSchema: CONTACT_METADATA_SCHEMA,
+    })
+      .then(() => {
+        clearPendingContact();
+        // TanStack Query handles cache invalidation automatically
+      })
+      .catch((error) => {
+        // Not retried here, so a failing save can't loop. The contact stays
+        // held in memory until the app is closed.
+        logger.error("Couldn't save the contact from onboarding", error);
+      });
+  }, [
+    pendingContact,
+    planId,
+    isViewingSharedPlan,
+    isPlanKeyReady,
+    createContact,
+    clearPendingContact,
+  ]);
 
   // Show loading while plan is being fetched
   if ((isPlanLoading && !planId) || entitlements.isLoading) {

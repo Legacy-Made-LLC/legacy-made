@@ -3,6 +3,7 @@ import { onboardingStyles as styles } from "@/components/onboarding/onboardingSt
 import { colors } from "@/constants/theme";
 import { useOnboardingContext } from "@/data/OnboardingContext";
 import { logger } from "@/lib/logger";
+import { buildPendingContact } from "@/lib/pendingContact";
 import { useSignUp } from "@clerk/expo";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
@@ -57,15 +58,17 @@ export default function VerifyOtpScreen() {
       }
 
       if (signUp.status === "complete") {
-        // Save the pending contact for later (only if user entered contact info)
-        if (contactFirstName.trim() && contactLastName.trim()) {
-          setPendingContact({
-            firstName: contactFirstName.trim(),
-            lastName: contactLastName.trim(),
-            relationship: contactRelationship.trim(),
-            phone: contactPhone.trim() || undefined,
-            email: contactEmail.trim() || undefined,
-          });
+        // Hand the contact typed in onboarding to the new account. It is
+        // saved once the account's plan and encryption key are ready.
+        const contact = buildPendingContact({
+          contactFirstName,
+          contactLastName,
+          contactRelationship,
+          contactPhone,
+          contactEmail,
+        });
+        if (contact && signUp.createdUserId) {
+          setPendingContact(contact, signUp.createdUserId);
         }
 
         // Mark onboarding as complete
