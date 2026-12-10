@@ -196,6 +196,7 @@ export default function WishesTaskScreen() {
   const autoSave = useAutoSave<WishSaveData>({
     debounceMs: 600,
     savedDurationMs: 1500,
+    planId,
     initialId: existingWish?.id,
     onCreate: async (data) => {
       const createdWish = await createMutation.mutateAsync(data);
