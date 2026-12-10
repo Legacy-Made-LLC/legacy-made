@@ -88,9 +88,12 @@ describe("validateSubjectFirstName", () => {
     expect(validateSubjectFirstName("")).toBeUndefined();
   });
 
+  it("accepts a name with a pasted line break, which is saved as a space", () => {
+    expect(validateSubjectFirstName("Mary\nAnne")).toBeUndefined();
+  });
+
   it("rejects what the API would reject", () => {
     expect(validateSubjectFirstName("www.example.com")).toBeDefined();
-    expect(validateSubjectFirstName("Lin\nda")).toBeDefined();
     expect(
       validateSubjectFirstName("a".repeat(SUBJECT_FIRST_NAME_MAX_LENGTH + 1)),
     ).toBeDefined();

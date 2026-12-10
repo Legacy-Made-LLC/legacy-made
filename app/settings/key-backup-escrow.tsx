@@ -65,8 +65,11 @@ export default function KeyBackupEscrowScreen() {
 
   const [isRevoked, setIsRevoked] = useState(false);
   const [isComplete, setIsComplete] = useState(backupStatus.escrow.configured);
-  // Plans the last "turn on" / "add" couldn't reach
+  // Plans the last "turn on" / "add" couldn't reach because their key isn't
+  // on this device
   const [notAddedPlanIds, setNotAddedPlanIds] = useState<string[]>([]);
+  // Plans whose save failed in the last "turn on" / "add"
+  const [failedPlanIds, setFailedPlanIds] = useState<string[]>([]);
 
   const enableError = enableMutationError?.message ?? null;
   const revokeError = revokeMutationError?.message ?? null;
@@ -82,13 +85,19 @@ export default function KeyBackupEscrowScreen() {
 
       resetEnable();
       setNotAddedPlanIds([]);
+      setFailedPlanIds([]);
       try {
         const coverage = await enableEscrow({
           planIds,
           oldestPlanId: oldestOwnedPlanId,
           userId,
         });
-        setNotAddedPlanIds(coverage.uncoveredPlanIds);
+        setNotAddedPlanIds(
+          coverage.uncoveredPlanIds.filter(
+            (planId) => !coverage.failedPlanIds.includes(planId),
+          ),
+        );
+        setFailedPlanIds(coverage.failedPlanIds);
         setIsComplete(true);
       } catch {
         // Error is captured by the mutation's onError + derived `enableError`.
@@ -128,6 +137,7 @@ export default function KeyBackupEscrowScreen() {
 
     resetRevoke();
     setNotAddedPlanIds([]);
+    setFailedPlanIds([]);
     try {
       await revokeEscrow({ planIds: ownedPlanIds });
       setIsComplete(false);
@@ -155,9 +165,16 @@ export default function KeyBackupEscrowScreen() {
         ? `${notAddedPlanNames[0]} couldn\u2019t be added because it isn\u2019t available on this device yet. Once it is, you can add it here.`
         : `${formatNameList(notAddedPlanNames)} couldn\u2019t be added because they aren\u2019t available on this device yet. Once they are, you can add them here.`;
 
+  // Plans whose key is here but whose save didn't go through
+  const failedPlanNames = getOwnedPlanNames(ownedPlans, failedPlanIds);
+  const failedNotice =
+    failedPlanNames.length === 0
+      ? null
+      : `${formatNameList(failedPlanNames)} couldn\u2019t be added just now. Please try again in a moment.`;
+
   // Errors sit next to the action they came from: with the "Add to recovery"
   // card showing, a failed add is reported under it.
-  const addError = hasUncoveredPlans ? enableError : null;
+  const addError = hasUncoveredPlans ? (enableError ?? failedNotice) : null;
   const error = hasUncoveredPlans ? revokeError : (enableError ?? revokeError);
 
   // Derive content for the shared layout based on current state

@@ -358,6 +358,7 @@ export default function KeyBackupPhraseScreen() {
       setMadeHere({
         coveredPlanIds: result.coveredPlanIds,
         uncoveredPlanIds: result.uncoveredPlanIds,
+        failedPlanIds: result.failedPlanIds,
       });
       setStep("words");
     } catch {

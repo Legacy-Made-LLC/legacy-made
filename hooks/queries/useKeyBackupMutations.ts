@@ -41,6 +41,11 @@ export interface BackupCoverage {
   coveredPlanIds: string[];
   /** Plans it couldn't cover (not unlocked on this device, or the save failed) */
   uncoveredPlanIds: string[];
+  /**
+   * The uncovered plans whose save failed. Their key is on this device, so
+   * trying again can work; the rest need to be unlocked here first.
+   */
+  failedPlanIds: string[];
 }
 
 /**
@@ -58,6 +63,7 @@ async function coverPlans(
 ): Promise<BackupCoverage> {
   const coveredPlanIds: string[] = [];
   const uncoveredPlanIds: string[] = [];
+  const failedPlanIds: string[] = [];
   let lastError: unknown = null;
 
   for (const planId of planIds) {
@@ -68,13 +74,14 @@ async function coverPlans(
       logger.error(failureMessage, error, { planId });
       lastError = error;
       uncoveredPlanIds.push(planId);
+      failedPlanIds.push(planId);
     }
   }
 
   if (coveredPlanIds.length === 0) {
     throw lastError ?? new Error("No encryption key found");
   }
-  return { coveredPlanIds, uncoveredPlanIds };
+  return { coveredPlanIds, uncoveredPlanIds, failedPlanIds };
 }
 
 // ============================================================================
@@ -259,8 +266,7 @@ async function fetchEscrowPublicKey(
   keysService: Pick<KeysService, "getEscrowPublicKey">,
 ) {
   // 1. Fetch the escrow RSA public key (SPKI/DER, base64)
-  const { publicKey: publicKeyBase64 } =
-    await keysService.getEscrowPublicKey();
+  const { publicKey: publicKeyBase64 } = await keysService.getEscrowPublicKey();
 
   // 2. Import as RSA-OAEP public key
   return QuickCrypto.subtle.importKey(

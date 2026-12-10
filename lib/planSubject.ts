@@ -9,6 +9,7 @@
  * catches what the API would reject.
  */
 
+import { ApiClientError } from "@/api/errors";
 import type { Plan, PlanRelationship, PlanSubjectInput } from "@/api/types";
 
 /** What the form holds. Every field is a string so inputs stay controlled. */
@@ -105,20 +106,34 @@ export function calledNamePlaceholder(
  * the two in step.
  */
 
-/**
- * The flags of England, Scotland and Wales: the black flag emoji, a run of
- * tag characters and the cancel tag. Tag characters are invisible, so they
- * are allowed only in this shape.
- */
-const FLAG_TAG_SEQUENCE = /\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}/gu;
+/** Region codes of the flags written with tag characters. */
+const TAG_FLAG_REGIONS = ["gbeng", "gbsct", "gbwls"];
 
 /**
- * Characters a name can't contain:
+ * A region code as tag characters: each ASCII character moved up to the tag
+ * block (U+E0000 + its code).
+ */
+const asTagCharacters = (regionCode: string) =>
+  [...regionCode]
+    .map((char) => String.fromCodePoint(0xe0000 + char.charCodeAt(0)))
+    .join("");
+
+/**
+ * The flags of England, Scotland and Wales: the black flag emoji, the region
+ * code in tag characters, and the cancel tag. Tag characters are invisible,
+ * so they are allowed only in these three sequences.
+ */
+const FLAG_TAG_SOURCE = `\u{1F3F4}(?:${TAG_FLAG_REGIONS.map(asTagCharacters).join("|")})\u{E007F}`;
+
+/**
+ * Characters a name can't contain. The API refuses them; the app takes them
+ * out of what was typed or pasted (see tidyDisplayName), since nobody can
+ * see them to fix them.
  * - control characters: line breaks, tabs, NUL, escape
  * - the line and paragraph separators
  * - format characters that hide or reorder text: zero-width space, bidi
- *   marks and overrides, word joiner, byte order mark, tag characters
- *   outside a flag
+ *   marks and overrides, word joiner, byte order mark, soft hyphen, tag
+ *   characters outside a flag
  * - letters and symbols that render as blank: the Hangul fillers and the
  *   blank Braille pattern
  *
@@ -128,7 +143,20 @@ const FLAG_TAG_SEQUENCE = /\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}/gu;
 const FORBIDDEN_NAME_CHARACTER =
   /[\p{Cc}\u2028\u2029\u115F\u1160\u3164\uFFA0\u2800]|(?![\u200C\u200D])\p{Cf}/u;
 
-/** A name needs something to look at: a letter, number, symbol or mark. */
+/**
+ * The forbidden characters that stand for a gap between words: control
+ * characters (line breaks, tabs) and the line and paragraph separators.
+ * tidyDisplayName turns these into a space; the rest are removed.
+ */
+const GAP_CHARACTER = /[\p{Cc}\u2028\u2029]/u;
+
+/** One pass over a name: a whole flag (kept) or one forbidden character. */
+const FLAG_OR_FORBIDDEN = new RegExp(
+  `(${FLAG_TAG_SOURCE})|${FORBIDDEN_NAME_CHARACTER.source}`,
+  "gu",
+);
+
+/** A name needs something to look at: a letter, number, symbol or punctuation. */
 const VISIBLE_CHARACTER = /[\p{L}\p{N}\p{S}\p{P}]/u;
 
 /** Invisible characters allowed in names. Removed before looking for a link. */
@@ -136,34 +164,36 @@ const INVISIBLE_ALLOWED = /[\u200C\u200D\u{E0020}-\u{E007F}]/gu;
 
 /**
  * Signs of a link, in any letter case:
- * - a URL scheme: "://", or "http:", "mailto:", "tel:" and the like
+ * - a URL scheme: "://", or "http:", "mailto:", "tel:" and the like, with
+ *   something right after the colon
  * - a host that starts with "www."
  * - an email address: "sam@example.org"
- * - a host with a path: "example.dev/login"
+ * - a host with a path: "example.dev/login" (the last label ends in two or
+ *   more letters), or an IPv4 address with a path: "1.2.3.4/x"
  * - a bare domain with a common ending: "example.com"
+ * - a bare domain ending in "co", "ly" or "me" after two or more
+ *   characters: "bit.ly", "example.co"
  *
- * Not links: "Awww. Grandma", "St. John", "Dr.Coleman", "N.Comăneci" and
- * "T.Ly" (endings that are also surnames are left out).
+ * Not links:
+ * - "Awww. Grandma", "St. John", "Dr.Coleman", "N.Comăneci"
+ * - "T.Ly", "J.Co": an initial and a surname that is also a domain ending
+ * - "Tel: Oma": a word and a colon, then a space
+ * - "Mom 3.5/5", "Jan.1/2026": numbers around a slash
  */
 const LINK_PARTS = [
   /:\/\//,
-  /\b(?:https?|mailto|ftp|tel|sms|javascript|data|file):/,
+  /\b(?:https?|mailto|ftp|tel|sms|javascript|data|file):\S/,
   /\bwww\./,
   /[^\s@]@[^\s@]+\.[^\s@]/,
-  /[\p{L}\p{N}]\.[\p{L}\p{N}-]+\/\S/u,
-  /[\p{L}\p{N}]\.(?:com|net|org|info|biz|xyz|app|link|site|online|io|shop)(?!\p{L})/u,
+  /[\p{L}\p{N}]\.[\p{L}\p{N}-]*\p{L}{2}\/\S/u,
+  /\b\d{1,3}(?:\.\d{1,3}){3}\/\S/,
+  /[\p{L}\p{N}]\.(?:com|net|org|info|biz|xyz|app|link|site|online|io|shop|ru|cn|top)(?!\p{L})/u,
+  /[\p{L}\p{N}-]{2}\.(?:co|ly|me)(?!\p{L})/u,
 ];
 const LINK_MARKER = new RegExp(
   LINK_PARTS.map((part) => part.source).join("|"),
   "iu",
 );
-
-/** True when a trimmed name contains a character names can't have. */
-function hasForbiddenNameCharacter(value: string): boolean {
-  return FORBIDDEN_NAME_CHARACTER.test(
-    value.replace(FLAG_TAG_SEQUENCE, "\u{1F3F4}"),
-  );
-}
 
 /**
  * True when a name reads as a link. Checked on a plain form of the name:
@@ -176,28 +206,33 @@ function looksLikeLink(value: string): boolean {
   );
 }
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/**
+ * The API's email check (Zod 4's default pattern, copied from
+ * zod/v4/core/regexes.js at 4.3.5), so an address the form accepts isn't
+ * refused on save.
+ */
+const EMAIL_PATTERN =
+  /^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
 
 /**
  * Check a name the user typed: a person's name or a plan's nickname.
  * These names appear in emails to other people, so they must be one line of
  * visible text that isn't a link.
  *
+ * Checked on the name as it will be saved (tidyDisplayName), so hidden
+ * characters that came along with pasted text don't count against it.
+ *
  * @param value the typed text; blank passes (check "required" separately)
  * @param maxLength longest length allowed, counted the way the name is
- *   stored: trimmed, with runs of spaces as one space
+ *   stored
  * @returns a message to show under the field, or undefined when fine
  */
 export function validateDisplayName(
   value: string,
   maxLength: number,
 ): string | undefined {
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  if (hasForbiddenNameCharacter(trimmed)) {
-    return "This can’t include line breaks or hidden characters.";
-  }
-  const stored = tidyDisplayName(trimmed);
+  if (!value.trim()) return undefined;
+  const stored = tidyDisplayName(value);
   if (stored.length > maxLength) {
     return `Please keep this to ${maxLength} characters or fewer.`;
   }
@@ -251,17 +286,57 @@ export function validatePlanSubject(
   return errors;
 }
 
+/**
+ * What to say when saving a plan's details fails.
+ *
+ * - A removed device can't add a plan until it is restored.
+ * - A 400 means the API refused something in the form that the checks here
+ *   let through, so trying again unchanged won't help.
+ * - Anything else is treated as a passing problem.
+ *
+ * @param error what the save threw
+ * @param fallback the "try again in a moment" message for this screen
+ */
+export function planDetailsErrorMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  // Matched by name: importing the class would pull the native crypto
+  // modules into this file.
+  if (error instanceof Error && error.name === "DeviceKeyRevokedError") {
+    return "This device was removed from your account, so it can’t add a plan. Sign out, sign back in, and restore your plans on this device first.";
+  }
+  const wasRefused =
+    error instanceof ApiClientError && error.statusCode === 400;
+  return wasRefused
+    ? "Something in these details wasn’t accepted. Please check the names and email, then try again."
+    : fallback;
+}
+
 /** True when validation found nothing to fix. */
 export function isPlanSubjectValid(errors: PlanSubjectErrors): boolean {
   return Object.keys(errors).length === 0;
 }
 
 /**
- * Tidy a typed name the way the API stores it: trimmed, with a run of
- * spaces inside it as one space.
+ * Tidy a typed name into what is saved.
+ *
+ * 1. Take out the characters names can't have (FORBIDDEN_NAME_CHARACTER):
+ *    a line break or tab becomes a space, the invisible ones are removed.
+ *    The three tag-character flags are kept whole.
+ * 2. Trim, and store a run of spaces as one space (as the API does).
+ *
+ * @param value the text as typed or pasted
+ * @returns the name to send; may be empty
  */
 export function tidyDisplayName(value: string): string {
-  return value.trim().replace(/\s+/g, " ");
+  return value
+    .replace(FLAG_OR_FORBIDDEN, (match: string, flag: string | undefined) => {
+      if (flag) return flag;
+      return GAP_CHARACTER.test(match) ? " " : "";
+    })
+    .trim()
+    .replace(/\s+/g, " ");
 }
 
 /**

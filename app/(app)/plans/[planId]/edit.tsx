@@ -28,6 +28,7 @@ import { OWN_PLAN_NAME, possessive } from "@/lib/planDisplay";
 import {
   PLAN_FIELD_MAX_LENGTHS,
   isPlanSubjectValid,
+  planDetailsErrorMessage,
   planSubjectValuesFrom,
   tidyDisplayName,
   toPlanSubjectInput,
@@ -111,7 +112,10 @@ function EditPlanForm({ plan }: { plan: Plan }) {
         planId: plan.id,
       });
       setSaveError(
-        "We couldn’t save your changes just now. Please try again in a moment.",
+        planDetailsErrorMessage(
+          error,
+          "We couldn’t save your changes just now. Please try again in a moment.",
+        ),
       );
     }
   };

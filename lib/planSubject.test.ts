@@ -1,3 +1,4 @@
+import { ApiClientError } from "@/api/errors";
 import type { Plan } from "@/api/types";
 
 import {
@@ -10,6 +11,7 @@ import {
   isPlanSubjectValid,
   PLAN_RELATIONSHIP_OPTIONS,
   planSubjectValuesFrom,
+  planDetailsErrorMessage,
   toPlanSubjectInput,
   tidyDisplayName,
   validateDisplayName,
@@ -59,9 +61,33 @@ describe("validatePlanSubject", () => {
     expect(
       validatePlanSubject(values({ lastName: "a".repeat(61) })).lastName,
     ).toMatch(/60 characters/);
+  });
+
+  it("checks the email the way the API does", () => {
+    for (const email of [
+      "linda@example",
+      "linda@@example.com",
+      ".linda@example.com",
+      "lin..da@example.com",
+      "linda@example.c",
+      "linda@-example.com",
+      "li nda@example.com",
+    ]) {
+      expect(validatePlanSubject(values({ email })).email).toBeDefined();
+    }
+    for (const email of [
+      "linda@example.com",
+      "linda.ray+plans@mail.example.org",
+      "o'neil@example.co",
+    ]) {
+      expect(validatePlanSubject(values({ email })).email).toBeUndefined();
+    }
+  });
+
+  it("doesn't count pasted hidden characters against a name", () => {
     expect(
       validatePlanSubject(values({ calledName: "Mo\u200Bm" })).calledName,
-    ).toMatch(/hidden characters/);
+    ).toBeUndefined();
   });
 });
 
@@ -99,24 +125,20 @@ describe("validateDisplayName", () => {
     ).toBeUndefined();
   });
 
-  it("rejects characters that hide or reorder text", () => {
-    const hidden = [
-      "Mo\u200Bm", // zero-width space
-      "Mom\u202Egnp.exe", // right-to-left override
-      "Mom\u2060", // word joiner
-      "Mo\u2028m", // line separator
-      "Mo\u2029m", // paragraph separator
-      "Mo\u{E0001}m", // language tag
-      "Lin\u{E0041}da", // tag character outside a flag
-      "\u{1F3F4}\u{E0067}\u{E0062}", // flag with no closing tag
-      "\u3164", // Hangul filler, renders as blank
-      "Linda\u2800", // blank Braille pattern
-      "Mo\nm",
-      "Mo\tm",
-    ];
-    for (const name of hidden) {
-      expect(validateDisplayName(name, 60)).toMatch(/hidden characters/);
-    }
+  it("checks the name without its hidden characters", () => {
+    // Fine once the hidden characters are gone
+    expect(validateDisplayName("Mo\u200Bm", 60)).toBeUndefined();
+    expect(validateDisplayName("Mom\u202E", 60)).toBeUndefined();
+    // 40 visible characters with a hidden one still fit in 40
+    expect(validateDisplayName(`${"a".repeat(40)}\u200B`, 40)).toBeUndefined();
+    // Nothing left to see
+    expect(validateDisplayName("\u3164", 60)).toMatch(/at least one letter/);
+    expect(validateDisplayName("\u200B\u2800", 60)).toMatch(
+      /at least one letter/,
+    );
+    // A link split by a hidden character is still a link
+    expect(validateDisplayName("exam\u200Bple.com", 60)).toMatch(/web address/);
+    expect(validateDisplayName("www\u2060.example", 60)).toMatch(/web address/);
   });
 
   it("rejects a link in any letter case", () => {
@@ -135,6 +157,14 @@ describe("validateDisplayName", () => {
       "example.dev/login",
       "sam@example.org",
       "tel:+15550100",
+      "tel:5550100",
+      "bit.ly",
+      "evil.co",
+      "join us at evil.me",
+      "evil.ru",
+      "evil.cn",
+      "evil.top",
+      "1.2.3.4/x",
     ];
     for (const name of links) {
       expect(validateDisplayName(name, 60)).toMatch(/web address/);
@@ -153,6 +183,10 @@ describe("validateDisplayName", () => {
       "J.Co",
       "Mom @ home",
       "Mom/Dad",
+      "Tel: Oma",
+      "Dad's file: house & taxes",
+      "Mom 3.5/5",
+      "Jan.1/2026",
     ];
     for (const name of names) {
       expect(validateDisplayName(name, 60)).toBeUndefined();
@@ -173,10 +207,69 @@ describe("validateDisplayName, names with nothing to see", () => {
   });
 });
 
+describe("planDetailsErrorMessage", () => {
+  it("explains a removed device instead of asking to try again", () => {
+    const removed = new Error("This device's key has been deactivated");
+    removed.name = "DeviceKeyRevokedError";
+    expect(planDetailsErrorMessage(removed, "Try again.")).toContain(
+      "removed from your account",
+    );
+  });
+
+  const fallback = "Please try again in a moment.";
+
+  it("asks for a second look when the API refused the details", () => {
+    expect(
+      planDetailsErrorMessage(new ApiClientError("Bad Request", 400), fallback),
+    ).toMatch(/wasn’t accepted/);
+  });
+
+  it("keeps the screen's own message for anything else", () => {
+    expect(
+      planDetailsErrorMessage(
+        new ApiClientError("Server error", 500),
+        fallback,
+      ),
+    ).toBe(fallback);
+    expect(planDetailsErrorMessage(new Error("offline"), fallback)).toBe(
+      fallback,
+    );
+  });
+});
+
 describe("tidyDisplayName", () => {
   it("trims and makes a run of spaces one space", () => {
     expect(tidyDisplayName("  Mary   Ann  ")).toBe("Mary Ann");
     expect(tidyDisplayName("   ")).toBe("");
+  });
+
+  it("removes characters nobody can see", () => {
+    expect(tidyDisplayName("Mo\u200Bm")).toBe("Mom"); // zero-width space
+    expect(tidyDisplayName("\u200ELinda\u200F")).toBe("Linda"); // bidi marks
+    expect(tidyDisplayName("Mom\u202Egnp.exe")).toBe("Momgnp.exe"); // override
+    expect(tidyDisplayName("Lin\u00ADda\u2060")).toBe("Linda"); // soft hyphen, word joiner
+    expect(tidyDisplayName("\uFEFFLinda")).toBe("Linda"); // byte order mark
+    expect(tidyDisplayName("Lin\u{E0041}da")).toBe("Linda"); // stray tag character
+    expect(tidyDisplayName("Linda\u2800\u3164")).toBe("Linda"); // blank symbols
+  });
+
+  it("turns a line break or tab into a space", () => {
+    expect(tidyDisplayName("Mary\nAnn")).toBe("Mary Ann");
+    expect(tidyDisplayName("Mary\r\n\tAnn\u2028Ray")).toBe("Mary Ann Ray");
+  });
+
+  it("keeps the joiners and flags names can have", () => {
+    const persian = "می\u200Cخواهم";
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    const scotland =
+      "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
+    expect(tidyDisplayName(persian)).toBe(persian);
+    expect(tidyDisplayName(`Mom ${family}`)).toBe(`Mom ${family}`);
+    expect(tidyDisplayName(`Gran ${scotland}`)).toBe(`Gran ${scotland}`);
+    // Tag characters that don't spell one of the three flags are removed
+    expect(
+      tidyDisplayName("\u{1F3F4}\u{E0065}\u{E0076}\u{E0069}\u{E006C}\u{E007F}"),
+    ).toBe("\u{1F3F4}");
   });
 });
 

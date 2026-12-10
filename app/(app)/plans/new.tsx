@@ -30,6 +30,7 @@ import { logger } from "@/lib/logger";
 import {
   EMPTY_PLAN_SUBJECT,
   isPlanSubjectValid,
+  planDetailsErrorMessage,
   toPlanSubjectInput,
   validatePlanSubject,
   type PlanSubjectValues,
@@ -112,8 +113,10 @@ export default function NewPlanScreen() {
       }
       logger.error("Couldn't add a plan for someone", error);
       setSubmitNotice({
-        message:
+        message: planDetailsErrorMessage(
+          error,
           "We couldn’t add this plan just now. Please try again in a moment.",
+        ),
         isError: true,
       });
     }
