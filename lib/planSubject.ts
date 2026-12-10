@@ -100,32 +100,82 @@ export function calledNamePlaceholder(
 }
 
 /**
+ * Name rules. They mirror the API's (src/plans/dto/create-plan.dto.ts in
+ * legacy-made-api), so a name the form accepts isn't refused on save. Keep
+ * the two in step.
+ */
+
+/**
+ * The flags of England, Scotland and Wales: the black flag emoji, a run of
+ * tag characters and the cancel tag. Tag characters are invisible, so they
+ * are allowed only in this shape.
+ */
+const FLAG_TAG_SEQUENCE = /\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}/gu;
+
+/**
  * Characters a name can't contain:
  * - control characters: line breaks, tabs, NUL, escape
  * - the line and paragraph separators
  * - format characters that hide or reorder text: zero-width space, bidi
- *   marks and overrides, word joiner, byte order mark
+ *   marks and overrides, word joiner, byte order mark, tag characters
+ *   outside a flag
+ * - letters and symbols that render as blank: the Hangul fillers and the
+ *   blank Braille pattern
  *
- * Allowed format characters, because real names and emoji need them: the
- * zero-width non-joiner and joiner (Persian and Indic names, joined emoji)
- * and the tag characters in the flags of England, Scotland and Wales.
+ * Allowed format characters: the zero-width non-joiner and joiner, which
+ * Persian and Indic names and joined emoji need.
  */
 const FORBIDDEN_NAME_CHARACTER =
-  /[\p{Cc}\u2028\u2029]|(?![\u200C\u200D\u{E0020}-\u{E007F}])\p{Cf}/u;
+  /[\p{Cc}\u2028\u2029\u115F\u1160\u3164\uFFA0\u2800]|(?![\u200C\u200D])\p{Cf}/u;
 
-/** The joiners allowed in names. Removed before looking for a link. */
-const ALLOWED_JOINERS = /[\u200C\u200D]/g;
+/** A name needs something to look at: a letter, number, symbol or mark. */
+const VISIBLE_CHARACTER = /[\p{L}\p{N}\p{S}\p{P}]/u;
+
+/** Invisible characters allowed in names. Removed before looking for a link. */
+const INVISIBLE_ALLOWED = /[\u200C\u200D\u{E0020}-\u{E007F}]/gu;
 
 /**
  * Signs of a link, in any letter case:
- * - a URL scheme: "://", or "http:", "https:", "mailto:", "ftp:"
+ * - a URL scheme: "://", or "http:", "mailto:", "tel:" and the like
  * - a host that starts with "www."
- * - a bare domain with a common ending: "example.com", "bit.ly/x"
+ * - an email address: "sam@example.org"
+ * - a host with a path: "example.dev/login"
+ * - a bare domain with a common ending: "example.com"
  *
- * "Awww." and "St. John" are not links.
+ * Not links: "Awww. Grandma", "St. John", "Dr.Coleman", "N.Comăneci" and
+ * "T.Ly" (endings that are also surnames are left out).
  */
-const LINK_MARKER =
-  /:\/\/|\b(?:https?|mailto|ftp):|\bwww\.|[\p{L}\p{N}]\.(?:com|net|org|io|co|ly|me|app|info|biz|xyz|link|site|online|top|ru|cn)\b/iu;
+const LINK_PARTS = [
+  /:\/\//,
+  /\b(?:https?|mailto|ftp|tel|sms|javascript|data|file):/,
+  /\bwww\./,
+  /[^\s@]@[^\s@]+\.[^\s@]/,
+  /[\p{L}\p{N}]\.[\p{L}\p{N}-]+\/\S/u,
+  /[\p{L}\p{N}]\.(?:com|net|org|info|biz|xyz|app|link|site|online|io|shop)(?!\p{L})/u,
+];
+const LINK_MARKER = new RegExp(
+  LINK_PARTS.map((part) => part.source).join("|"),
+  "iu",
+);
+
+/** True when a trimmed name contains a character names can't have. */
+function hasForbiddenNameCharacter(value: string): boolean {
+  return FORBIDDEN_NAME_CHARACTER.test(
+    value.replace(FLAG_TAG_SEQUENCE, "\u{1F3F4}"),
+  );
+}
+
+/**
+ * True when a name reads as a link. Checked on a plain form of the name:
+ * compatibility characters folded (a full-width period becomes ".") and the
+ * allowed invisible characters removed.
+ */
+function looksLikeLink(value: string): boolean {
+  return LINK_MARKER.test(
+    value.normalize("NFKC").replace(INVISIBLE_ALLOWED, ""),
+  );
+}
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
@@ -134,7 +184,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * visible text that isn't a link.
  *
  * @param value the typed text; blank passes (check "required" separately)
- * @param maxLength longest length allowed after trimming
+ * @param maxLength longest length allowed, counted the way the name is
+ *   stored: trimmed, with runs of spaces as one space
  * @returns a message to show under the field, or undefined when fine
  */
 export function validateDisplayName(
@@ -143,13 +194,17 @@ export function validateDisplayName(
 ): string | undefined {
   const trimmed = value.trim();
   if (!trimmed) return undefined;
-  if (trimmed.length > maxLength) {
-    return `Please keep this to ${maxLength} characters or fewer.`;
-  }
-  if (FORBIDDEN_NAME_CHARACTER.test(trimmed)) {
+  if (hasForbiddenNameCharacter(trimmed)) {
     return "This can’t include line breaks or hidden characters.";
   }
-  if (LINK_MARKER.test(trimmed.replace(ALLOWED_JOINERS, ""))) {
+  const stored = tidyDisplayName(trimmed);
+  if (stored.length > maxLength) {
+    return `Please keep this to ${maxLength} characters or fewer.`;
+  }
+  if (!VISIBLE_CHARACTER.test(stored)) {
+    return "This needs at least one letter, number or symbol.";
+  }
+  if (looksLikeLink(stored)) {
     return "This can’t include a web address.";
   }
   return undefined;

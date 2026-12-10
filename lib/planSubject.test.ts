@@ -107,6 +107,10 @@ describe("validateDisplayName", () => {
       "Mo\u2028m", // line separator
       "Mo\u2029m", // paragraph separator
       "Mo\u{E0001}m", // language tag
+      "Lin\u{E0041}da", // tag character outside a flag
+      "\u{1F3F4}\u{E0067}\u{E0062}", // flag with no closing tag
+      "\u3164", // Hangul filler, renders as blank
+      "Linda\u2800", // blank Braille pattern
       "Mo\nm",
       "Mo\tm",
     ];
@@ -126,6 +130,11 @@ describe("validateDisplayName", () => {
       // A joiner inside a link doesn't hide it
       "exam\u200Dple.com",
       "ww\u200Cw.example",
+      "evil.com1",
+      "evil\uFF0Ecom", // full-width period
+      "example.dev/login",
+      "sam@example.org",
+      "tel:+15550100",
     ];
     for (const name of links) {
       expect(validateDisplayName(name, 60)).toMatch(/web address/);
@@ -133,10 +142,34 @@ describe("validateDisplayName", () => {
   });
 
   it("allows names that only look like links", () => {
-    const names = ["Awww. Grandma", "J.R.R. Tolkien", "St. John", "Dr. Como"];
+    const names = [
+      "Awww. Grandma",
+      "J.R.R. Tolkien",
+      "St. John",
+      "Dr. Como",
+      "Dr.Coleman",
+      "N.Comăneci",
+      "T.Ly",
+      "J.Co",
+      "Mom @ home",
+      "Mom/Dad",
+    ];
     for (const name of names) {
       expect(validateDisplayName(name, 60)).toBeUndefined();
     }
+  });
+});
+
+describe("validateDisplayName, names with nothing to see", () => {
+  it("rejects a name made only of joiners or marks", () => {
+    for (const name of ["\u200D", "\u200C\u200C", "\uFE0F"]) {
+      expect(validateDisplayName(name, 60)).toMatch(/at least one letter/);
+    }
+    expect(validateDisplayName("♥", 60)).toBeUndefined();
+  });
+
+  it("counts length after runs of spaces are collapsed", () => {
+    expect(validateDisplayName(`A${" ".repeat(70)}B`, 40)).toBeUndefined();
   });
 });
 
