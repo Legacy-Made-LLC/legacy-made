@@ -212,6 +212,9 @@ describe("syncDeletedPlansToRecoveryDocument", () => {
       clearedPlanIds: [],
       failedPlanIds: [],
     });
+    // The copy was to be removed, not replaced, and was sent twice.
+    expect(keys.deleteDek).toHaveBeenCalledTimes(2);
+    expect(keys.rotateDek).not.toHaveBeenCalled();
     expect(logger.error).not.toHaveBeenCalled();
   });
 

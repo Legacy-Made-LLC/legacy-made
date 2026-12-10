@@ -3,6 +3,7 @@ import type { DeletedPlan, Plan } from "@/api/types";
 
 import {
   canStillBeRestored,
+  isOwnPlanInTheWay,
   describeDeleteConfirmation,
   describeDeleted,
   describeDeleteError,
@@ -225,6 +226,34 @@ describe("describeRestoreError", () => {
       message:
         "We couldn’t restore this plan just now. Please try again in a moment.",
     });
+  });
+});
+
+describe("isOwnPlanInTheWay", () => {
+  const deletedOwnPlan = makeDeletedPlan({ id: "old-own", planType: "self" });
+  const newOwnPlan = makePlan({ id: "new-own", planType: "self" });
+
+  it("is true for the person's own deleted plan while they have a newer one", () => {
+    expect(isOwnPlanInTheWay(deletedOwnPlan, newOwnPlan)).toBe(true);
+  });
+
+  it("is false when they have no plan of their own", () => {
+    expect(isOwnPlanInTheWay(deletedOwnPlan, null)).toBe(false);
+  });
+
+  it("is false for a plan they manage for someone else", () => {
+    const deletedManagedPlan = makeDeletedPlan({
+      id: "moms",
+      planType: "dependent",
+    });
+
+    expect(isOwnPlanInTheWay(deletedManagedPlan, newOwnPlan)).toBe(false);
+  });
+
+  it("is false while this device still lists the deleted plan as their own", () => {
+    const sameAsLive = makePlan({ id: "old-own", planType: "self" });
+
+    expect(isOwnPlanInTheWay(deletedOwnPlan, sameAsLive)).toBe(false);
   });
 });
 

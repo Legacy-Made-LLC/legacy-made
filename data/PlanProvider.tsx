@@ -137,8 +137,12 @@ interface PlanProviderProps {
 /**
  * Pick the owned plan to use: the remembered one if the user still owns it,
  * else their own plan, else the first plan they manage.
+ *
+ * @param ownedPlans the plans the user owns
+ * @param rememberedPlanId the plan last chosen on this device, if any
+ * @returns the plan, or null when the user owns none
  */
-function pickActiveOwnedPlan(
+export function pickActiveOwnedPlan(
   ownedPlans: Plan[],
   rememberedPlanId: string | undefined,
 ): Plan | null {

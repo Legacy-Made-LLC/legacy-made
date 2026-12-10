@@ -18,6 +18,7 @@ import { PlanAvatar } from "@/components/plans/PlanAvatar";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { colors, spacing, typography } from "@/constants/theme";
+import { usePlan } from "@/data/PlanProvider";
 import { useDeletedPlansQuery, useRestorePlanMutation } from "@/hooks/queries";
 import { usePlanLimit } from "@/hooks/usePlanLimit";
 import { logger } from "@/lib/logger";
@@ -27,6 +28,8 @@ import {
   describeRestoreDeadline,
   describeRestoreError,
   describeRestored,
+  isOwnPlanInTheWay,
+  OWN_PLAN_IN_THE_WAY_NOTE,
   RESTORE_NEEDS_ROOM_NOTE,
 } from "@/lib/planDeletion";
 import {
@@ -60,6 +63,7 @@ export function DeletedPlans() {
   const restoreMutation = useRestorePlanMutation();
   const restorePlan = restoreMutation.mutateAsync;
   const { canAdd, showLimit } = usePlanLimit();
+  const { selfPlan } = usePlan();
   const { user } = useUser();
 
   const [restoringPlanId, setRestoringPlanId] = useState<string | null>(null);
@@ -77,14 +81,32 @@ export function DeletedPlans() {
     if (isRestoringRef.current) return;
     setNotice(null);
 
+    // The person's own plan, while they have a newer one of their own.
+    // Said before the plan limit: making room wouldn't bring it back.
+    if (isOwnPlanInTheWay(plan, selfPlan)) {
+      setNotice({
+        planId: plan.id,
+        message: OWN_PLAN_IN_THE_WAY_NOTE,
+        isError: true,
+      });
+      return;
+    }
+
     // The paywall when upgrading would make room, otherwise a plain note
-    // under the plan. A refusal from the server brings its own numbers.
+    // under the plan.
+    // - Without a refusal, the Plans list already says the account's plans
+    //   are all in use, just above this section: only what to do is added.
+    // - A refusal from the server brings its own numbers, so its sentence
+    //   is shown in full.
     const showPlanLimit = (refusedWith?: unknown) =>
       showLimit(
         (note) =>
           setNotice({
             planId: plan.id,
-            message: `${note} ${RESTORE_NEEDS_ROOM_NOTE}`,
+            message:
+              refusedWith === undefined
+                ? RESTORE_NEEDS_ROOM_NOTE
+                : `${note} ${RESTORE_NEEDS_ROOM_NOTE}`,
             isError: false,
           }),
         { subjectName: getStewardSubjectName(plan) ?? undefined, refusedWith },

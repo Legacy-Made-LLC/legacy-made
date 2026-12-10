@@ -132,11 +132,7 @@ export function describeRestoreError(
   }
   if (error instanceof ApiClientError) {
     if (error.statusCode === 409) {
-      return {
-        kind: "message",
-        message:
-          "You’ve started a new plan of your own since this one was deleted. An account keeps one plan of its own, so this one can’t be restored while you have the new one.",
-      };
+      return { kind: "message", message: OWN_PLAN_IN_THE_WAY_NOTE };
     }
     if (error.statusCode === 404) {
       return {
@@ -161,6 +157,30 @@ export function describeRestoreError(
 /** What the Plans list says once a plan has been restored. */
 export function describeRestored(plan: Plan): string {
   return `${getOwnedPlanNameInSentence(plan, "start")} has been restored.`;
+}
+
+/**
+ * Why the person's own deleted plan can't be restored while they have a new
+ * plan of their own. The API answers 409; the app also says it without
+ * asking, when it can see the new plan.
+ */
+export const OWN_PLAN_IN_THE_WAY_NOTE =
+  "You’ve started a new plan of your own since this one was deleted. An account keeps one plan of its own, so this one can’t be restored while you have the new one.";
+
+/**
+ * Whether a deleted plan is the person's own and a newer plan of their own
+ * stands in the way of restoring it.
+ *
+ * @param plan the deleted plan
+ * @param selfPlan the person's own live plan, if they have one
+ */
+export function isOwnPlanInTheWay(
+  plan: DeletedPlan,
+  selfPlan: Plan | null,
+): boolean {
+  return (
+    plan.planType === "self" && selfPlan !== null && selfPlan.id !== plan.id
+  );
 }
 
 /**

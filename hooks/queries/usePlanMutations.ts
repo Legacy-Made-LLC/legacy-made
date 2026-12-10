@@ -17,7 +17,8 @@ import type {
   UpdatePlanRequest,
 } from "@/api/types";
 import { useOnboardingContext } from "@/data/OnboardingContext";
-import { usePlan } from "@/data/PlanProvider";
+import { pickActiveOwnedPlan, usePlan } from "@/data/PlanProvider";
+import { planEntitlementsQueryOptions } from "@/hooks/queries/useEntitlementsQuery";
 import {
   clearJustDeletedPlan,
   noteJustDeletedPlan,
@@ -262,17 +263,37 @@ function invalidateAfterPlanCountChange(
  * - When it was the plan in use, the app goes on with another of the user's
  *   plans (their own first), and the deleted one is forgotten as the plan
  *   in use, so restoring it later doesn't open it by itself.
+ * - That next plan's entitlements are loaded before the switch. While the
+ *   plan in use has none, the app shows a full-screen loader and starts
+ *   over at Home, away from the Plans list and its word about the delete.
  * - Not retried: each call can email the plan's trusted contacts.
  */
 export function useDeletePlanMutation() {
   const queryClient = useQueryClient();
-  const { plans } = useApi();
+  const { plans, entitlements } = useApi();
   const { userId } = useAuth();
-  const { forgetOwnedPlan } = usePlan();
+  const { forgetOwnedPlan, ownedPlans, activeOwnedPlanId } = usePlan();
 
   return useMutation({
     retry: false,
-    mutationFn: (planId: string): Promise<DeletedPlan> => plans.remove(planId),
+    mutationFn: async (planId: string): Promise<DeletedPlan> => {
+      const deletedPlan = await plans.remove(planId);
+      if (planId === activeOwnedPlanId) {
+        const nextPlan = pickActiveOwnedPlan(
+          ownedPlans.filter((plan) => plan.id !== planId),
+          undefined,
+        );
+        // Never rejects. If the load fails, the loader shows for a moment
+        // after the switch, as it does for any plan opened for the first
+        // time.
+        if (nextPlan) {
+          await queryClient.prefetchQuery(
+            planEntitlementsQueryOptions(nextPlan.id, entitlements),
+          );
+        }
+      }
+      return deletedPlan;
+    },
     onSuccess: (deletedPlan) => {
       forgetOwnedPlan(deletedPlan.id);
       // The Plans list says what happened, and where the way back is.

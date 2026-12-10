@@ -214,8 +214,11 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
     useCallback(() => {
       if (!justDeletedPlan) return undefined;
       const announcing = setTimeout(() => {
-        AccessibilityInfo.announceForAccessibility(
+        // Queued (iOS): said after whatever the screen reader is saying,
+        // not in place of it.
+        AccessibilityInfo.announceForAccessibilityWithOptions(
           describeDeleted(justDeletedPlan, new Date()),
+          { queue: true },
         );
       }, ANNOUNCE_AFTER_SCREEN_CHANGE_MS);
       return () => clearTimeout(announcing);
