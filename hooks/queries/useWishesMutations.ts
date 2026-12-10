@@ -19,6 +19,7 @@ import type {
 } from "@/api/types";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
 import { dekForSave } from "@/lib/crypto/saveKey";
+import { keepSaveInItsPlan } from "@/lib/savePlan";
 import {
   decryptIfEncrypted,
   encryptForCreate,
@@ -136,6 +137,8 @@ export function useCreateWish<T = Record<string, unknown>>(
       if (!planId || !taskKey) {
         throw new Error("Plan ID and task key are required");
       }
+      // A retry runs with the plan on screen by then; refuse it for another plan
+      keepSaveInItsPlan(data, planId);
 
       // Client-side quota check to provide immediate feedback
       if (!canCreate("wishes")) {

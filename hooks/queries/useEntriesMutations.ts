@@ -19,6 +19,7 @@ import type {
 } from "@/api/types";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
 import { dekForSave } from "@/lib/crypto/saveKey";
+import { keepSaveInItsPlan } from "@/lib/savePlan";
 import {
   encryptForCreate,
   encryptForUpdate,
@@ -140,6 +141,8 @@ export function useCreateEntry<T = Record<string, unknown>>(
       if (data.expectedPlanId && data.expectedPlanId !== planId) {
         throw new Error("Another plan was opened before the save ran");
       }
+      // A retry runs with the plan on screen by then; refuse it for another plan
+      keepSaveInItsPlan(data, planId);
 
       // Client-side quota check to provide immediate feedback
       if (!canCreate("entries")) {
