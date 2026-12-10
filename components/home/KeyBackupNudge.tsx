@@ -20,6 +20,11 @@ import { FullWindowOverlay } from "react-native-screens";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 
 interface KeyBackupNudgeProps {
+  /**
+   * The body when it names the open plan (an account with several plans);
+   * null or left out for the usual wording
+   */
+  body?: string | null;
   /** Called when the modal is dismissed (swipe or after navigating to backup) */
   onModalDismissed: () => void;
   /** Called when user taps "Maybe later" */
@@ -27,7 +32,7 @@ interface KeyBackupNudgeProps {
 }
 
 export const KeyBackupNudge = forwardRef<BottomSheetModal, KeyBackupNudgeProps>(
-  function KeyBackupNudge({ onModalDismissed, onSilence }, ref) {
+  function KeyBackupNudge({ body, onModalDismissed, onSilence }, ref) {
     const insets = useSafeAreaInsets();
     const router = useRouter();
 
@@ -106,8 +111,8 @@ export const KeyBackupNudge = forwardRef<BottomSheetModal, KeyBackupNudgeProps>(
           <Text style={styles.title}>Back Up Your Access</Text>
 
           <Text style={styles.body}>
-            Set up a recovery method so you can restore access to your
-            information if you lose your phone or switch devices.
+            {body ??
+              "Set up a recovery method so you can restore access to your information if you lose your phone or switch devices."}
           </Text>
 
           {/* Primary action */}

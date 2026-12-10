@@ -16,6 +16,7 @@ import { usePlan } from "@/data/PlanProvider";
 import { useShowTab } from "@/hooks/usePlanSwitching";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { describeEscrowRestore } from "@/lib/escrowPlans";
+import { logger } from "@/lib/logger";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack } from "expo-router";
 import React, { useCallback, useState } from "react";
@@ -28,6 +29,10 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+/** Shown when the restore brought nothing back. */
+const NO_SAVED_KEY_MESSAGE =
+  "We couldn\u2019t find a saved key for your account. You may not have turned on Legacy Made Recovery, or it may not be available yet.";
 
 export default function RecoverEscrowScreen() {
   const insets = useSafeAreaInsets();
@@ -47,6 +52,7 @@ export default function RecoverEscrowScreen() {
   const handleRecover = useCallback(async () => {
     setIsRecovering(true);
     setError(null);
+    setRestoredPlanIds(null);
 
     try {
       const result = await recoverFromEscrow();
@@ -54,11 +60,10 @@ export default function RecoverEscrowScreen() {
         await completeRecovery();
         setRestoredPlanIds(result.restoredPlanIds);
       } else {
-        setError(
-          "We couldn\u2019t find a saved key for your account. You may not have turned on Legacy Made Recovery, or it may not be available yet.",
-        );
+        setError(NO_SAVED_KEY_MESSAGE);
       }
     } catch (err) {
+      logger.error("E2EE: Restoring from escrow failed on the screen", err);
       setError(
         err instanceof Error
           ? err.message
@@ -74,6 +79,10 @@ export default function RecoverEscrowScreen() {
   const restoreSummary = restoredPlanIds
     ? describeEscrowRestore(ownedPlans, restoredPlanIds)
     : null;
+  // A restore that brought back none of the plans listed here didn't work,
+  // so the screen stays on the form and says so.
+  const shownError =
+    error ?? (restoredPlanIds && !restoreSummary ? NO_SAVED_KEY_MESSAGE : null);
 
   return (
     <>
@@ -132,10 +141,10 @@ export default function RecoverEscrowScreen() {
               </Text>
             </View>
 
-            {error && (
+            {shownError && (
               <View style={styles.errorCard}>
                 <Ionicons name="alert-circle" size={16} color={colors.error} />
-                <Text style={styles.errorText}>{error}</Text>
+                <Text style={styles.errorText}>{shownError}</Text>
               </View>
             )}
 

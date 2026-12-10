@@ -1,3 +1,9 @@
+import {
+  environmentManager,
+  MutationObserver,
+  QueryClient,
+} from "@tanstack/react-query";
+
 import type { Plan } from "@/api/types";
 import type {
   EscrowBackupStatus,
@@ -5,16 +11,21 @@ import type {
   RecoveryDocumentStatus,
 } from "@/lib/crypto/types";
 
+import { mutationKeys } from "@/lib/queryKeys";
+
 import {
   applyEscrowChange,
   buildEscrowStatus,
+  clearPlanEscrowFailures,
+  describeBackupNudge,
   describeEscrowCoverage,
   describeEscrowRestore,
   getEscrowPlanStatuses,
   getTurnOnAvailability,
-  isEveryPlanBackedUp,
+  isPlanBackedUp,
   newPlanStartsWithEscrow,
   type PlanEscrowChange,
+  selectPlanEscrowChange,
   summarizePlanEscrowChanges,
 } from "./escrowPlans";
 
@@ -277,6 +288,7 @@ describe("summarizePlanEscrowChanges", () => {
     expect(summarizePlanEscrowChanges([], false)).toEqual({
       isPending: false,
       failedChange: null,
+      hasOutdatedFailure: false,
     });
   });
 
@@ -285,35 +297,55 @@ describe("summarizePlanEscrowChanges", () => {
     // mounted after the tap (or on another screen) sees it too.
     expect(
       summarizePlanEscrowChanges([change("pending", true, 100)], false),
-    ).toEqual({ isPending: true, failedChange: null });
+    ).toEqual({
+      isPending: true,
+      failedChange: null,
+      hasOutdatedFailure: false,
+    });
   });
 
   it("keeps waiting for a turn-off that is paused while offline", () => {
     // A paused change is still "pending" in the cache.
     expect(
       summarizePlanEscrowChanges([change("pending", false, 100)], true),
-    ).toEqual({ isPending: true, failedChange: null });
+    ).toEqual({
+      isPending: true,
+      failedChange: null,
+      hasOutdatedFailure: false,
+    });
   });
 
   it("reports a turn-on that failed while the plan is still off", () => {
     expect(
       summarizePlanEscrowChanges([change("error", true, 100)], false),
-    ).toEqual({ isPending: false, failedChange: "on" });
+    ).toEqual({
+      isPending: false,
+      failedChange: "on",
+      hasOutdatedFailure: false,
+    });
   });
 
   it("reports a turn-off that failed while the plan is still on", () => {
     expect(
       summarizePlanEscrowChanges([change("error", false, 100)], true),
-    ).toEqual({ isPending: false, failedChange: "off" });
+    ).toEqual({
+      isPending: false,
+      failedChange: "off",
+      hasOutdatedFailure: false,
+    });
   });
 
-  it("drops the failure once the plan is on after all", () => {
+  it("drops the failure once the plan is on after all, and flags it to be cleared", () => {
     // The failed request had reached the server, or the plan was turned on
     // from another device: the row must not read on and "couldn't be turned
     // on" at once.
     expect(
       summarizePlanEscrowChanges([change("error", true, 100)], true),
-    ).toEqual({ isPending: false, failedChange: null });
+    ).toEqual({
+      isPending: false,
+      failedChange: null,
+      hasOutdatedFailure: true,
+    });
   });
 
   it("drops a failure from one screen after the change worked from another", () => {
@@ -325,14 +357,22 @@ describe("summarizePlanEscrowChanges", () => {
         [failedOnPlanPage, workedOnSettingsScreen],
         true,
       ),
-    ).toEqual({ isPending: false, failedChange: null });
+    ).toEqual({
+      isPending: false,
+      failedChange: null,
+      hasOutdatedFailure: false,
+    });
     // Also before the refreshed status has arrived.
     expect(
       summarizePlanEscrowChanges(
         [failedOnPlanPage, workedOnSettingsScreen],
         false,
       ),
-    ).toEqual({ isPending: false, failedChange: null });
+    ).toEqual({
+      isPending: false,
+      failedChange: null,
+      hasOutdatedFailure: false,
+    });
   });
 
   it("hides an old failure while a new try is on its way", () => {
@@ -341,7 +381,11 @@ describe("summarizePlanEscrowChanges", () => {
         [change("error", true, 100), change("pending", true, 200)],
         false,
       ),
-    ).toEqual({ isPending: true, failedChange: null });
+    ).toEqual({
+      isPending: true,
+      failedChange: null,
+      hasOutdatedFailure: false,
+    });
   });
 
   it("reports the newest change, whatever order the list is in", () => {
@@ -350,7 +394,11 @@ describe("summarizePlanEscrowChanges", () => {
         [change("error", true, 200), change("success", false, 100)],
         false,
       ),
-    ).toEqual({ isPending: false, failedChange: "on" });
+    ).toEqual({
+      isPending: false,
+      failedChange: "on",
+      hasOutdatedFailure: false,
+    });
   });
 
   it("ignores a change that hasn't started", () => {
@@ -359,11 +407,15 @@ describe("summarizePlanEscrowChanges", () => {
         [{ status: "idle", turnOn: undefined, submittedAt: 0 }],
         false,
       ),
-    ).toEqual({ isPending: false, failedChange: null });
+    ).toEqual({
+      isPending: false,
+      failedChange: null,
+      hasOutdatedFailure: false,
+    });
   });
 });
 
-describe("isEveryPlanBackedUp", () => {
+describe("isPlanBackedUp", () => {
   const NO_DOCUMENT: RecoveryDocumentStatus = {
     configured: false,
     createdAt: null,
@@ -402,70 +454,94 @@ describe("isEveryPlanBackedUp", () => {
     recoveryPhrase,
   });
 
-  it("is false when recovery is on for Mom's plan only and there is no document", () => {
-    expect(
-      isEveryPlanBackedUp(status({ own: false, mom: true }, NO_DOCUMENT)),
-    ).toBe(false);
+  it("asks about the open plan alone when recovery is on for one plan only", () => {
+    const momOnly = status({ own: false, mom: true }, NO_DOCUMENT);
+
+    expect(isPlanBackedUp(momOnly, "mom")).toBe(true);
+    expect(isPlanBackedUp(momOnly, "own")).toBe(false);
   });
 
-  it("is false when nothing is set up", () => {
-    expect(
-      isEveryPlanBackedUp(status({ own: false, mom: false }, NO_DOCUMENT)),
-    ).toBe(false);
+  it("is false for each plan when nothing is set up", () => {
+    const nothing = status({ own: false, mom: false }, NO_DOCUMENT);
+
+    expect(isPlanBackedUp(nothing, "own")).toBe(false);
+    expect(isPlanBackedUp(nothing, "mom")).toBe(false);
   });
 
-  it("is true when recovery is on for every plan", () => {
-    expect(
-      isEveryPlanBackedUp(status({ own: true, mom: true }, NO_DOCUMENT)),
-    ).toBe(true);
+  it("is true for a plan the recovery document opens", () => {
+    const documentOnly = status(
+      { own: false, mom: false },
+      documentWithout([]),
+    );
+
+    expect(isPlanBackedUp(documentOnly, "own")).toBe(true);
+    expect(isPlanBackedUp(documentOnly, "mom")).toBe(true);
   });
 
-  it("is true when the document opens every plan", () => {
-    expect(
-      isEveryPlanBackedUp(
-        status({ own: false, mom: false }, documentWithout([])),
-      ),
-    ).toBe(true);
+  it("is false for a plan the document was made before", () => {
+    const beforeMom = status(
+      { own: false, mom: false },
+      documentWithout(["mom"]),
+    );
+
+    expect(isPlanBackedUp(beforeMom, "own")).toBe(true);
+    expect(isPlanBackedUp(beforeMom, "mom")).toBe(false);
   });
 
-  it("is true when each plan is covered one way or the other", () => {
-    expect(
-      isEveryPlanBackedUp(
-        status({ own: false, mom: true }, documentWithout(["mom"])),
-      ),
-    ).toBe(true);
+  it("is true when the plan is covered one way or the other", () => {
+    const either = status({ own: false, mom: true }, documentWithout(["mom"]));
+
+    expect(isPlanBackedUp(either, "own")).toBe(true);
+    expect(isPlanBackedUp(either, "mom")).toBe(true);
   });
 
-  it("is false when a plan is left out of both", () => {
+  it("doesn't know about a plan the status doesn't list yet", () => {
+    // The status was read before the plan existed: nothing is suggested
+    // until the next one arrives.
     expect(
-      isEveryPlanBackedUp(
-        status({ own: true, mom: false }, documentWithout(["mom"])),
-      ),
-    ).toBe(false);
+      isPlanBackedUp(status({ own: true, mom: true }, NO_DOCUMENT), "sam"),
+    ).toBeUndefined();
+  });
+});
+
+/** An owned plan; the user's own unless told otherwise. */
+const plan = (overrides: Partial<Plan>): Plan => ({
+  id: "own",
+  userId: "user-1",
+  name: "My Legacy Plan",
+  nickname: null,
+  planType: "self",
+  forName: null,
+  forLastName: null,
+  forCalledName: null,
+  forRelationship: null,
+  forEmail: null,
+  e2eeEnabled: true,
+  createdAt: DEC_1,
+  updatedAt: DEC_1,
+  ...overrides,
+});
+const own = plan({ id: "own" });
+const mom = plan({ id: "mom", planType: "dependent", forName: "Mom" });
+const pat = plan({ id: "pat", planType: "dependent", forName: "Pat" });
+
+describe("describeBackupNudge", () => {
+  it("names the open plan in the backup suggestion when there are several", () => {
+    expect(describeBackupNudge(own, 2)).toBe(
+      "Set up a recovery method for your plan so you can restore access to it if you lose your phone or switch devices.",
+    );
+    expect(describeBackupNudge(mom, 2)).toBe(
+      "Set up a recovery method for Mom’s plan so you can restore access to it if you lose your phone or switch devices.",
+    );
+  });
+
+  it("keeps the usual backup suggestion for an account with one plan", () => {
+    expect(describeBackupNudge(own, 1)).toBeNull();
+    expect(describeBackupNudge(mom, 1)).toBeNull();
   });
 });
 
 describe("describeEscrowRestore", () => {
-  const plan = (overrides: Partial<Plan>): Plan => ({
-    id: "own",
-    userId: "user-1",
-    name: "My Legacy Plan",
-    nickname: null,
-    planType: "self",
-    forName: null,
-    forLastName: null,
-    forCalledName: null,
-    forRelationship: null,
-    forEmail: null,
-    e2eeEnabled: true,
-    createdAt: DEC_1,
-    updatedAt: DEC_1,
-    ...overrides,
-  });
-  const own = plan({ id: "own" });
-  const mom = plan({ id: "mom", planType: "dependent", forName: "Mom" });
-  const pat = plan({ id: "pat", planType: "dependent", forName: "Pat" });
-
   it("reads as it always has for an account with one plan", () => {
     expect(describeEscrowRestore([own], ["own"])).toEqual({
       title: "You’re all set",
@@ -490,7 +566,7 @@ describe("describeEscrowRestore", () => {
       restored:
         "Mom’s plan has been restored. It’s unlocked and ready on this device.",
       notRestored:
-        "Your plan wasn’t restored this time. If it’s locked when you open it, you can try again or restore it another way.",
+        "Your plan wasn’t restored this time. If it’s locked when you open it, you’ll be shown the ways to restore it.",
     });
   });
 
@@ -503,7 +579,7 @@ describe("describeEscrowRestore", () => {
         restored:
           "Your plan and Pat’s plan have been restored. They’re unlocked and ready on this device.",
         notRestored:
-          "Mom’s plan and Sam’s plan weren’t restored this time. If one is locked when you open it, you can try again or restore it another way.",
+          "Mom’s plan and Sam’s plan weren’t restored this time. If one is locked when you open it, you’ll be shown the ways to restore it.",
       },
     );
   });
@@ -511,8 +587,193 @@ describe("describeEscrowRestore", () => {
   it("uses a plan's nickname", () => {
     const named = plan({ id: "own", nickname: "Family binder" });
 
-    expect(describeEscrowRestore([named, mom], ["own"]).restored).toBe(
+    expect(describeEscrowRestore([named, mom], ["own"])?.restored).toBe(
       "Family binder has been restored. It’s unlocked and ready on this device.",
     );
+  });
+
+  it("doesn't say all set when the one plan isn't among the restored", () => {
+    expect(describeEscrowRestore([own], ["someone-else"])).toBeNull();
+    expect(describeEscrowRestore([own], [])).toBeNull();
+  });
+
+  it("doesn't say plans were restored when none of the owned ones were", () => {
+    expect(describeEscrowRestore([own, mom], ["someone-else"])).toBeNull();
+    expect(describeEscrowRestore([own, mom], [])).toBeNull();
+    expect(describeEscrowRestore([], ["own"])).toBeNull();
+  });
+});
+
+/**
+ * The switch's reading of the real mutation cache, without React:
+ * - a row is a MutationObserver (what useMutation creates) that stays
+ *   subscribed while the row is mounted, with the success step of
+ *   useSetPlanEscrowMutation
+ * - `read` is what usePlanEscrowSwitch does on each render: sum up the
+ *   plan's cached changes, then clear a failure the setting has caught up
+ *   with
+ */
+describe("a failed change is cleared from the cache, not hidden", () => {
+  const PLAN_ID = "mom";
+  const OTHER_PLAN_ID = "sam";
+  /** How long the cache keeps an ended change nobody holds (the default). */
+  const CACHE_TIME_MS = 5 * 60 * 1000;
+
+  // React Native runs query-core as a client; so must this test, or ended
+  // changes would never be dropped from the cache.
+  beforeAll(() => environmentManager.setIsServer(() => false));
+  beforeEach(() => jest.useFakeTimers({ now: 1_000_000 }));
+  afterEach(() => jest.useRealTimers());
+
+  /** Mount a row for a plan. `server.fails` decides how its changes end. */
+  function mountRow(
+    client: QueryClient,
+    server: { fails: boolean },
+    planId = PLAN_ID,
+  ) {
+    const observer = new MutationObserver<string, Error, { turnOn: boolean }>(
+      client,
+      {
+        mutationKey: mutationKeys.crypto.planEscrow(planId),
+        mutationFn: async () => {
+          if (server.fails) throw new Error("network");
+          return "changed";
+        },
+        onSuccess: () =>
+          clearPlanEscrowFailures(client.getMutationCache(), planId),
+        retry: false,
+      },
+    );
+    const unmount = observer.subscribe(() => {});
+    return {
+      /** Flip the switch and wait for the change to end. */
+      flip: (turnOn: boolean) => observer.mutate({ turnOn }).catch(() => {}),
+      unmount,
+    };
+  }
+
+  /** What a mounted row for the plan shows, given the server's setting. */
+  function read(client: QueryClient, isOn: boolean, planId = PLAN_ID) {
+    const cache = client.getMutationCache();
+    const summary = summarizePlanEscrowChanges(
+      cache
+        .findAll({
+          mutationKey: mutationKeys.crypto.planEscrow(planId),
+          exact: true,
+        })
+        .map(selectPlanEscrowChange),
+      isOn,
+    );
+    if (summary.hasOutdatedFailure) clearPlanEscrowFailures(cache, planId);
+    return summary.failedChange;
+  }
+
+  it("doesn't bring a failure back after the change later worked from another row", async () => {
+    const client = new QueryClient();
+    const server = { fails: true };
+    // The recovery screen stays mounted under the plan's page.
+    const rowUnderneath = mountRow(client, server);
+    const rowOnTop = mountRow(client, server);
+
+    // 1. Turning on from the screen underneath fails.
+    await rowUnderneath.flip(true);
+    expect(read(client, false)).toBe("on");
+
+    // 2. Trying again from the plan's page works, and so does turning it
+    //    off again there.
+    jest.advanceTimersByTime(10_000);
+    server.fails = false;
+    await rowOnTop.flip(true);
+    expect(read(client, true)).toBeNull();
+    jest.advanceTimersByTime(10_000);
+    await rowOnTop.flip(false);
+    expect(read(client, false)).toBeNull();
+
+    // 3. The plan's page closes and the cache drops its two changes. The
+    //    old failure is gone too, so nothing comes back.
+    rowOnTop.unmount();
+    jest.advanceTimersByTime(CACHE_TIME_MS + 1000);
+    expect(read(client, false)).toBeNull();
+
+    rowUnderneath.unmount();
+  });
+
+  it("doesn't bring a failure back after the setting was changed somewhere else", async () => {
+    const client = new QueryClient();
+    const row = mountRow(client, { fails: true });
+
+    // 1. Turning on fails here.
+    await row.flip(true);
+    expect(read(client, false)).toBe("on");
+
+    // 2. Another device turns it on: the failure no longer applies.
+    expect(read(client, true)).toBeNull();
+
+    // 3. That device turns it off again: the old note stays away.
+    expect(read(client, false)).toBeNull();
+
+    row.unmount();
+  });
+
+  it("keeps a failure that still applies, on every row for the plan", async () => {
+    const client = new QueryClient();
+    const server = { fails: true };
+    const row = mountRow(client, server);
+
+    await row.flip(true);
+
+    // Read twice: reading clears nothing while the plan is still off.
+    expect(read(client, false)).toBe("on");
+    expect(read(client, false)).toBe("on");
+
+    row.unmount();
+  });
+
+  it("lets the row that held a cleared failure make its next change", async () => {
+    const client = new QueryClient();
+    const server = { fails: true };
+    const row = mountRow(client, server);
+
+    // 1. A failure is cleared while its row still holds it.
+    await row.flip(true);
+    expect(read(client, true)).toBeNull();
+    expect(client.getMutationCache().getAll()).toHaveLength(0);
+
+    // 2. The row's next change fails and is reported as usual.
+    jest.advanceTimersByTime(10_000);
+    await row.flip(false);
+    expect(read(client, true)).toBe("off");
+
+    // 3. Unmounting and waiting leaves nothing behind.
+    row.unmount();
+    jest.advanceTimersByTime(CACHE_TIME_MS + 1000);
+    expect(client.getMutationCache().getAll()).toHaveLength(0);
+  });
+
+  it("leaves another plan's failure, and changes that didn't fail, alone", async () => {
+    const client = new QueryClient();
+    const failing = { fails: true };
+    const working = { fails: false };
+    const momRow = mountRow(client, failing);
+    const samRow = mountRow(client, failing, OTHER_PLAN_ID);
+    const momRowThatWorks = mountRow(client, working);
+
+    await momRow.flip(true);
+    await samRow.flip(true);
+    await momRowThatWorks.flip(true);
+
+    // Mom's failure went when her change worked; the change that worked
+    // and Sam's failure are still there.
+    const cache = client.getMutationCache();
+    expect(
+      cache
+        .findAll({ mutationKey: mutationKeys.crypto.planEscrow(PLAN_ID) })
+        .map((mutation) => mutation.state.status),
+    ).toEqual(["success"]);
+    expect(read(client, false, OTHER_PLAN_ID)).toBe("on");
+
+    momRow.unmount();
+    samRow.unmount();
+    momRowThatWorks.unmount();
   });
 });

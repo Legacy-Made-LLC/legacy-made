@@ -11,13 +11,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useApi } from "@/api";
-import { ApiClientError } from "@/api/errors";
 import { base64ToUint8, uint8ToBase64 } from "@/lib/crypto/aes";
 import { exportDEK, getKeyVersion } from "@/lib/crypto/keys";
 import {
   type BackupPlansInput,
   coverPlans,
-  escrowPlanKeys,
   setPlanEscrow,
   type SetPlanEscrowInput,
   type SetPlanEscrowResult,
@@ -28,7 +26,7 @@ import {
   RECOVERY_DOCUMENT_PBKDF2_ITERATIONS,
   RECOVERY_DOCUMENT_PBKDF2_SALT,
 } from "@/lib/crypto/types";
-import { applyEscrowChange } from "@/lib/escrowPlans";
+import { applyEscrowChange, clearPlanEscrowFailures } from "@/lib/escrowPlans";
 import { logger } from "@/lib/logger";
 import { mutationKeys, queryKeys } from "@/lib/queryKeys";
 import { entropyToMnemonic } from "@scure/bip39";
@@ -214,70 +212,6 @@ export function useDisableRecoveryDocumentMutation() {
 // Escrow mutations
 // ============================================================================
 
-/**
- * Enable KMS escrow for the plans given.
- * Used by the one-plan layout of the Legacy Made recovery screen; a plan's
- * own switch uses useSetPlanEscrowMutation.
- */
-export function useEnableEscrowMutation() {
-  const queryClient = useQueryClient();
-  const { keys, entries, wishes, messages } = useApi();
-
-  return useMutation({
-    mutationFn: (input: BackupPlansInput) =>
-      escrowPlanKeys(input, keys, { entries, wishes, messages }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.backupStatusAll(),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.recoveryEvents(),
-      });
-    },
-    onError: (err) => {
-      logger.error("E2EE: Failed to enable escrow recovery", err);
-    },
-  });
-}
-
-/**
- * Revoke KMS escrow for the plans given.
- * Server deletes each plan's escrowed DEK.
- */
-export function useRevokeEscrowMutation() {
-  const queryClient = useQueryClient();
-  const { keys } = useApi();
-
-  return useMutation({
-    mutationFn: async ({ planIds }: { planIds: string[] }) => {
-      // Not best-effort: a plan left in escrow must surface as an error.
-      for (const planId of planIds) {
-        try {
-          await keys.revokeEscrow(planId);
-        } catch (error) {
-          // 404: this plan has no escrow copy (e.g. added after escrow was
-          // turned on), so there is nothing to revoke.
-          const nothingToRevoke =
-            error instanceof ApiClientError && error.statusCode === 404;
-          if (!nothingToRevoke) throw error;
-        }
-      }
-    },
-    // Some plans may have been revoked before a failure, so refresh either way.
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.backupStatusAll(),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.crypto.recoveryEvents(),
-      });
-    },
-    onError: (err) => {
-      logger.error("E2EE: Failed to revoke escrow recovery", err);
-    },
-  });
-}
-
 /** What a plan's switch passes when it is flipped. */
 export type SetPlanEscrowChange = Omit<SetPlanEscrowInput, "planId">;
 
@@ -293,6 +227,8 @@ export type SetPlanEscrowChange = Omit<SetPlanEscrowInput, "planId">;
  *   from there (see usePlanEscrowSwitch) and not from this hook's own
  *   `isPending` / `error`, which only the component that started the change
  *   would see: a change paused while offline outlives that component.
+ * - A change that ends without failing clears the plan's earlier failures
+ *   from that cache, so an old failure can't be reported again later.
  *
  * @param planId a plan the user owns
  */
@@ -309,6 +245,9 @@ export function useSetPlanEscrowMutation(planId: string) {
         messages,
       }),
     onSuccess: (result, { turnOn, userId }) => {
+      // An earlier failure for the plan is over: this change got an answer.
+      clearPlanEscrowFailures(queryClient.getMutationCache(), planId);
+
       if (result === "key_not_on_device") {
         // Every row for the plan now knows its key isn't here, without
         // waiting for the key check to run again.

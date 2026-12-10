@@ -5,6 +5,10 @@
  * - not_dismissed: modal shows when threshold met
  * - modal_shown: guidance card shows on home screen
  * - silenced: nothing shows (re-nudge after RE_NUDGE_DELTA more entries)
+ *
+ * The nudge is about the plan that is open: does this plan have a way back?
+ * Its state is kept per plan, so a plan left without a backup on purpose is
+ * brought up once on that plan and never on the person's other plans.
  */
 
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
@@ -13,7 +17,7 @@ import { useCallback } from "react";
 
 import { useKeyValue, useUserStorageValue } from "@/contexts/KeyValueContext";
 import { usePlan } from "@/data/PlanProvider";
-import { isEveryPlanBackedUp } from "@/lib/escrowPlans";
+import { describeBackupNudge, isPlanBackedUp } from "@/lib/escrowPlans";
 import { useQuery } from "@tanstack/react-query";
 import { getHasEncryptionKeysQueryOptions } from "./queries/useCryptoQueries";
 import { useEntryCountsQuery } from "./queries/useEntriesQuery";
@@ -41,6 +45,12 @@ export interface UseKeyBackupNudgeReturn {
   showModal: boolean;
   /** Whether to show the guidance card on the home screen */
   showGuidanceCard: boolean;
+  /**
+   * What the nudge says when the account owns several plans: a sentence
+   * naming the open plan. Null for an account with one plan, where the
+   * modal and the card keep their own wording.
+   */
+  body: string | null;
   /** Called when the modal is dismissed (swipe away or action button tap) */
   onModalDismissed: () => void;
   /** Called when user taps "Maybe later" (modal) or "Not now" (guidance card) */
@@ -53,7 +63,7 @@ export function useKeyBackupNudge(): UseKeyBackupNudgeReturn {
   const crypto = useOptionalCrypto();
   const { userId } = useAuth();
   const { userStorage } = useKeyValue();
-  const { planId, isViewingSharedPlan } = usePlan();
+  const { plan, planId, ownedPlans, isViewingSharedPlan } = usePlan();
   const { data: entryCounts } = useEntryCountsQuery();
 
   const hasEncryptionKeysQueryOptions =
@@ -93,15 +103,15 @@ export function useKeyBackupNudge(): UseKeyBackupNudgeReturn {
     ? Object.values(entryCounts).reduce((sum, count) => sum + count, 0)
     : 0;
 
-  // Check if backup is already configured.
-  // - If backup status hasn't loaded yet (e.g. network error), treat as
-  //   unknown so we don't falsely nudge the user.
-  // - Backed up means every plan the account owns: Legacy Made recovery on
-  //   for one plan leaves the others without a way back.
+  // Check if the open plan already has a backup.
+  // - If backup status hasn't loaded yet (e.g. network error), or doesn't
+  //   list the plan yet, treat as unknown so we don't falsely nudge the user.
+  // - Backed up means this plan: Legacy Made recovery is on for it, or the
+  //   recovery document opens it. The person's other plans don't count
+  //   either way; each is asked about when it is the open one.
   const backupStatusLoaded = !!crypto?.isReady && !!crypto?.backupStatusLoaded;
-  const hasBackup: boolean | undefined = crypto
-    ? isEveryPlanBackedUp(crypto.backupStatus)
-    : undefined;
+  const hasBackup: boolean | undefined =
+    crypto && planId ? isPlanBackedUp(crypto.backupStatus, planId) : undefined;
 
   const nudgeThresholdMet = totalEntries >= NUDGE_THRESHOLD;
 
@@ -110,7 +120,7 @@ export function useKeyBackupNudge(): UseKeyBackupNudgeReturn {
       isViewingSharedPlan ||
       !hasEncryptionKeys ||
       !backupStatusLoaded ||
-      hasBackup
+      hasBackup !== false
     )
       return false;
 
@@ -135,13 +145,19 @@ export function useKeyBackupNudge(): UseKeyBackupNudgeReturn {
     userStorage.set(resolveSilencedAtCountKey, String(totalEntries));
   }, [userStorage, setNudgeState, resolveSilencedAtCountKey, totalEntries]);
 
-  // Never show on shared plans — backup keys are only relevant to the plan owner
+  // Never show on shared plans — backup keys are only relevant to the plan owner.
+  // (Older behavior, left as it is: once silenced, neither of these can be
+  // true, so the re-nudge branch above shows nothing.)
   const showModal = showNudge && nudgeState === "not_dismissed";
   const showGuidanceCard = showNudge && nudgeState === "modal_shown";
 
   return {
     showModal,
     showGuidanceCard,
+    body:
+      plan && !isViewingSharedPlan
+        ? describeBackupNudge(plan, ownedPlans.length)
+        : null,
     onModalDismissed,
     onSilence,
     isLoading: hasEncryptionKeysLoading,

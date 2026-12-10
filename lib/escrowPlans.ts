@@ -6,8 +6,11 @@
  * - Off: it holds none. That is the owner's choice, so nothing here treats
  *   a plan with the switch off as a gap.
  *
- * Only pure functions live here, so the rules can be tested without the app.
+ * Only plain functions live here (no React, no server calls), so the rules
+ * can be tested without the app.
  */
+
+import type { MutationCache } from "@tanstack/react-query";
 
 import type { DekRecord } from "@/api/keys";
 import type { Plan } from "@/api/types";
@@ -17,6 +20,7 @@ import type {
   KeyBackupStatus,
 } from "@/lib/crypto/types";
 import { formatNameList, getOwnedPlanNameInSentence } from "@/lib/planDisplay";
+import { mutationKeys } from "@/lib/queryKeys";
 
 /** The parts of a stored key copy these rules read. */
 type KeyCopy = Pick<DekRecord, "planId" | "dekType" | "createdAt">;
@@ -192,12 +196,42 @@ export interface PlanEscrowChange {
   submittedAt: number;
 }
 
+/**
+ * The parts of a cached change the row reads (see PlanEscrowChange).
+ *
+ * @param mutation a mutation the cache holds for a plan's switch. The cache
+ *   doesn't type what a mutation was called with, so it is checked here.
+ */
+export function selectPlanEscrowChange(mutation: {
+  state: {
+    status: PlanEscrowChange["status"];
+    variables?: unknown;
+    submittedAt: number;
+  };
+}): PlanEscrowChange {
+  const { status, variables, submittedAt } = mutation.state;
+  const turnOn =
+    typeof variables === "object" &&
+    variables !== null &&
+    "turnOn" in variables &&
+    typeof variables.turnOn === "boolean"
+      ? variables.turnOn
+      : undefined;
+  return { status, turnOn, submittedAt };
+}
+
 /** What a plan's row shows about the changes made to its switch. */
 export interface PlanEscrowChangeSummary {
   /** True while a change for the plan is on its way to the server */
   isPending: boolean;
   /** The change to report as failed ("on" or "off"), or null */
   failedChange: "on" | "off" | null;
+  /**
+   * True when the newest failure no longer applies, because the plan has
+   * the setting it asked for. The row then clears the plan's failures (see
+   * clearPlanEscrowFailures) so the note can't come back later.
+   */
+  hasOutdatedFailure: boolean;
 }
 
 /**
@@ -209,10 +243,11 @@ export interface PlanEscrowChangeSummary {
  *   not while another is on its way.
  * - A failure isn't reported when the plan already has the setting that was
  *   asked for: the request reached the server after all, or the change was
- *   made again somewhere else.
+ *   made again somewhere else. It is flagged as outdated instead, to be
+ *   cleared.
  *
  * @param changes every change the cache holds for the plan, in any order
- * @param isOn the plan's current setting
+ * @param isOn the plan's current setting, as the server last reported it
  */
 export function summarizePlanEscrowChanges(
   changes: readonly PlanEscrowChange[],
@@ -220,7 +255,7 @@ export function summarizePlanEscrowChanges(
 ): PlanEscrowChangeSummary {
   // 1. A change is on its way: wait for it.
   if (changes.some((change) => change.status === "pending")) {
-    return { isPending: true, failedChange: null };
+    return { isPending: true, failedChange: null, hasOutdatedFailure: false };
   }
 
   // 2. The newest change that has ended.
@@ -232,36 +267,94 @@ export function summarizePlanEscrowChanges(
     }
   }
 
-  // 3. Report it when it failed and the plan still isn't as asked.
-  const failed =
-    newest?.status === "error" &&
-    newest.turnOn !== undefined &&
-    newest.turnOn !== isOn;
+  // 3. Report it when it failed and the plan still isn't as asked. When the
+  //    plan is as asked, the failure is outdated.
+  if (newest?.status !== "error" || newest.turnOn === undefined) {
+    return { isPending: false, failedChange: null, hasOutdatedFailure: false };
+  }
+  const isAsAsked = newest.turnOn === isOn;
   return {
     isPending: false,
-    failedChange: failed ? (newest?.turnOn ? "on" : "off") : null,
+    failedChange: isAsAsked ? null : newest.turnOn ? "on" : "off",
+    hasOutdatedFailure: isAsAsked,
   };
 }
 
 /**
- * Whether every plan the account owns has a way back: Legacy Made recovery
- * is on for it, or the recovery document opens it.
+ * Forget the failed changes the cache holds for a plan's switch.
  *
- * Used to decide whether to suggest setting up a backup. One plan with
- * recovery on doesn't cover the others.
+ * A failure is cleared, not only hidden, once it no longer applies:
+ * - a newer change for the plan has ended without failing, or
+ * - the plan has the setting the failed change asked for.
+ *
+ * Hiding isn't enough. The cache keeps a failed change for as long as the
+ * row that started it stays mounted, and drops newer ones sooner (five
+ * minutes after their row has gone). The old failure would then be the
+ * newest change again, and its note would come back by itself.
+ *
+ * Changes still on their way and changes that succeeded are left alone.
+ *
+ * @param mutationCache the app's mutation cache
+ * @param planId the plan whose failures to forget
+ */
+export function clearPlanEscrowFailures(
+  mutationCache: Pick<MutationCache, "findAll" | "remove">,
+  planId: string,
+): void {
+  const failedChanges = mutationCache.findAll({
+    mutationKey: mutationKeys.crypto.planEscrow(planId),
+    exact: true,
+    status: "error",
+  });
+  for (const failedChange of failedChanges) {
+    // A row that started the change may still hold it. That is safe: the
+    // row reads the cache, not the change it holds, and its next change
+    // replaces this one.
+    mutationCache.remove(failedChange);
+  }
+}
+
+/**
+ * Whether one owned plan has a way back: Legacy Made recovery is on for it,
+ * or the recovery document opens it.
+ *
+ * Used to decide whether to suggest setting up a backup while that plan is
+ * open. The suggestion is about the open plan alone, so a plan left off on
+ * purpose is brought up on that plan and not on the person's other plans.
  *
  * @param status the backup status; `escrow.plans` lists every owned plan
- * @returns true when no owned plan is left without a backup (also when the
- *   account owns no plan)
+ * @param planId an owned plan
+ * @returns undefined when the status doesn't list the plan yet (it was read
+ *   before the plan existed), so nothing is suggested until it does
  */
-export function isEveryPlanBackedUp(status: KeyBackupStatus): boolean {
+export function isPlanBackedUp(
+  status: KeyBackupStatus,
+  planId: string,
+): boolean | undefined {
   const { escrow, recoveryPhrase } = status;
-  return escrow.plans.every(
-    (plan) =>
-      plan.isOn ||
-      (recoveryPhrase.configured &&
-        !recoveryPhrase.uncoveredPlanIds.includes(plan.planId)),
+  const planStatus = escrow.plans.find((plan) => plan.planId === planId);
+  if (!planStatus) return undefined;
+  return (
+    planStatus.isOn ||
+    (recoveryPhrase.configured &&
+      !recoveryPhrase.uncoveredPlanIds.includes(planId))
   );
+}
+
+/**
+ * What the backup suggestion says about the plan that is open.
+ *
+ * @param openPlan the owned plan the suggestion is about
+ * @param ownedPlanCount how many plans the account owns
+ * @returns the sentence naming the plan, or null for an account with one
+ *   plan, which keeps the wording it has always had
+ */
+export function describeBackupNudge(
+  openPlan: Plan,
+  ownedPlanCount: number,
+): string | null {
+  if (ownedPlanCount <= 1) return null;
+  return `Set up a recovery method for ${getOwnedPlanNameInSentence(openPlan)} so you can restore access to it if you lose your phone or switch devices.`;
 }
 
 /** What the restore screen says after Legacy Made recovery has run. */
@@ -270,7 +363,7 @@ export interface EscrowRestoreSummary {
   title: string;
   /** Which plans were restored */
   restored: string;
-  /** Which plans weren't, and what to do about them; null when none */
+  /** Which plans weren't, and what happens with them; null when none */
   notRestored: string | null;
 }
 
@@ -283,13 +376,24 @@ export interface EscrowRestoreSummary {
  *
  * @param ownedPlans every plan the user owns; sets the order of the names
  * @param restoredPlanIds ids of the plans the restore brought back
+ * @returns null when none of the owned plans came back, so the screen says
+ *   the restore didn't work instead of "all set"
  */
 export function describeEscrowRestore(
   ownedPlans: readonly Plan[],
   restoredPlanIds: readonly string[],
-): EscrowRestoreSummary {
-  // An account with one plan reads as it always has.
-  if (ownedPlans.length <= 1) {
+): EscrowRestoreSummary | null {
+  // 1. Sort the plans by whether they came back.
+  const restoredPlans = ownedPlans.filter((plan) =>
+    restoredPlanIds.includes(plan.id),
+  );
+  const otherPlans = ownedPlans.filter(
+    (plan) => !restoredPlanIds.includes(plan.id),
+  );
+  if (restoredPlans.length === 0) return null;
+
+  // 2. An account with one plan reads as it always has.
+  if (ownedPlans.length === 1) {
     return {
       title: "You’re all set",
       restored:
@@ -298,30 +402,21 @@ export function describeEscrowRestore(
     };
   }
 
-  // 1. Sort the plans by whether they came back.
-  const restoredPlans = ownedPlans.filter((plan) =>
-    restoredPlanIds.includes(plan.id),
-  );
-  const otherPlans = ownedPlans.filter(
-    (plan) => !restoredPlanIds.includes(plan.id),
-  );
-
-  // 2. Name the plans that came back.
+  // 3. Name the plans that came back.
   const restored =
-    restoredPlans.length === 0
-      ? "The plans with Legacy Made recovery turned on have been restored. They’re unlocked and ready on this device."
-      : restoredPlans.length === 1
-        ? `${nameInSentenceList(restoredPlans)} has been restored. It’s unlocked and ready on this device.`
-        : `${nameInSentenceList(restoredPlans)} have been restored. They’re unlocked and ready on this device.`;
+    restoredPlans.length === 1
+      ? `${nameInSentenceList(restoredPlans)} has been restored. It’s unlocked and ready on this device.`
+      : `${nameInSentenceList(restoredPlans)} have been restored. They’re unlocked and ready on this device.`;
 
-  // 3. Name the ones that didn't, and the way forward. The same words hold
-  //    whether recovery was off for the plan or its restore failed.
+  // 4. Name the ones that didn't, and what happens next. The same words
+  //    hold whether recovery was off for the plan or its restore failed:
+  //    a plan that is still locked shows the ways to restore it when opened.
   const notRestored =
     otherPlans.length === 0
       ? null
       : otherPlans.length === 1
-        ? `${nameInSentenceList(otherPlans)} wasn’t restored this time. If it’s locked when you open it, you can try again or restore it another way.`
-        : `${nameInSentenceList(otherPlans)} weren’t restored this time. If one is locked when you open it, you can try again or restore it another way.`;
+        ? `${nameInSentenceList(otherPlans)} wasn’t restored this time. If it’s locked when you open it, you’ll be shown the ways to restore it.`
+        : `${nameInSentenceList(otherPlans)} weren’t restored this time. If one is locked when you open it, you’ll be shown the ways to restore it.`;
 
   return {
     title: notRestored ? "Here’s what was restored" : "You’re all set",

@@ -212,13 +212,21 @@ export default function HomeScreen() {
   const { data: progress = {} } = useAllProgressQuery();
   const { isViewingSharedPlan } = usePlan();
   const t = useTranslations();
-  const { showModal, showGuidanceCard, onModalDismissed, onSilence } =
-    useKeyBackupNudge();
+  const {
+    showModal,
+    showGuidanceCard,
+    body: backupNudgeBody,
+    onModalDismissed,
+    onSilence,
+  } = useKeyBackupNudge();
   const {
     guidance,
     isLoading: guidanceLoading,
     onDismissContactGuidance,
-  } = useHomeGuidance({ showBackupKeyGuidance: showGuidanceCard });
+  } = useHomeGuidance({
+    showBackupKeyGuidance: showGuidanceCard,
+    backupKeyBody: backupNudgeBody,
+  });
   const quickActions = useQuickActions();
 
   // Bottom sheet ref for key backup modal
@@ -324,6 +332,7 @@ export default function HomeScreen() {
       {/* Key Backup Modal (renders in overlay, outside ScrollView) */}
       <KeyBackupNudge
         ref={backupSheetRef}
+        body={backupNudgeBody}
         onModalDismissed={onModalDismissed}
         onSilence={onSilence}
       />

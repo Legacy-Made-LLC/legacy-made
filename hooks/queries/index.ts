@@ -115,8 +115,6 @@ export {
 export {
   useGenerateRecoveryDocumentMutation,
   useDisableRecoveryDocumentMutation,
-  useEnableEscrowMutation,
-  useRevokeEscrowMutation,
 } from './useKeyBackupMutations';
 
 // Crypto

@@ -11,51 +11,29 @@
  * the component that started the change. Every mounted row for the plan
  * then agrees, and a change that is still on its way (paused while offline,
  * say) keeps its row waiting after the screen that started it has closed.
+ * A failure that no longer applies is cleared from the cache, so its note
+ * can't come back later (see clearPlanEscrowFailures).
  *
  * Only the plan's owner gets a switch. Call this for owned plans only.
  */
 
 import { useAuth } from "@clerk/expo";
-import {
-  type Mutation,
-  useMutationState,
-  useQueryClient,
-} from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useMutationState, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect } from "react";
 
 import type { Plan } from "@/api/types";
 import { usePlan } from "@/data/PlanProvider";
 import { usePlanKeyOnDeviceQuery } from "@/hooks/queries/useCryptoQueries";
-import {
-  type SetPlanEscrowChange,
-  useSetPlanEscrowMutation,
-} from "@/hooks/queries/useKeyBackupMutations";
+import { useSetPlanEscrowMutation } from "@/hooks/queries/useKeyBackupMutations";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
-import type { SetPlanEscrowResult } from "@/lib/crypto/planEscrow";
 import {
+  clearPlanEscrowFailures,
   getTurnOnAvailability,
   type PlanEscrowChange,
+  selectPlanEscrowChange,
   summarizePlanEscrowChanges,
 } from "@/lib/escrowPlans";
 import { mutationKeys, queryKeys } from "@/lib/queryKeys";
-
-/** A change to a plan's switch, as the mutation cache holds it. */
-type PlanEscrowMutation = Mutation<
-  SetPlanEscrowResult,
-  Error,
-  SetPlanEscrowChange
->;
-
-/** The parts of a cached change the row reads (see PlanEscrowChange). */
-function selectPlanEscrowChange(
-  mutation: PlanEscrowMutation,
-): PlanEscrowChange {
-  return {
-    status: mutation.state.status,
-    turnOn: mutation.state.variables?.turnOn,
-    submittedAt: mutation.state.submittedAt,
-  };
-}
 
 export interface PlanEscrowSwitch {
   /**
@@ -80,6 +58,11 @@ export interface PlanEscrowSwitch {
    * because the plan's key isn't here yet
    */
   needsKeyOnThisDevice: boolean;
+  /**
+   * True when the setting is known to be off and this device is still
+   * being checked for the plan's key (`state` is "loading" meanwhile)
+   */
+  isCheckingKey: boolean;
   /**
    * The change to report as failed ("on" or "off"), or null. Null once the
    * plan has the setting that was asked for.
@@ -120,14 +103,24 @@ export function usePlanEscrowSwitch(plan: Plan): PlanEscrowSwitch {
   const isOn = planStatus?.isOn ?? false;
 
   // 2. Every change to this plan's switch the cache holds, from any screen.
-  const changes = useMutationState<PlanEscrowChange, PlanEscrowMutation>({
+  const changes = useMutationState<PlanEscrowChange>({
     filters: {
       mutationKey: mutationKeys.crypto.planEscrow(planId),
       exact: true,
     },
     select: selectPlanEscrowChange,
   });
-  const { isPending, failedChange } = summarizePlanEscrowChanges(changes, isOn);
+  const { isPending, failedChange, hasOutdatedFailure } =
+    summarizePlanEscrowChanges(changes, isOn);
+
+  // A failure the plan's setting has caught up with is cleared, not only
+  // hidden: the setting was changed after all, here or somewhere else. Only
+  // once the setting has been read; before that `isOn` is a placeholder.
+  const shouldClearFailures = settingState === "ready" && hasOutdatedFailure;
+  useEffect(() => {
+    if (!shouldClearFailures) return;
+    clearPlanEscrowFailures(queryClient.getMutationCache(), planId);
+  }, [shouldClearFailures, queryClient, planId]);
 
   // 3. Whether the plan's key is on this device. Only turning on needs it,
   //    so it isn't checked for a plan that is on.
@@ -170,6 +163,7 @@ export function usePlanEscrowSwitch(plan: Plan): PlanEscrowSwitch {
     since: planStatus?.since ?? null,
     isPending,
     needsKeyOnThisDevice: turnOnAvailability === "needs_key",
+    isCheckingKey: turnOnAvailability === "checking",
     failedChange,
     turnOn,
     turnOff,

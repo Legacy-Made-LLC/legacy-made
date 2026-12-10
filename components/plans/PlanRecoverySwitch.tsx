@@ -37,7 +37,10 @@ import Animated, {
 
 import type { Plan } from "@/api/types";
 import { colors, spacing, typography } from "@/constants/theme";
-import { usePlanEscrowSwitch } from "@/hooks/usePlanEscrowSwitch";
+import {
+  type PlanEscrowSwitch,
+  usePlanEscrowSwitch,
+} from "@/hooks/usePlanEscrowSwitch";
 import { getOwnedPlanNameInSentence } from "@/lib/planDisplay";
 
 /** How long a note under the row takes to fade in or out. */
@@ -68,6 +71,69 @@ export function confirmTurnOffPlanRecovery(
       { text: "Turn off", style: "destructive", onPress: onConfirm },
     ],
   );
+}
+
+/** The notes a plan's switch can show under it; null for nothing to say. */
+export interface PlanRecoveryNotes {
+  /** The setting couldn't be read */
+  loadFailed: string | null;
+  /** The plan can't be turned on from this device yet */
+  key: string | null;
+  /** The last change failed */
+  error: string | null;
+}
+
+/**
+ * What to say under a plan's switch. The same words wherever the setting
+ * is shown.
+ *
+ * @param plan the plan the setting belongs to
+ * @param planSwitch the plan's switch (see usePlanEscrowSwitch)
+ */
+export function getPlanRecoveryNotes(
+  plan: Plan,
+  {
+    state,
+    needsKeyOnThisDevice,
+    failedChange,
+  }: Pick<PlanEscrowSwitch, "state" | "needsKeyOnThisDevice" | "failedChange">,
+): PlanRecoveryNotes {
+  return {
+    loadFailed:
+      state === "failed" ? "We couldn’t load this setting just now." : null,
+    key: needsKeyOnThisDevice
+      ? `${getOwnedPlanNameInSentence(plan, "start")} isn’t on this device yet. Open it to restore it here, then turn this on.`
+      : null,
+    error:
+      failedChange === "on"
+        ? "This couldn’t be turned on just now. Please try again in a moment."
+        : failedChange === "off"
+          ? "This couldn’t be turned off just now. Please try again in a moment."
+          : null,
+  };
+}
+
+/**
+ * Tell VoiceOver about a change that failed. iOS has no live regions, so
+ * the note is announced; Android reads it from its live region.
+ *
+ * - Only on the screen in front: the same plan's setting can be mounted on
+ *   a screen underneath.
+ * - Only when the note appears or changes, not for one already there when
+ *   the screen mounts.
+ *
+ * @param errorNote the failure note on screen, or null
+ */
+export function useAnnounceRecoveryError(errorNote: string | null): void {
+  const isScreenFocused = useIsFocused();
+  const lastErrorNote = useRef(errorNote);
+  useEffect(() => {
+    if (errorNote === lastErrorNote.current) return;
+    lastErrorNote.current = errorNote;
+    if (errorNote && isScreenFocused && Platform.OS === "ios") {
+      AccessibilityInfo.announceForAccessibility(errorNote);
+    }
+  }, [errorNote, isScreenFocused]);
 }
 
 interface PlanRecoverySwitchProps {
@@ -179,17 +245,17 @@ export function PlanRecoverySwitch({
   description,
 }: PlanRecoverySwitchProps) {
   const planNameInSentence = getOwnedPlanNameInSentence(plan);
+  const planSwitch = usePlanEscrowSwitch(plan);
   const {
     state,
     isOn,
     since,
     isPending,
     needsKeyOnThisDevice,
-    failedChange,
     turnOn,
     turnOff,
     retryLoad,
-  } = usePlanEscrowSwitch(plan);
+  } = planSwitch;
 
   // The switch follows the server's setting, not the tap: until a change is
   // confirmed it shows the old value (React Native moves it back).
@@ -198,30 +264,8 @@ export function PlanRecoverySwitch({
     else confirmTurnOffPlanRecovery(plan, turnOff);
   };
 
-  const keyNote = needsKeyOnThisDevice
-    ? `${getOwnedPlanNameInSentence(plan, "start")} isn’t on this device yet. Open it to restore it here, then turn this on.`
-    : null;
-  const errorNote =
-    failedChange === "on"
-      ? "This couldn’t be turned on just now. Please try again in a moment."
-      : failedChange === "off"
-        ? "This couldn’t be turned off just now. Please try again in a moment."
-        : null;
-
-  // VoiceOver has no live regions, so a change that fails is announced.
-  // - Only by the row on the screen in front: the same plan's row can be
-  //   mounted on a screen underneath.
-  // - Only when the note appears or changes, not for one already there when
-  //   the row mounts.
-  const isScreenFocused = useIsFocused();
-  const lastErrorNote = useRef(errorNote);
-  useEffect(() => {
-    if (errorNote === lastErrorNote.current) return;
-    lastErrorNote.current = errorNote;
-    if (errorNote && isScreenFocused && Platform.OS === "ios") {
-      AccessibilityInfo.announceForAccessibility(errorNote);
-    }
-  }, [errorNote, isScreenFocused]);
+  const notes = getPlanRecoveryNotes(plan, planSwitch);
+  useAnnounceRecoveryError(notes.error);
 
   const accessibilityLabel = `Legacy Made recovery for ${planNameInSentence}`;
   const isBusy = state === "loading" || isPending;
@@ -267,20 +311,18 @@ export function PlanRecoverySwitch({
                 Platform.OS === "android" ? colors.surface : undefined
               }
               accessibilityLabel={accessibilityLabel}
-              accessibilityHint={keyNote ?? undefined}
+              accessibilityHint={notes.key ?? undefined}
             />
           ) : null}
         </View>
       </View>
 
       <RowNote
-        text={
-          state === "failed" ? "We couldn’t load this setting just now." : null
-        }
+        text={notes.loadFailed}
         action={{ label: "Try again", onPress: retryLoad }}
       />
-      <RowNote text={keyNote} />
-      <RowNote text={errorNote} isError />
+      <RowNote text={notes.key} />
+      <RowNote text={notes.error} isError />
     </View>
   );
 }
