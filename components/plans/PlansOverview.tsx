@@ -42,8 +42,13 @@ import {
   useAcceptSharedPlan,
   useCreatePlanMutation,
   useDeclineSharedPlan,
+  useDeletedPlansQuery,
 } from "@/hooks/queries";
 import { useFirstPlanSetupState } from "@/hooks/useFirstPlanSetup";
+import {
+  clearJustDeletedPlan,
+  useJustDeletedPlan,
+} from "@/hooks/useJustDeletedPlan";
 import { usePlanLimit } from "@/hooks/usePlanLimit";
 import { usePlanList } from "@/hooks/usePlanList";
 import { usePlanSwitching } from "@/hooks/usePlanSwitching";
@@ -55,6 +60,7 @@ import {
   isDroppedWhenLimitChanges,
   type AddPlanNoticeKind,
 } from "@/lib/paidLimit";
+import { describeDeleted } from "@/lib/planDeletion";
 import { possessive } from "@/lib/planDisplay";
 import {
   DEVICE_REMOVED_MESSAGE,
@@ -67,6 +73,13 @@ interface StartPlanNotice {
   /** A failure, the plan limit, or the plan limit as the server refused it */
   kind: AddPlanNoticeKind;
 }
+
+/**
+ * Under "Start my plan" while a plan of the user's own is waiting in
+ * "Recently deleted": the API refuses to restore it once a new one exists.
+ */
+const START_AFTER_DELETE_DETAIL =
+  "Your earlier plan is under Recently deleted. It can’t be restored while you have a new one.";
 
 /** A message tied to one invitation card. */
 interface InvitationNotice {
@@ -125,6 +138,15 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
   const [invitationNotice, setInvitationNotice] =
     useState<InvitationNotice | null>(null);
 
+  // A plan deleted a moment ago sits at the very end of this list: say so
+  // at the top, where the person lands.
+  const justDeletedPlan = useJustDeletedPlan();
+  // A deleted plan of the user's own can't be restored while they have a
+  // new one, so "Start my plan" says so before they start it.
+  const { data: deletedPlans } = useDeletedPlansQuery();
+  const hasDeletedOwnPlan =
+    deletedPlans?.some((plan) => plan.planType === "self") ?? false;
+
   // Drop a plan-limit note under "Start my plan" when the limit it describes
   // changes: after the numbers refresh (the subscription loaded, a plan was
   // added or removed elsewhere) the sentence may no longer be true.
@@ -163,8 +185,12 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
     useCallback(() => {
       // Clear the app's notification badge each time this tab is shown.
       Notifications.setBadgeCountAsync(0);
-      // Leaving the tab ends a refusal note's stay.
-      return dropRefusalNote;
+      // Leaving the tab ends a refusal note's stay, and the word about a
+      // plan just deleted.
+      return () => {
+        dropRefusalNote();
+        clearJustDeletedPlan();
+      };
     }, [dropRefusalNote]),
   );
 
@@ -277,6 +303,14 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
           {heading.title}
         </Text>
         <Text style={styles.description}>{heading.description}</Text>
+        {justDeletedPlan && (
+          <Text
+            style={[styles.notice, styles.headerNotice]}
+            accessibilityLiveRegion="polite"
+          >
+            {describeDeleted(justDeletedPlan, new Date())}
+          </Text>
+        )}
         {/* The plan chosen during sign-up couldn't be created */}
         {variant === "welcome" && firstPlanFailed && (
           <View style={styles.firstPlanFailed}>
@@ -324,7 +358,11 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
               ]}
               accessibilityRole="button"
               accessibilityLabel="Start my plan"
-              accessibilityHint="Creates a plan for your own information and wishes"
+              accessibilityHint={
+                hasDeletedOwnPlan
+                  ? START_AFTER_DELETE_DETAIL
+                  : "Creates a plan for your own information and wishes"
+              }
               accessibilityState={{
                 disabled: isStartingPlan,
                 busy: isStartingPlan,
@@ -340,7 +378,9 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
               <View style={styles.startText}>
                 <Text style={styles.startTitle}>Start my plan</Text>
                 <Text style={styles.startDetail}>
-                  A place for your own information and wishes.
+                  {hasDeletedOwnPlan
+                    ? START_AFTER_DELETE_DETAIL
+                    : "A place for your own information and wishes."}
                 </Text>
               </View>
             </Pressable>

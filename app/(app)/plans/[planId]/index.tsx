@@ -88,7 +88,8 @@ export default function PlanDetailScreen() {
     setDeleteError(null);
     try {
       await deletePlan(plan.id);
-      // The Plans list now shows it under "Recently deleted", with Restore.
+      // The Plans list says it was deleted, and shows it under "Recently
+      // deleted" with Restore.
       showTab("/(app)/(tabs)/plans");
     } catch (error) {
       logger.error("Couldn't delete a plan", error, { planId: plan.id });
@@ -100,16 +101,22 @@ export default function PlanDetailScreen() {
   /** Asks before deleting: what goes, who is told, and how long it keeps. */
   const confirmDelete = (plan: OwnedPlanListItem["plan"]) => {
     const confirmation = describeDeleteConfirmation(plan);
-    Alert.alert(confirmation.title, confirmation.message, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: confirmation.confirmLabel,
-        style: "destructive",
-        onPress: () => {
-          handleDelete(plan);
+    Alert.alert(
+      confirmation.title,
+      confirmation.message,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: confirmation.confirmLabel,
+          style: "destructive",
+          onPress: () => {
+            handleDelete(plan);
+          },
         },
-      },
-    ]);
+      ],
+      // Android: a tap outside the question closes it, like Cancel.
+      { cancelable: true },
+    );
   };
 
   if (!item) {

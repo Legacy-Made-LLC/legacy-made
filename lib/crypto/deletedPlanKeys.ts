@@ -38,8 +38,11 @@ export interface DeletedPlansRecoveryOutcome {
 /**
  * Read the ids of the user's deleted plans that can still be restored.
  *
- * @returns the ids, or an empty list when the read failed (logged): the work
- *   on deleted plans is an extra, and must not fail what it rides along with
+ * For device linking only, where the deleted plans are an extra that must
+ * not fail the link. The recovery document reads the list itself and stops
+ * when it can't (see useKeyBackupMutations).
+ *
+ * @returns the ids, or an empty list when the read failed (logged)
  */
 export async function listDeletedPlanIds(
   plans: Pick<PlansService, "listDeleted">,
@@ -118,18 +121,33 @@ export async function syncDeletedPlansToRecoveryDocument(params: {
  * Remove the deleted plans' recovery copies, when the recovery document is
  * removed.
  *
- * Not best-effort, like the live plans' copies: if one can't be removed, the
- * old document would open that plan again after a restore, and the person
- * must know to try again.
+ * - Not best-effort, like the live plans' copies: if one can't be removed,
+ *   the old document would open that plan again after a restore, and the
+ *   person must know to try again.
+ * - A plan the server no longer knows (404) is done: its 30 days ended
+ *   after the list was read, and its copies went with it.
  *
- * @throws the first failure
+ * @throws the first other failure
  */
 export async function removeDeletedPlansRecoveryCopies(
   deletedPlanIds: readonly string[],
   keys: Pick<KeysService, "deleteDek">,
 ): Promise<void> {
   for (const planId of deletedPlanIds) {
-    await keys.deleteDek(planId, "recovery");
+    try {
+      await keys.deleteDek(planId, "recovery");
+    } catch (error) {
+      if (error instanceof ApiClientError && error.statusCode === 404) {
+        logger.info(
+          "E2EE: A deleted plan was gone before its copy was removed",
+          {
+            planId,
+          },
+        );
+        continue;
+      }
+      throw error;
+    }
   }
 }
 

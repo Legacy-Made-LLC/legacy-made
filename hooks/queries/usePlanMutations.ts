@@ -18,6 +18,10 @@ import type {
 } from "@/api/types";
 import { useOnboardingContext } from "@/data/OnboardingContext";
 import { usePlan } from "@/data/PlanProvider";
+import {
+  clearJustDeletedPlan,
+  noteJustDeletedPlan,
+} from "@/hooks/useJustDeletedPlan";
 import { storePlanDEK } from "@/lib/crypto/keys";
 import { startNewPlanEscrow } from "@/lib/crypto/planEscrow";
 import { prepareNewPlanDEK } from "@/lib/crypto/planKeys";
@@ -224,11 +228,24 @@ export function useUpdatePlanMutation() {
  * What changes when a plan is deleted or restored, besides the two plan
  * lists: the account's plan count (part of its entitlements) and which
  * plans its backups cover.
+ * @param deletedPlanId the plan just deleted; omitted after a restore
  */
 function invalidateAfterPlanCountChange(
   queryClient: ReturnType<typeof useQueryClient>,
+  deletedPlanId?: string,
 ) {
-  queryClient.invalidateQueries({ queryKey: queryKeys.entitlements.all() });
+  // Not the deleted plan's own entitlements: a screen still showing it for
+  // a moment would ask the API about a plan it no longer serves.
+  const deletedPlanKey =
+    deletedPlanId === undefined
+      ? null
+      : queryKeys.entitlements.forPlan(deletedPlanId);
+  queryClient.invalidateQueries({
+    queryKey: queryKeys.entitlements.all(),
+    predicate: (query) =>
+      deletedPlanKey === null ||
+      !deletedPlanKey.every((part, index) => query.queryKey[index] === part),
+  });
   queryClient.invalidateQueries({
     queryKey: queryKeys.crypto.backupStatusAll(),
   });
@@ -258,6 +275,8 @@ export function useDeletePlanMutation() {
     mutationFn: (planId: string): Promise<DeletedPlan> => plans.remove(planId),
     onSuccess: (deletedPlan) => {
       forgetOwnedPlan(deletedPlan.id);
+      // The Plans list says what happened, and where the way back is.
+      if (userId) noteJustDeletedPlan(userId, deletedPlan);
       queryClient.setQueryData<Plan[]>(
         queryKeys.plan.ownedBy(userId),
         (owned) => withoutPlan(owned, deletedPlan.id),
@@ -266,7 +285,7 @@ export function useDeletePlanMutation() {
         queryKeys.plan.deletedBy(userId),
         (deleted) => withDeletedPlan(deleted, deletedPlan),
       );
-      invalidateAfterPlanCountChange(queryClient);
+      invalidateAfterPlanCountChange(queryClient, deletedPlan.id);
     },
     // Most refusals mean this device's lists are out of date (the plan was
     // deleted on another device, or the account is at its limit of deleted
@@ -292,11 +311,17 @@ export function useRestorePlanMutation() {
   const queryClient = useQueryClient();
   const { plans } = useApi();
   const { userId } = useAuth();
+  const { forgetOwnedPlan } = usePlan();
 
   return useMutation({
     retry: false,
     mutationFn: (planId: string): Promise<Plan> => plans.restore(planId),
     onSuccess: (restoredPlan) => {
+      // A restore doesn't open the plan. It was forgotten as the plan in
+      // use when it was deleted here, but not when it was deleted on
+      // another device.
+      forgetOwnedPlan(restoredPlan.id);
+      clearJustDeletedPlan(restoredPlan.id);
       queryClient.setQueryData<DeletedPlan[]>(
         queryKeys.plan.deletedBy(userId),
         (deleted) => withoutPlan(deleted, restoredPlan.id),

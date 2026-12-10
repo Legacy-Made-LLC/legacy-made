@@ -3,8 +3,10 @@ import type { DeletedPlan, Plan } from "@/api/types";
 
 import {
   describeDeleteConfirmation,
+  describeDeleted,
   describeDeleteError,
   describeRestoreAction,
+  describeRestored,
   describeRestoreDeadline,
   describeRestoreError,
   findOriginalPlanId,
@@ -49,6 +51,9 @@ const moms = makePlan({
   nickname: "Mom’s plan",
   createdAt: "2026-12-05T00:00:00.000Z",
 });
+
+const deletedOwn = makeDeletedPlan({ ...own });
+const deletedMoms = makeDeletedPlan({ ...moms });
 
 /** A refusal with the body the API sends. */
 const refusal = (statusCode: number, body: Record<string, unknown> = {}) =>
@@ -96,13 +101,22 @@ describe("describeDeleteConfirmation", () => {
     expect(describeDeleteConfirmation(moms).title).toBe("Delete Mom’s plan?");
   });
 
-  it("says who loses access, that they are told, and how long the plan keeps", () => {
-    const { message, confirmLabel } = describeDeleteConfirmation(own);
+  it("says nobody can open it, who is told, and how long the plan keeps", () => {
+    const { message, confirmLabel } = describeDeleteConfirmation(moms);
 
-    expect(message).toContain("lose access and be told by email");
-    expect(message).toContain("restore it from the Plans tab for 30 days");
-    expect(message).toContain("deleted for good");
-    expect(confirmLabel).toBe("Delete Plan");
+    expect(message).toContain("no one can open it, including you");
+    expect(message).toContain("we’ll let them know by email");
+    expect(message).toContain("restore it from Plans for the next 30 days");
+    expect(message).toContain("permanently deleted");
+    expect(confirmLabel).toBe("Delete plan");
+  });
+
+  it("warns, for the person's own plan only, that a new one blocks a restore", () => {
+    const warning =
+      "If you start a new plan of your own before then, this one can’t be restored while you have the new one.";
+
+    expect(describeDeleteConfirmation(own).message).toContain(warning);
+    expect(describeDeleteConfirmation(moms).message).not.toContain(warning);
   });
 });
 
@@ -159,6 +173,7 @@ describe("describeRestoreError", () => {
           code: "QUOTA_EXCEEDED",
           details: { feature: "family_profiles", limit: 0, current: 1 },
         }),
+        deletedMoms,
       ),
     ).toEqual({ kind: "plan-limit" });
   });
@@ -170,27 +185,32 @@ describe("describeRestoreError", () => {
           code: "QUOTA_EXCEEDED",
           details: { feature: "wishes" },
         }),
+        deletedMoms,
       ).kind,
     ).toBe("message");
   });
 
-  it("explains that a new plan of the person's own is in the way", () => {
-    expect(describeRestoreError(refusal(409))).toEqual({
+  it("explains that a new plan of the person's own is in the way, for as long as they have it", () => {
+    expect(describeRestoreError(refusal(409), deletedOwn)).toEqual({
       kind: "message",
       message:
-        "You’ve started a new plan of your own since this one was deleted, so it can’t be restored.",
+        "You’ve started a new plan of your own since this one was deleted. An account keeps one plan of its own, so this one can’t be restored while you have the new one.",
     });
   });
 
-  it("says the plan is gone once its 30 days have passed", () => {
-    expect(describeRestoreError(refusal(404))).toEqual({
+  it("names the plan that is gone for good, since it has left the list", () => {
+    expect(describeRestoreError(refusal(404), deletedMoms)).toEqual({
       kind: "message",
-      message: "This plan can no longer be restored.",
+      message: "Mom’s plan can no longer be restored.",
+    });
+    expect(describeRestoreError(refusal(404), deletedOwn)).toEqual({
+      kind: "message",
+      message: "Your plan can no longer be restored.",
     });
   });
 
   it("asks for a pause when deletes and restores came too fast", () => {
-    const failure = describeRestoreError(refusal(429));
+    const failure = describeRestoreError(refusal(429), deletedMoms);
 
     expect(failure.kind).toBe("message");
     expect(failure.kind === "message" && failure.message).toContain(
@@ -199,7 +219,7 @@ describe("describeRestoreError", () => {
   });
 
   it("asks to try again for anything else", () => {
-    expect(describeRestoreError(new Error("boom"))).toEqual({
+    expect(describeRestoreError(new Error("boom"), deletedMoms)).toEqual({
       kind: "message",
       message:
         "We couldn’t restore this plan just now. Please try again in a moment.",
@@ -207,23 +227,125 @@ describe("describeRestoreError", () => {
   });
 });
 
-describe("describeRestoreDeadline", () => {
-  it("gives the day the plan is removed for good, in the zone asked for", () => {
-    const plan = makeDeletedPlan({ purgeAt: "2027-01-09T03:00:00.000Z" });
+describe("describeRestored", () => {
+  it("says which plan is back", () => {
+    expect(describeRestored(moms)).toBe("Mom’s plan has been restored.");
+    expect(describeRestored(own)).toBe("Your plan has been restored.");
+  });
+});
 
-    expect(describeRestoreDeadline(plan, "UTC")).toBe(
-      "Can be restored until January 9",
+describe("describeRestoreDeadline", () => {
+  // Removed for good at 3:00 PM UTC on January 9.
+  const plan = makeDeletedPlan({ purgeAt: "2027-01-09T15:00:00.000Z" });
+  const weeksBefore = new Date("2026-12-10T15:00:00.000Z");
+
+  it("names the last whole day, not the day the plan is removed", () => {
+    expect(describeRestoreDeadline(plan, weeksBefore, "UTC")).toBe(
+      "Can be restored through January 8",
     );
-    // Still the evening of the 8th there.
-    expect(describeRestoreDeadline(plan, "America/Chicago")).toBe(
-      "Can be restored until January 8",
+  });
+
+  it("writes the day in the zone asked for", () => {
+    // 3:00 AM UTC on the 9th is still the evening of the 8th in Chicago.
+    const early = makeDeletedPlan({ purgeAt: "2027-01-09T03:00:00.000Z" });
+
+    expect(describeRestoreDeadline(early, weeksBefore, "UTC")).toBe(
+      "Can be restored through January 8",
+    );
+    expect(describeRestoreDeadline(early, weeksBefore, "America/Chicago")).toBe(
+      "Can be restored through January 7",
+    );
+  });
+
+  it("doesn't count the day a plan is removed at midnight", () => {
+    const atMidnight = makeDeletedPlan({ purgeAt: "2027-01-09T00:00:00.000Z" });
+
+    expect(describeRestoreDeadline(atMidnight, weeksBefore, "UTC")).toBe(
+      "Can be restored through January 8",
+    );
+  });
+
+  it("still names the day before when that day is today", () => {
+    const dayBefore = new Date("2027-01-08T20:00:00.000Z");
+
+    expect(describeRestoreDeadline(plan, dayBefore, "UTC")).toBe(
+      "Can be restored through January 8",
+    );
+  });
+
+  it("gives the time on the last day", () => {
+    const lastMorning = new Date("2027-01-09T08:00:00.000Z");
+
+    expect(describeRestoreDeadline(plan, lastMorning, "UTC")).toBe(
+      "Can be restored until 3:00 PM today",
+    );
+    expect(describeRestoreDeadline(plan, lastMorning, "America/Chicago")).toBe(
+      "Can be restored until 9:00 AM today",
+    );
+  });
+
+  it("says so once the time has passed", () => {
+    const atTheEnd = new Date(plan.purgeAt);
+    const after = new Date("2027-01-09T15:00:01.000Z");
+
+    expect(describeRestoreDeadline(plan, atTheEnd, "UTC")).toBe(
+      "Can no longer be restored",
+    );
+    expect(describeRestoreDeadline(plan, after, "UTC")).toBe(
+      "Can no longer be restored",
+    );
+  });
+
+  it("names the right day across a clock change", () => {
+    // Clocks go back on November 1, 2026 in Chicago: a 25-hour day.
+    const lateOnTheLongDay = makeDeletedPlan({
+      purgeAt: "2026-11-02T05:30:00.000Z", // 11:30 PM on November 1 there
+    });
+    // Clocks go forward on March 14, 2027: a 23-hour day.
+    const afterTheShortDay = makeDeletedPlan({
+      purgeAt: "2027-03-15T05:30:00.000Z", // 12:30 AM on March 15 there
+    });
+    const before = new Date("2026-10-20T12:00:00.000Z");
+
+    expect(
+      describeRestoreDeadline(lateOnTheLongDay, before, "America/Chicago"),
+    ).toBe("Can be restored through October 31");
+    expect(
+      describeRestoreDeadline(afterTheShortDay, before, "America/Chicago"),
+    ).toBe("Can be restored through March 14");
+  });
+});
+
+describe("describeDeleted", () => {
+  const now = new Date("2026-12-10T15:00:00.000Z");
+
+  it("says which plan was deleted and how long the way back stays", () => {
+    expect(
+      describeDeleted(
+        makeDeletedPlan({ ...moms, purgeAt: "2027-01-09T15:00:00.000Z" }),
+        now,
+        "UTC",
+      ),
+    ).toBe(
+      "Mom’s plan was deleted. You can restore it below through January 8.",
+    );
+    expect(
+      describeDeleted(
+        makeDeletedPlan({ purgeAt: "2027-01-09T15:00:00.000Z" }),
+        now,
+        "UTC",
+      ),
+    ).toBe(
+      "Your plan was deleted. You can restore it below through January 8.",
     );
   });
 });
 
 describe("describeRestoreAction", () => {
   it("names the plan, so several Restore buttons can be told apart", () => {
-    expect(describeRestoreAction(makeDeletedPlan({}))).toBe("Restore My plan");
+    expect(describeRestoreAction(makeDeletedPlan({}))).toBe(
+      "Restore your plan",
+    );
     expect(describeRestoreAction(makeDeletedPlan({ ...moms }))).toBe(
       "Restore Mom’s plan",
     );

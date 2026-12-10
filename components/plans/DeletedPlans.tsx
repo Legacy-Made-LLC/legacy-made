@@ -8,8 +8,10 @@
  * Restoring puts the plan back in the list above; it isn't opened.
  */
 
-import React, { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useUser } from "@clerk/expo";
+import { useFocusEffect } from "@react-navigation/native";
+import React, { useCallback, useRef, useState } from "react";
+import { AccessibilityInfo, StyleSheet, Text, View } from "react-native";
 
 import type { DeletedPlan } from "@/api/types";
 import { PlanAvatar } from "@/components/plans/PlanAvatar";
@@ -23,33 +25,55 @@ import {
   describeRestoreAction,
   describeRestoreDeadline,
   describeRestoreError,
+  describeRestored,
+  RESTORE_NEEDS_ROOM_NOTE,
 } from "@/lib/planDeletion";
 import {
   getInitial,
   getOwnedPlanAccent,
   getOwnedPlanName,
+  getStewardSubjectName,
 } from "@/lib/planDisplay";
 
-/** A message under one deleted plan. */
+/**
+ * What the section says about the last restore.
+ *
+ * It sits under the plan it is about while that plan is listed. A plan that
+ * has left the list (restored, or gone for good) can't hold it, so then it
+ * sits at the top of the section.
+ */
 interface RestoreNotice {
   planId: string;
   message: string;
-  /** False for the plan limit, which is a fact and not a failure */
+  /** False for good news and for the plan limit, which isn't a failure */
   isError: boolean;
 }
 
 export function DeletedPlans() {
-  const { data: deletedPlans } = useDeletedPlansQuery();
+  const {
+    data: deletedPlans,
+    isError: didListFail,
+    isFetching: isLoadingList,
+    refetch: reloadList,
+  } = useDeletedPlansQuery();
   const restoreMutation = useRestorePlanMutation();
   const restorePlan = restoreMutation.mutateAsync;
   const { canAdd, showLimit } = usePlanLimit();
+  const { user } = useUser();
 
   const [restoringPlanId, setRestoringPlanId] = useState<string | null>(null);
+  // Set as soon as Restore is pressed, before the next render disables the
+  // buttons: a second press in the same moment must not send a second
+  // request.
+  const isRestoringRef = useRef(false);
   const [notice, setNotice] = useState<RestoreNotice | null>(null);
 
-  if (!deletedPlans || deletedPlans.length === 0) return null;
+  // The notice is about what the person just did; it doesn't wait for them
+  // when they leave the Plans list and come back.
+  useFocusEffect(useCallback(() => () => setNotice(null), []));
 
   const handleRestore = async (plan: DeletedPlan) => {
+    if (isRestoringRef.current) return;
     setNotice(null);
 
     // The paywall when upgrading would make room, otherwise a plain note
@@ -59,21 +83,27 @@ export function DeletedPlans() {
         (note) =>
           setNotice({
             planId: plan.id,
-            message: `${note} Restoring a plan needs room for it.`,
+            message: `${note} ${RESTORE_NEEDS_ROOM_NOTE}`,
             isError: false,
           }),
-        { refusedWith },
+        { subjectName: getStewardSubjectName(plan) ?? undefined, refusedWith },
       );
     if (!canAdd) {
       showPlanLimit();
       return;
     }
 
+    isRestoringRef.current = true;
     setRestoringPlanId(plan.id);
     try {
-      await restorePlan(plan.id);
+      const restoredPlan = await restorePlan(plan.id);
+      // The plan's card is gone from here and back in the list above,
+      // which may be off screen: say so, also to a screen reader.
+      const message = describeRestored(restoredPlan);
+      setNotice({ planId: plan.id, message, isError: false });
+      AccessibilityInfo.announceForAccessibility(message);
     } catch (error) {
-      const failure = describeRestoreError(error);
+      const failure = describeRestoreError(error, plan);
       if (failure.kind === "plan-limit") {
         // The server has the final say on the limit (e.g. a plan was added
         // on another device).
@@ -86,22 +116,69 @@ export function DeletedPlans() {
       });
       setNotice({ planId: plan.id, message: failure.message, isError: true });
     } finally {
+      isRestoringRef.current = false;
       setRestoringPlanId(null);
     }
   };
 
+  const renderNotice = (shown: RestoreNotice) => (
+    <Text
+      style={[styles.notice, shown.isError && styles.noticeError]}
+      accessibilityLiveRegion="polite"
+    >
+      {shown.message}
+    </Text>
+  );
+
+  const plans = deletedPlans ?? [];
+  // The list never loaded. Someone who has just deleted a plan would be
+  // left with no way back, so say so and offer another try.
+  const couldNotLoad = didListFail && deletedPlans === undefined;
+  const sectionNotice =
+    notice && !plans.some((plan) => plan.id === notice.planId) ? notice : null;
+
+  if (plans.length === 0 && !sectionNotice && !couldNotLoad) return null;
+
+  const now = new Date();
+  const userInitial = getInitial(user?.firstName);
+
   return (
     <View style={styles.section}>
-      <Text style={styles.sectionLabel}>Recently deleted</Text>
-      {deletedPlans.map((plan) => {
+      {(plans.length > 0 || couldNotLoad) && (
+        <Text style={styles.sectionLabel}>Recently deleted</Text>
+      )}
+      {sectionNotice && (
+        <View style={styles.item}>{renderNotice(sectionNotice)}</View>
+      )}
+      {couldNotLoad && (
+        <View style={styles.item}>
+          <Text style={styles.notice}>
+            We couldn’t load your recently deleted plans.
+          </Text>
+          <Button
+            title="Try again"
+            variant="secondary"
+            onPress={() => {
+              reloadList();
+            }}
+            loading={isLoadingList}
+            style={styles.retryButton}
+          />
+        </View>
+      )}
+      {plans.map((plan) => {
         const name = getOwnedPlanName(plan);
-        const deadline = describeRestoreDeadline(plan);
+        const deadline = describeRestoreDeadline(plan, now);
         return (
           <View key={plan.id} style={styles.item}>
             <Card style={styles.card}>
               <View style={styles.row}>
                 <PlanAvatar
-                  initial={getInitial(plan.forName)}
+                  initial={
+                    plan.planType === "self"
+                      ? userInitial
+                      : getInitial(plan.forName)
+                  }
                   accent={getOwnedPlanAccent(plan)}
                 />
                 <View
@@ -129,14 +206,7 @@ export function DeletedPlans() {
                 style={styles.restoreButton}
               />
             </Card>
-            {notice?.planId === plan.id && (
-              <Text
-                style={[styles.notice, notice.isError && styles.noticeError]}
-                accessibilityLiveRegion="polite"
-              >
-                {notice.message}
-              </Text>
-            )}
+            {notice?.planId === plan.id && renderNotice(notice)}
           </View>
         );
       })}
@@ -183,6 +253,10 @@ const styles = StyleSheet.create({
   },
   restoreButton: {
     alignSelf: "stretch",
+  },
+  retryButton: {
+    alignSelf: "flex-start",
+    marginTop: spacing.sm,
   },
   notice: {
     fontFamily: typography.fontFamily.regular,

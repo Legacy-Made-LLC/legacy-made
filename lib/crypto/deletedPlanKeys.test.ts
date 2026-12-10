@@ -203,6 +203,39 @@ describe("removeDeletedPlansRecoveryCopies", () => {
       removeDeletedPlansRecoveryCopies([DELETED_HERE], keys),
     ).rejects.toThrow("Network request failed");
   });
+
+  it("goes on past a plan whose 30 days ended after the list was read", async () => {
+    const keys = {
+      deleteDek: jest.fn(async (planId: string) => {
+        if (planId === DELETED_HERE) {
+          throw new ApiClientError("Plan not found", 404);
+        }
+      }),
+    };
+
+    await removeDeletedPlansRecoveryCopies(
+      [DELETED_HERE, DELETED_ELSEWHERE],
+      keys,
+    );
+
+    expect(keys.deleteDek.mock.calls).toEqual([
+      [DELETED_HERE, "recovery"],
+      [DELETED_ELSEWHERE, "recovery"],
+    ]);
+  });
+
+  it("still fails for a refusal that isn't about a plan that is gone", async () => {
+    const keys = {
+      deleteDek: jest.fn(async () => {
+        throw new ApiClientError("Too many requests", 429);
+      }),
+    };
+
+    await expect(
+      removeDeletedPlansRecoveryCopies([DELETED_HERE, DELETED_ELSEWHERE], keys),
+    ).rejects.toThrow("Too many requests");
+    expect(keys.deleteDek).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("shareDeletedPlanKeysWithDevice", () => {

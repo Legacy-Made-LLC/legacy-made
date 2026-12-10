@@ -9,10 +9,7 @@
 import { ApiClientError } from "@/api/errors";
 import type { DeletedPlan, Plan } from "@/api/types";
 import { isQuotaExceededFor } from "@/lib/entitlementHelpers";
-import {
-  getOwnedPlanName,
-  getOwnedPlanNameInSentence,
-} from "@/lib/planDisplay";
+import { getOwnedPlanNameInSentence } from "@/lib/planDisplay";
 
 /**
  * Days a deleted plan can be restored. The API decides the real date
@@ -65,15 +62,28 @@ export interface DeletePlanConfirmation {
 
 /**
  * What to ask before deleting a plan.
+ *
+ * - Says what a deleted plan is like (nobody opens it, its owner included),
+ *   who is told, and how long it can be restored.
+ * - For the user's own plan it adds the one thing that gets in the way of a
+ *   restore: a new plan of their own.
+ *
  * @param plan the plan about to be deleted
  */
 export function describeDeleteConfirmation(plan: Plan): DeletePlanConfirmation {
+  const paragraphs = [
+    "While it’s deleted, no one can open it, including you. Anyone it’s shared with will lose access, and we’ll let them know by email.",
+    `You can restore it from Plans for the next ${PLAN_RESTORE_WINDOW_DAYS} days. After that, it and everything in it will be permanently deleted.`,
+  ];
+  if (plan.planType === "self") {
+    paragraphs.push(
+      "If you start a new plan of your own before then, this one can’t be restored while you have the new one.",
+    );
+  }
   return {
     title: `Delete ${getOwnedPlanNameInSentence(plan)}?`,
-    message:
-      "It will be taken off your plans. Anyone it’s shared with will lose access and be told by email.\n\n" +
-      `You can restore it from the Plans tab for ${PLAN_RESTORE_WINDOW_DAYS} days. After that, everything in it is deleted for good.`,
-    confirmLabel: "Delete Plan",
+    message: paragraphs.join("\n\n"),
+    confirmLabel: "Delete plan",
   };
 }
 
@@ -108,10 +118,15 @@ export type RestoreFailure =
  * What to do when a plan couldn't be restored.
  *
  * @param error what the restore request rejected with
+ * @param plan the plan that wasn't restored. A sentence about a plan that
+ *   has left the list names it, since it can't be shown next to it.
  * @returns "plan-limit" when the account has no room for the plan, else a
  *   sentence to show
  */
-export function describeRestoreError(error: unknown): RestoreFailure {
+export function describeRestoreError(
+  error: unknown,
+  plan: DeletedPlan,
+): RestoreFailure {
   if (isQuotaExceededFor(error, "family_profiles")) {
     return { kind: "plan-limit" };
   }
@@ -120,13 +135,13 @@ export function describeRestoreError(error: unknown): RestoreFailure {
       return {
         kind: "message",
         message:
-          "You’ve started a new plan of your own since this one was deleted, so it can’t be restored.",
+          "You’ve started a new plan of your own since this one was deleted. An account keeps one plan of its own, so this one can’t be restored while you have the new one.",
       };
     }
     if (error.statusCode === 404) {
       return {
         kind: "message",
-        message: "This plan can no longer be restored.",
+        message: `${getOwnedPlanNameInSentence(plan, "start")} can no longer be restored.`,
       };
     }
     if (error.statusCode === TOO_MANY_REQUESTS_STATUS) {
@@ -143,28 +158,123 @@ export function describeRestoreError(error: unknown): RestoreFailure {
   };
 }
 
+/** What the Plans list says once a plan has been restored. */
+export function describeRestored(plan: Plan): string {
+  return `${getOwnedPlanNameInSentence(plan, "start")} has been restored.`;
+}
+
 /**
- * The line under a deleted plan's name: how long it can still be restored.
- *
- * @param plan the deleted plan
- * @param timeZone IANA zone to write the date in; the device's when omitted
- * @returns e.g. "Can be restored until January 9"
+ * What to add to the plan-limit note when a restore is what it stopped.
+ * The note itself says the account's plans are all in use.
  */
-export function describeRestoreDeadline(
-  plan: DeletedPlan,
-  timeZone?: string,
-): string {
-  const lastDay = new Date(plan.purgeAt).toLocaleDateString("en-US", {
+export const RESTORE_NEEDS_ROOM_NOTE =
+  "To restore this plan, you’d need to delete another one first.";
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** "January 9", for the calendar day `instant` falls on in `timeZone`. */
+function formatDay(instant: Date, timeZone: string | undefined): string {
+  return instant.toLocaleDateString("en-US", {
     month: "long",
     day: "numeric",
     timeZone,
   });
-  return `Can be restored until ${lastDay}`;
+}
+
+/**
+ * The calendar day before the one `instant` falls on.
+ *
+ * Steps back an hour at a time until the day changes, so a day of 23 or 25
+ * hours (a clock change) can't make it skip or repeat a day.
+ */
+function formatDayBefore(instant: Date, timeZone: string | undefined): string {
+  const day = formatDay(instant, timeZone);
+  for (let hoursBack = 1; hoursBack <= 25; hoursBack++) {
+    const earlier = new Date(instant.getTime() - hoursBack * HOUR_MS);
+    const earlierDay = formatDay(earlier, timeZone);
+    if (earlierDay !== day) return earlierDay;
+  }
+  return day;
+}
+
+/**
+ * How long a deleted plan can still be restored, worded to follow "can be
+ * restored" or "you can restore it".
+ *
+ * `purgeAt` is a moment, usually in the middle of a day, so naming that day
+ * would promise hours the plan doesn't have:
+ * - Before the last day: the last whole day, "through January 8".
+ * - On the last day: the time, "until 3:00 PM today".
+ *
+ * @param plan the deleted plan
+ * @param now the current time
+ * @param timeZone IANA zone to write the date in; the device's when omitted
+ * @returns the phrase, or null once the plan can't be restored anymore
+ */
+export function describeRestoreWindow(
+  plan: DeletedPlan,
+  now: Date,
+  timeZone?: string,
+): string | null {
+  const purgeAt = new Date(plan.purgeAt);
+  if (purgeAt.getTime() <= now.getTime()) return null;
+
+  const isLastDay =
+    purgeAt.getTime() - now.getTime() < 24 * HOUR_MS &&
+    formatDay(purgeAt, timeZone) === formatDay(now, timeZone);
+  if (isLastDay) {
+    const time = purgeAt.toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone,
+    });
+    return `until ${time} today`;
+  }
+  return `through ${formatDayBefore(purgeAt, timeZone)}`;
+}
+
+/**
+ * The line under a deleted plan's name: how long it can still be restored.
+ *
+ * @param plan the deleted plan
+ * @param now the current time
+ * @param timeZone IANA zone to write the date in; the device's when omitted
+ * @returns e.g. "Can be restored through January 8"
+ */
+export function describeRestoreDeadline(
+  plan: DeletedPlan,
+  now: Date,
+  timeZone?: string,
+): string {
+  const restoreWindow = describeRestoreWindow(plan, now, timeZone);
+  return restoreWindow
+    ? `Can be restored ${restoreWindow}`
+    : "Can no longer be restored";
+}
+
+/**
+ * What the Plans list says right after a plan was deleted. The plan sits in
+ * "Recently deleted" at the end of the list, usually off screen.
+ *
+ * @param plan the plan just deleted
+ * @param now the current time
+ * @param timeZone IANA zone to write the date in; the device's when omitted
+ */
+export function describeDeleted(
+  plan: DeletedPlan,
+  now: Date,
+  timeZone?: string,
+): string {
+  const name = getOwnedPlanNameInSentence(plan, "start");
+  const restoreWindow = describeRestoreWindow(plan, now, timeZone);
+  return restoreWindow
+    ? `${name} was deleted. You can restore it below ${restoreWindow}.`
+    : `${name} was deleted.`;
 }
 
 /** What a screen reader says for a deleted plan's restore button. */
 export function describeRestoreAction(plan: DeletedPlan): string {
-  return `Restore ${getOwnedPlanName(plan)}`;
+  return `Restore ${getOwnedPlanNameInSentence(plan)}`;
 }
 
 /**
