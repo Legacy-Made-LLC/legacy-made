@@ -11,6 +11,8 @@ import {
   initialPeriod,
   listPlanOptions,
   PAYWALL_VARIANTS,
+  placementCopy,
+  PLAN_LIMIT_PLACEMENT,
   welcomeContinueLabel,
   welcomePlanLine,
   parseEmphasis,
@@ -326,9 +328,58 @@ describe("welcomeContinueLabel", () => {
     ["messages_limit_reached", "Continue to your messages"],
     ["info_limit_reached", "Continue to your information"],
     ["trusted_limit_reached", "Continue to your family"],
+    ["plan_limit_reached", "Continue to your plans"],
     ["settings_upgrade", "Continue"],
     [undefined, "Continue"],
   ])("%s → %s", (placement, label) => {
     expect(welcomeContinueLabel(placement)).toBe(label);
+  });
+});
+
+describe("placementCopy", () => {
+  it("names the person when the app knows who the plan is for", () => {
+    expect(
+      placementCopy(PLAN_LIMIT_PLACEMENT, { subjectName: " Dad " }).headline,
+    ).toBe("Add *Dad\u2019s plan* too.");
+  });
+
+  it("stays generic when no name is known", () => {
+    for (const subjectName of [undefined, null, "  "]) {
+      expect(
+        placementCopy(PLAN_LIMIT_PLACEMENT, { subjectName }).headline,
+      ).toBe("Room for *another plan.*");
+    }
+  });
+
+  it("says how many plans upgrading includes, when known", () => {
+    expect(
+      placementCopy(PLAN_LIMIT_PLACEMENT, { plansIncluded: 3 }).subhead,
+    ).toContain("up to 3 plans");
+    expect(
+      placementCopy(PLAN_LIMIT_PLACEMENT, { plansIncluded: null }).subhead,
+    ).not.toMatch(/\d/);
+  });
+
+  it("marks its accent the way the headline parser expects", () => {
+    const { headline } = placementCopy(PLAN_LIMIT_PLACEMENT, {
+      subjectName: "Dad",
+    });
+    expect(parseEmphasis(headline ?? "")).toEqual([
+      { text: "Add ", emphasis: false },
+      { text: "Dad\u2019s plan", emphasis: true },
+      { text: " too.", emphasis: false },
+    ]);
+  });
+
+  it("leaves every other placement to the variant's own wording", () => {
+    expect(placementCopy("trusted_limit_reached")).toEqual({});
+    expect(placementCopy(undefined)).toEqual({});
+  });
+
+  it("gives way to wording set on the offering", () => {
+    const offeringCopy = parsePaywallCopy({ headline: "From the dashboard" });
+    const copy = { ...placementCopy(PLAN_LIMIT_PLACEMENT), ...offeringCopy };
+    expect(copy.headline).toBe("From the dashboard");
+    expect(copy.subhead).toContain("Each person gets a plan");
   });
 });

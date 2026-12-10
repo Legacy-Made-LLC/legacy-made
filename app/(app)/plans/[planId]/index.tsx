@@ -1,0 +1,346 @@
+/**
+ * Plan detail - One plan, and what the user can do with it
+ *
+ * For a plan the user owns (their own or one they manage):
+ * - its name, and for a managed plan who it is for
+ * - "Open this plan" when it isn't the open one
+ * - a way to edit its name and details
+ * - who can see it (see PlanTrustedContacts)
+ *
+ * For a plan shared with the user: its name, who shared it, the access they
+ * were given, and "Open this plan".
+ *
+ * Nothing here opens a plan by accident: switching only happens through the
+ * "Open this plan" button.
+ */
+
+import { Ionicons } from "@expo/vector-icons";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import React from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { describeSharedPlanAccess } from "@/components/family/SharedPlanCard";
+import { OpenNowBadge, PlanAvatar } from "@/components/plans/PlanAvatar";
+import { PlanTrustedContacts } from "@/components/plans/PlanTrustedContacts";
+import { AnimatedListItem } from "@/components/ui/AnimatedListItem";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { SkeletonCard } from "@/components/ui/SkeletonCard";
+import { colors, spacing, typography } from "@/constants/theme";
+import { usePlan } from "@/data/PlanProvider";
+import {
+  usePlanList,
+  type OwnedPlanListItem,
+  type PlanListItem,
+  type SharedPlanListItem,
+} from "@/hooks/usePlanList";
+import { usePlanSwitching } from "@/hooks/usePlanSwitching";
+import { getRelationshipLabel } from "@/lib/planSubject";
+
+/** Chip size at the top of the screen. */
+const HERO_AVATAR_SIZE = 72;
+
+export default function PlanDetailScreen() {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { planId } = useLocalSearchParams<{ planId: string }>();
+  const { isLoading: isLoadingPlans } = usePlan();
+  const { ownPlan, managedPlans, sharedPlans, isLoadingShared } = usePlanList();
+
+  const everyPlan: PlanListItem[] = [
+    ...(ownPlan ? [ownPlan] : []),
+    ...managedPlans,
+    ...sharedPlans,
+  ];
+  const item = everyPlan.find((candidate) => candidate.id === planId) ?? null;
+
+  if (!item) {
+    const isStillLoading = isLoadingPlans || isLoadingShared;
+    return (
+      <View style={[styles.container, styles.content]}>
+        {isStillLoading ? (
+          <SkeletonCard />
+        ) : (
+          <View style={styles.missing}>
+            <Text style={styles.missingTitle}>
+              This plan isn’t available anymore
+            </Text>
+            <Text style={styles.missingBody}>
+              It may have been removed, or your access to it may have changed.
+            </Text>
+            <Button
+              title="Back to Plans"
+              variant="secondary"
+              onPress={() => router.back()}
+            />
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: insets.bottom + spacing.xl },
+      ]}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.hero}>
+        <PlanAvatar
+          initial={item.initial}
+          accent={item.accent}
+          size={HERO_AVATAR_SIZE}
+        />
+        <Text style={styles.planName} accessibilityRole="header">
+          {item.name}
+        </Text>
+        {item.detail && <Text style={styles.planDetail}>{item.detail}</Text>}
+        {item.isOpen && (
+          <View style={styles.heroBadge}>
+            <OpenNowBadge />
+          </View>
+        )}
+      </View>
+
+      {item.kind === "shared" ? (
+        <SharedPlanDetail item={item} />
+      ) : (
+        <OwnedPlanDetail item={item} />
+      )}
+    </ScrollView>
+  );
+}
+
+/** Detail for the user's own plan or a plan they manage. */
+function OwnedPlanDetail({ item }: { item: OwnedPlanListItem }) {
+  const router = useRouter();
+  const { switchToOwnedPlan } = usePlanSwitching();
+  const { plan } = item;
+  const isManaged = item.kind === "managed";
+
+  const fullName = [plan.forName, plan.forLastName]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .join(" ");
+
+  const openEdit = () =>
+    router.push({
+      pathname: "/plans/[planId]/edit",
+      params: { planId: plan.id },
+    });
+
+  return (
+    <>
+      {!item.isOpen && (
+        <AnimatedListItem index={0}>
+          <Button
+            title="Open this plan"
+            onPress={() => switchToOwnedPlan(plan)}
+            style={styles.openButton}
+          />
+        </AnimatedListItem>
+      )}
+
+      <AnimatedListItem index={1}>
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>
+            {isManaged ? "Who this plan is for" : "About this plan"}
+          </Text>
+          <Card>
+            {isManaged ? (
+              <>
+                <InfoRow label="Name" value={fullName} />
+                <InfoRow label="You call them" value={plan.forCalledName} />
+                <InfoRow
+                  label="Relationship"
+                  value={getRelationshipLabel(plan.forRelationship)}
+                />
+                <InfoRow label="Email" value={plan.forEmail} />
+              </>
+            ) : (
+              <InfoRow label="Plan name" value={item.name} />
+            )}
+            <Pressable
+              onPress={openEdit}
+              style={({ pressed }) => [
+                styles.editLink,
+                pressed && styles.editLinkPressed,
+              ]}
+              accessibilityRole="button"
+            >
+              <Ionicons
+                name="create-outline"
+                size={18}
+                color={colors.primaryStrong}
+              />
+              <Text style={styles.editLinkText}>
+                {isManaged ? "Edit details" : "Rename this plan"}
+              </Text>
+            </Pressable>
+          </Card>
+        </View>
+      </AnimatedListItem>
+
+      <AnimatedListItem index={2}>
+        <PlanTrustedContacts plan={plan} isOpen={item.isOpen} />
+      </AnimatedListItem>
+    </>
+  );
+}
+
+/** Detail for a plan someone shared with the user. */
+function SharedPlanDetail({ item }: { item: SharedPlanListItem }) {
+  const { switchToSharedPlan } = usePlanSwitching();
+  const { sharedPlan } = item;
+  const ownerName =
+    `${sharedPlan.ownerFirstName} ${sharedPlan.ownerLastName}`.trim();
+
+  return (
+    <>
+      {!item.isOpen && (
+        <AnimatedListItem index={0}>
+          <Button
+            title="Open this plan"
+            onPress={() => switchToSharedPlan(sharedPlan)}
+            style={styles.openButton}
+          />
+        </AnimatedListItem>
+      )}
+
+      <AnimatedListItem index={1}>
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Shared with you</Text>
+          <Card>
+            <InfoRow label="Shared by" value={ownerName} />
+            <InfoRow
+              label="Your access"
+              value={describeSharedPlanAccess(sharedPlan)}
+            />
+          </Card>
+        </View>
+      </AnimatedListItem>
+    </>
+  );
+}
+
+interface InfoRowProps {
+  label: string;
+  /** Nothing is rendered when there is no value */
+  value: string | null | undefined;
+}
+
+/** One labeled fact about a plan; read as a single line by screen readers. */
+function InfoRow({ label, value }: InfoRowProps) {
+  const text = value?.trim();
+  if (!text) return null;
+
+  return (
+    <View
+      style={styles.infoRow}
+      accessible
+      accessibilityLabel={`${label}: ${text}`}
+    >
+      <Text style={styles.infoLabel}>{label}</Text>
+      <Text style={styles.infoValue}>{text}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  content: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+  },
+  hero: {
+    alignItems: "center",
+    marginBottom: spacing.xl,
+  },
+  planName: {
+    fontFamily: typography.fontFamily.serifBold,
+    fontSize: typography.sizes.displayMedium,
+    color: colors.textPrimary,
+    textAlign: "center",
+    marginTop: spacing.md,
+  },
+  planDetail: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.body,
+    color: colors.textSecondary,
+    textAlign: "center",
+    marginTop: spacing.xs,
+  },
+  heroBadge: {
+    marginTop: spacing.sm,
+  },
+  openButton: {
+    marginBottom: spacing.xl,
+  },
+  section: {
+    marginBottom: spacing.xl,
+  },
+  sectionLabel: {
+    fontFamily: typography.fontFamily.medium,
+    fontSize: typography.sizes.label,
+    color: colors.textTertiary,
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    marginBottom: spacing.md,
+  },
+  infoRow: {
+    marginBottom: spacing.md,
+  },
+  infoLabel: {
+    fontFamily: typography.fontFamily.medium,
+    fontSize: typography.sizes.caption,
+    color: colors.textTertiary,
+    marginBottom: 2,
+  },
+  infoValue: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.body,
+    color: colors.textPrimary,
+  },
+  editLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: spacing.sm,
+    minHeight: 44,
+  },
+  editLinkPressed: {
+    opacity: 0.6,
+  },
+  editLinkText: {
+    fontFamily: typography.fontFamily.medium,
+    fontSize: typography.sizes.body,
+    color: colors.primaryStrong,
+  },
+  // Plan not found
+  missing: {
+    alignItems: "stretch",
+    paddingTop: spacing.xl,
+  },
+  missingTitle: {
+    fontFamily: typography.fontFamily.serifBold,
+    fontSize: typography.sizes.titleLarge,
+    color: colors.textPrimary,
+    textAlign: "center",
+    marginBottom: spacing.sm,
+  },
+  missingBody: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.body,
+    color: colors.textSecondary,
+    textAlign: "center",
+    lineHeight: typography.sizes.body * typography.lineHeights.relaxed,
+    marginBottom: spacing.xl,
+  },
+});

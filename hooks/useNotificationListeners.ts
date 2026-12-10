@@ -132,8 +132,17 @@ export function useNotificationListeners() {
         const notifData = data as NotificationData | undefined;
         if (notifData?.type === "reminder") {
           router.push("/(app)/(tabs)/home");
+        } else if (
+          notifData?.type === "invitation_accepted" ||
+          notifData?.type === "invitation_declined"
+        ) {
+          // A trusted contact answered: show that plan and who can see it.
+          router.push({
+            pathname: "/plans/[planId]",
+            params: { planId: notifData.planId },
+          });
         } else {
-          router.push("/(app)/(tabs)/family");
+          router.push("/(app)/(tabs)/plans");
         }
       },
     );

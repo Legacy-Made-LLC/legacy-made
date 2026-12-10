@@ -6,6 +6,7 @@ import {
 } from "@/constants/theme";
 import React from "react";
 import {
+  ActivityIndicator,
   Pressable,
   StyleSheet,
   Text,
@@ -27,6 +28,11 @@ interface ButtonProps {
   onPress: () => void;
   variant?: ButtonVariant;
   disabled?: boolean;
+  /**
+   * Shows a spinner in place of the title and ignores presses, keeping the
+   * button's color. Use while the button's action is running.
+   */
+  loading?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -35,6 +41,7 @@ export function Button({
   onPress,
   variant = "primary",
   disabled = false,
+  loading = false,
   style,
 }: ButtonProps) {
   const scale = useSharedValue(1);
@@ -88,10 +95,17 @@ export function Button({
       onPress={onPress}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      disabled={disabled}
+      disabled={disabled || loading}
       style={[styles.button, getButtonStyle(), animatedStyle, style]}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
     >
-      <Text style={[styles.text, getTextStyle()]}>{title}</Text>
+      {loading ? (
+        <ActivityIndicator color={StyleSheet.flatten(getTextStyle()).color} />
+      ) : (
+        <Text style={[styles.text, getTextStyle()]}>{title}</Text>
+      )}
     </AnimatedPressable>
   );
 }

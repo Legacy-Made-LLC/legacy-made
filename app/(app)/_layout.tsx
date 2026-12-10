@@ -27,6 +27,10 @@ import { useCreateEntry } from "@/hooks/queries";
 import { useAccessRevocationGuard } from "@/hooks/useAccessRevocationGuard";
 import { ReminderEnablePrompt } from "@/components/notifications/ReminderEnablePrompt";
 import { useAutoMigration } from "@/hooks/useAutoMigration";
+import {
+  FirstPlanSetupContext,
+  useFirstPlanSetup,
+} from "@/hooks/useFirstPlanSetup";
 import { usePendingInvitation } from "@/hooks/usePendingInvitation";
 import { usePreferences } from "@/hooks/queries/usePreferencesQuery";
 import { useNotificationListeners } from "@/hooks/useNotificationListeners";
@@ -137,11 +141,16 @@ const AppContent = React.memo(function AppContent() {
   const { pendingContact, clearPendingContact } = useOnboardingContext();
   const {
     planId,
+    isViewingSharedPlan,
     isLoading: isPlanLoading,
     error: planError,
     refetch: refetchPlan,
   } = usePlan();
   const entitlements = useEntitlements();
+
+  // An account with no plan: create the one chosen during sign-up, or get
+  // this device ready and let the user choose (see PlansOverview).
+  const firstPlanSetup = useFirstPlanSetup();
 
   // Guard against revoked shared plan access
   useAccessRevocationGuard();
@@ -189,41 +198,69 @@ const AppContent = React.memo(function AppContent() {
   // Create entry mutation for saving onboarding contact
   const createContactMutation = useCreateEntry("contacts.primary");
 
-  // Save the pending contact from onboarding after authentication and plan is ready
+  // Save the contact typed during onboarding once the user's first plan is
+  // open. A shared plan doesn't count: the contact belongs on a plan the
+  // user owns.
+  const createContact = createContactMutation.mutateAsync;
   useEffect(() => {
-    if (pendingContact && planId && !hasSavedPendingContact.current) {
-      hasSavedPendingContact.current = true;
-      // Combine firstName and lastName for the Contact type
-      const fullName =
-        `${pendingContact.firstName} ${pendingContact.lastName}`.trim();
-
-      createContactMutation
-        .mutateAsync({
-          title: fullName,
-          notes: undefined,
-          completionStatus: "draft",
-          metadata: {
-            firstName: pendingContact.firstName,
-            lastName: pendingContact.lastName,
-            relationship: pendingContact.relationship,
-            phone: pendingContact.phone || "",
-            email: pendingContact.email,
-            isPrimary: true,
-          },
-          metadataSchema: CONTACT_METADATA_SCHEMA,
-        })
-        .then(() => {
-          clearPendingContact();
-          // TanStack Query handles cache invalidation automatically
-        });
+    if (
+      !pendingContact ||
+      !planId ||
+      isViewingSharedPlan ||
+      hasSavedPendingContact.current
+    ) {
+      return;
     }
-  }, [pendingContact, planId, createContactMutation, clearPendingContact]);
+    hasSavedPendingContact.current = true;
+    // Combine firstName and lastName for the Contact type
+    const fullName =
+      `${pendingContact.firstName} ${pendingContact.lastName}`.trim();
+
+    createContact({
+      title: fullName,
+      notes: undefined,
+      completionStatus: "draft",
+      metadata: {
+        firstName: pendingContact.firstName,
+        lastName: pendingContact.lastName,
+        relationship: pendingContact.relationship,
+        phone: pendingContact.phone || "",
+        email: pendingContact.email,
+        // A caregiver can name a backup contact instead of the lead one.
+        isPrimary: pendingContact.role !== "backup",
+      },
+      metadataSchema: CONTACT_METADATA_SCHEMA,
+    })
+      .then(() => {
+        clearPendingContact();
+        // TanStack Query handles cache invalidation automatically
+      })
+      .catch((error) => {
+        logger.error("Couldn't save the contact from onboarding", error);
+      });
+  }, [
+    pendingContact,
+    planId,
+    isViewingSharedPlan,
+    createContact,
+    clearPendingContact,
+  ]);
 
   // Access crypto context for recovery detection
   const crypto = useCrypto();
 
   // Show loading while plan is being fetched
   if ((isPlanLoading && !planId) || entitlements.isLoading) {
+    return <Loader branded />;
+  }
+
+  // Hold the app back while the first plan is created, or while this device
+  // gets its key: a plan created before the key is registered would have no
+  // copy of its key for this device.
+  if (
+    firstPlanSetup.status === "creating" ||
+    firstPlanSetup.isPreparingDevice
+  ) {
     return <Loader branded />;
   }
 
@@ -255,114 +292,134 @@ const AppContent = React.memo(function AppContent() {
   }
 
   return (
-    <View style={styles.container}>
-      <Header onMenuPress={() => setMenuVisible(true)} />
-      <Menu visible={menuVisible} onClose={() => setMenuVisible(false)} />
-      <ReminderEnablePrompt
-        shouldShowPrompt={showReminderPrompt}
-        onAccept={acceptReminderPrompt}
-        onDismiss={dismissReminderPrompt}
-      />
-      <EncryptionMigrationModal
-        ref={migrationModalRef}
-        phase={migrationPhase}
-        progress={migrationProgress}
-        onRetry={retryMigration}
-        onDismiss={dismissMigration}
-      />
-      <View style={styles.content}>
-        <Stack
-          screenOptions={{
-            // Use custom header to avoid native safe area handling
-            header: StackHeader,
-            contentStyle: {
-              backgroundColor: colors.background,
-            },
-          }}
-        >
-          <Stack.Screen
-            name="(tabs)"
-            options={{
-              headerShown: false,
+    <FirstPlanSetupContext.Provider value={firstPlanSetup}>
+      <View style={styles.container}>
+        <Header onMenuPress={() => setMenuVisible(true)} />
+        <Menu visible={menuVisible} onClose={() => setMenuVisible(false)} />
+        <ReminderEnablePrompt
+          shouldShowPrompt={showReminderPrompt}
+          onAccept={acceptReminderPrompt}
+          onDismiss={dismissReminderPrompt}
+        />
+        <EncryptionMigrationModal
+          ref={migrationModalRef}
+          phase={migrationPhase}
+          progress={migrationProgress}
+          onRetry={retryMigration}
+          onDismiss={dismissMigration}
+        />
+        <View style={styles.content}>
+          <Stack
+            screenOptions={{
+              // Use custom header to avoid native safe area handling
+              header: StackHeader,
+              contentStyle: {
+                backgroundColor: colors.background,
+              },
             }}
-          />
-          <Stack.Screen
-            name="index"
-            options={{
-              headerShown: false,
-            }}
-          />
-          <Stack.Screen
-            name="vault/[sectionId]/index"
-            options={{
-              title: "",
-            }}
-          />
-          <Stack.Screen
-            name="vault/[sectionId]/[taskId]/index"
-            options={{
-              title: "",
-            }}
-          />
-          <Stack.Screen
-            name="vault/[sectionId]/[taskId]/[entryId]"
-            options={{
-              title: "",
-            }}
-          />
-          <Stack.Screen
-            name="wishes/[sectionId]/index"
-            options={{
-              title: "",
-            }}
-          />
-          <Stack.Screen
-            name="wishes/[sectionId]/[taskId]/index"
-            options={{
-              title: "",
-            }}
-          />
-          <Stack.Screen
-            name="legacy/[sectionId]/index"
-            options={{
-              title: "",
-            }}
-          />
-          <Stack.Screen
-            name="legacy/[sectionId]/[taskId]/index"
-            options={{
-              title: "",
-            }}
-          />
-          <Stack.Screen
-            name="legacy/[sectionId]/[taskId]/[entryId]"
-            options={{
-              title: "",
-            }}
-          />
-          <Stack.Screen
-            name="legacy/[sectionId]/[taskId]/record"
-            options={{
-              presentation: "fullScreenModal",
-              headerShown: false,
-              animation: "slide_from_bottom",
-            }}
-          />
-          <Stack.Screen
-            name="family/contacts/new"
-            options={{
-              title: "Add Trusted Contact",
-            }}
-          />
-          <Stack.Screen
-            name="family/contacts/[contactId]"
-            options={{
-              title: "Trusted Contact",
-            }}
-          />
-        </Stack>
+          >
+            <Stack.Screen
+              name="(tabs)"
+              options={{
+                headerShown: false,
+              }}
+            />
+            <Stack.Screen
+              name="index"
+              options={{
+                headerShown: false,
+              }}
+            />
+            <Stack.Screen
+              name="vault/[sectionId]/index"
+              options={{
+                title: "",
+              }}
+            />
+            <Stack.Screen
+              name="vault/[sectionId]/[taskId]/index"
+              options={{
+                title: "",
+              }}
+            />
+            <Stack.Screen
+              name="vault/[sectionId]/[taskId]/[entryId]"
+              options={{
+                title: "",
+              }}
+            />
+            <Stack.Screen
+              name="wishes/[sectionId]/index"
+              options={{
+                title: "",
+              }}
+            />
+            <Stack.Screen
+              name="wishes/[sectionId]/[taskId]/index"
+              options={{
+                title: "",
+              }}
+            />
+            <Stack.Screen
+              name="legacy/[sectionId]/index"
+              options={{
+                title: "",
+              }}
+            />
+            <Stack.Screen
+              name="legacy/[sectionId]/[taskId]/index"
+              options={{
+                title: "",
+              }}
+            />
+            <Stack.Screen
+              name="legacy/[sectionId]/[taskId]/[entryId]"
+              options={{
+                title: "",
+              }}
+            />
+            <Stack.Screen
+              name="legacy/[sectionId]/[taskId]/record"
+              options={{
+                presentation: "fullScreenModal",
+                headerShown: false,
+                animation: "slide_from_bottom",
+              }}
+            />
+            <Stack.Screen
+              name="plans/new"
+              options={{
+                title: "Add a Person",
+              }}
+            />
+            <Stack.Screen
+              name="plans/[planId]/index"
+              options={{
+                title: "Plan",
+              }}
+            />
+            <Stack.Screen
+              name="plans/[planId]/edit"
+              options={{
+                title: "Edit Plan",
+              }}
+            />
+            <Stack.Screen
+              name="family/contacts/new"
+              options={{
+                title: "Add Trusted Contact",
+              }}
+            />
+            <Stack.Screen
+              name="family/contacts/[contactId]"
+              options={{
+                title: "Trusted Contact",
+              }}
+            />
+          </Stack>
+        </View>
       </View>
-    </View>
+    </FirstPlanSetupContext.Provider>
   );
 });
 

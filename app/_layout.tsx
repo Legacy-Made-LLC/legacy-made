@@ -32,6 +32,7 @@ import { Toast } from "@/components/ui/Toast";
 import { KeyValueProvider } from "@/contexts/KeyValueContext";
 import { LocaleProvider } from "@/contexts/LocaleContext";
 import { NotificationPromptProvider } from "@/contexts/NotificationPromptContext";
+import { PlanLocaleProvider } from "@/contexts/PlanLocaleProvider";
 import { PlanTransitionProvider } from "@/contexts/PlanTransitionContext";
 import { EntitlementsProvider } from "@/data/EntitlementsProvider";
 import { OnboardingProvider } from "@/data/OnboardingContext";
@@ -132,51 +133,53 @@ export default Sentry.wrap(function RootLayout() {
                     <KeyValueProvider>
                       <OnboardingProvider>
                         <PlanProvider>
-                          <NotificationPromptProvider>
-                            <CryptoProvider>
-                              <EntitlementsProvider>
-                                <PlanTransitionProvider>
-                                  <Stack
-                                    screenOptions={{
-                                      headerShown: false,
-                                      animation: "fade",
-                                    }}
-                                    initialRouteName="index"
-                                  >
-                                    <Stack.Screen name="index" />
-                                    <Stack.Screen name="(app)" />
-                                    <Stack.Screen
-                                      name="(modals)"
-                                      options={{
-                                        presentation: "fullScreenModal",
-                                        animation: "slide_from_bottom",
-                                      }}
-                                    />
-                                    <Stack.Screen name="(auth)" />
-                                    <Stack.Screen
-                                      name="(onboarding)"
-                                      options={{ animation: "fade" }}
-                                    />
-                                    <Stack.Screen
-                                      name="invitations/[token]"
-                                      options={{
+                          <PlanLocaleProvider>
+                            <NotificationPromptProvider>
+                              <CryptoProvider>
+                                <EntitlementsProvider>
+                                  <PlanTransitionProvider>
+                                    <Stack
+                                      screenOptions={{
                                         headerShown: false,
+                                        animation: "fade",
                                       }}
-                                    />
-                                    <Stack.Screen
-                                      name="settings"
-                                      options={{ headerShown: false }}
-                                    />
-                                  </Stack>
-                                  <StatusBar style="dark" />
-                                  <Toast />
-                                  <PausedMutationBanner />
-                                  <UpdatesOnResume />
-                                  <DevMenu />
-                                </PlanTransitionProvider>
-                              </EntitlementsProvider>
-                            </CryptoProvider>
-                          </NotificationPromptProvider>
+                                      initialRouteName="index"
+                                    >
+                                      <Stack.Screen name="index" />
+                                      <Stack.Screen name="(app)" />
+                                      <Stack.Screen
+                                        name="(modals)"
+                                        options={{
+                                          presentation: "fullScreenModal",
+                                          animation: "slide_from_bottom",
+                                        }}
+                                      />
+                                      <Stack.Screen name="(auth)" />
+                                      <Stack.Screen
+                                        name="(onboarding)"
+                                        options={{ animation: "fade" }}
+                                      />
+                                      <Stack.Screen
+                                        name="invitations/[token]"
+                                        options={{
+                                          headerShown: false,
+                                        }}
+                                      />
+                                      <Stack.Screen
+                                        name="settings"
+                                        options={{ headerShown: false }}
+                                      />
+                                    </Stack>
+                                    <StatusBar style="dark" />
+                                    <Toast />
+                                    <PausedMutationBanner />
+                                    <UpdatesOnResume />
+                                    <DevMenu />
+                                  </PlanTransitionProvider>
+                                </EntitlementsProvider>
+                              </CryptoProvider>
+                            </NotificationPromptProvider>
+                          </PlanLocaleProvider>
                         </PlanProvider>
                       </OnboardingProvider>
                     </KeyValueProvider>

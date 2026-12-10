@@ -6,6 +6,7 @@ import type {
 import type { QuotaFeature, TierSummary } from "@/api/types";
 import type { PaywallVariant } from "@/components/paywall";
 import { formatStorageMB } from "@/lib/entitlementHelpers";
+import { possessive } from "@/lib/planDisplay";
 
 export const PAYWALL_VARIANTS: readonly PaywallVariant[] = [
   "editorial",
@@ -229,6 +230,49 @@ export function parsePaywallCopy(metadata: unknown): PaywallCopy {
   );
 }
 
+/**
+ * Placement for an account that asks to add a plan it has no room for.
+ * Map it to an offering in RC Targeting like the other `*_limit_reached`
+ * placements.
+ */
+export const PLAN_LIMIT_PLACEMENT = "plan_limit_reached";
+
+/** What the app knows when it opens the paywall for a placement. */
+export interface PlacementContext {
+  /** Who the plan being added is for ("Dad"), when the person was named */
+  subjectName?: string | null;
+  /** Plans Individual includes, counting the first; null when unknown */
+  plansIncluded?: number | null;
+}
+
+/**
+ * Built-in wording for a placement, used wherever the offering's metadata
+ * says nothing. Only the plan limit has its own; other placements use each
+ * variant's defaults.
+ *
+ * @param placement the paywall placement, e.g. "plan_limit_reached"
+ * @param context names and numbers to work into the wording
+ * @returns the fields to lay under the offering's copy
+ */
+export function placementCopy(
+  placement: string | undefined,
+  context: PlacementContext = {},
+): PaywallCopy {
+  if (placement !== PLAN_LIMIT_PLACEMENT) return {};
+
+  const name = context.subjectName?.trim();
+  const count = context.plansIncluded;
+  return {
+    headline: name
+      ? `Add *${possessive(name)} plan* too.`
+      : "Room for *another plan.*",
+    subhead:
+      count && count > 1
+        ? `Each person gets a plan of their own. Upgrading gives you up to ${count} plans, all in your account.`
+        : "Each person gets a plan of their own. Upgrading makes room for more, all in your account.",
+  };
+}
+
 /** One run of headline text, either plain or the italic accent. */
 export interface EmphasisSegment {
   text: string;
@@ -304,7 +348,7 @@ export const FALLBACK_TIERS: TierSummary[] = [
       wishes: -1,
       legacy_messages: -1,
       trusted_contacts: 3,
-      family_profiles: 0,
+      family_profiles: 2,
       storage_mb: 10240,
     },
   },
@@ -392,6 +436,8 @@ export function welcomeContinueLabel(placement: string | undefined): string {
       return "Continue to your family";
     case "storage_limit":
       return "Continue to your files";
+    case PLAN_LIMIT_PLACEMENT:
+      return "Continue to your plans";
     default:
       return "Continue";
   }

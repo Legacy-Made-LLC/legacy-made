@@ -26,6 +26,7 @@ import {
   type PaywallVariantProps,
 } from "@/components/paywall";
 import { EXTERNAL_LINKS } from "@/constants/links";
+import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import { useTierSummariesQuery } from "@/hooks/queries/useTierSummariesQuery";
 import { logger } from "@/lib/logger";
 import {
@@ -37,6 +38,7 @@ import {
   initialPeriod,
   parsePaywallCopy,
   parseVariant,
+  placementCopy,
   planLimitsFrom,
   type PlanOption,
 } from "@/lib/paywall";
@@ -73,6 +75,9 @@ export default function PaywallScreen() {
   const { user } = useUser();
 
   const tiersQuery = useTierSummariesQuery();
+  const limits = planLimitsFrom(tiersQuery.data);
+  // Who a plan-limit paywall is about, when the person was already named.
+  const { paywallSubjectName } = useUpgradePrompt();
 
   const [plans, setPlans] = useState<PlanOption[]>([]);
   const [selectedPeriod, setSelectedPeriod] = useState<BillingPeriod>("year");
@@ -224,7 +229,7 @@ export default function PaywallScreen() {
       try {
         const fresh = await entitlements.syncEntitlements();
         queryClient.setQueryData(queryKeys.entitlements.current(), fresh);
-        queryClient.invalidateQueries({ queryKey: queryKeys.plan.current() });
+        queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
         queryClient.invalidateQueries({
           queryKey: queryKeys.entitlements.all(),
         });
@@ -301,7 +306,7 @@ export default function PaywallScreen() {
       try {
         const fresh = await entitlements.syncEntitlements();
         queryClient.setQueryData(queryKeys.entitlements.current(), fresh);
-        queryClient.invalidateQueries({ queryKey: queryKeys.plan.current() });
+        queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
         queryClient.invalidateQueries({
           queryKey: queryKeys.entitlements.all(),
         });
@@ -347,8 +352,17 @@ export default function PaywallScreen() {
         plans={plans}
         selectedPeriod={period}
         savingsPercent={annualSavingsPercent(plans)}
-        copy={copy}
-        limits={planLimitsFrom(tiersQuery.data)}
+        // The placement's own wording sits under the offering's, so the
+        // dashboard can still replace any line.
+        copy={{
+          ...placementCopy(placement, {
+            subjectName: paywallSubjectName,
+            // family_profiles counts plans beyond the first.
+            plansIncluded: limits.individual.family_profiles + 1,
+          }),
+          ...copy,
+        }}
+        limits={limits}
         onSelectPlan={(next) => {
           setError(null);
           setSelectedPeriod(next);

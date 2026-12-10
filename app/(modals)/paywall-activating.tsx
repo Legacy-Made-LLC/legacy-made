@@ -89,7 +89,7 @@ export default function PaywallActivatingScreen() {
   useEffect(() => {
     const intervalId = setInterval(() => {
       if (finishedRef.current) return;
-      queryClient.invalidateQueries({ queryKey: queryKeys.plan.current() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
       queryClient.invalidateQueries({ queryKey: queryKeys.entitlements.all() });
     }, POLL_INTERVAL_MS);
     const stopId = setTimeout(() => {
@@ -119,7 +119,7 @@ export default function PaywallActivatingScreen() {
     try {
       const fresh = await entitlements.syncEntitlements();
       queryClient.setQueryData(queryKeys.entitlements.current(), fresh);
-      queryClient.invalidateQueries({ queryKey: queryKeys.plan.current() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
       queryClient.invalidateQueries({
         queryKey: queryKeys.entitlements.all(),
       });

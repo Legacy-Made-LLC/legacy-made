@@ -17,6 +17,29 @@ export interface PaidLimitContext {
   trustedContactsLimit?: number;
   /** The plan's storage limit in MB; -1 or undefined when unknown or unlimited */
   storageLimitMB?: number;
+  /**
+   * How many plans the subscription includes, counting the first; null or
+   * undefined when unknown or unlimited
+   */
+  plansIncluded?: number | null;
+}
+
+/**
+ * The plain note for a subscriber who has every plan their subscription
+ * includes. Shown inline next to "Add a plan"; never sells anything.
+ * @param plansIncluded - plans the subscription includes, counting the first
+ */
+export function planLimitNote(plansIncluded?: number | null): string {
+  if (
+    plansIncluded === undefined ||
+    plansIncluded === null ||
+    plansIncluded < 1
+  ) {
+    return "You\u2019ve reached the number of plans your subscription includes.";
+  }
+  return plansIncluded === 1
+    ? "Your subscription includes 1 plan, and you\u2019ve reached that number."
+    : `Your subscription includes ${plansIncluded} plans, and you\u2019ve reached that number.`;
 }
 
 /**
@@ -38,6 +61,13 @@ export function paidLimitCopy(
     return {
       title: "All Trusted Contact Spots Are in Use",
       message: `${includes} Remove a contact you no longer need to invite someone new.`,
+    };
+  }
+
+  if (placement === "plan_limit_reached") {
+    return {
+      title: "You\u2019ve Reached Your Plan Limit",
+      message: planLimitNote(context.plansIncluded),
     };
   }
 

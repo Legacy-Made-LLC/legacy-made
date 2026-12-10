@@ -88,7 +88,7 @@ function usePillars() {
         icon: "people-outline" as const,
         totalItems: 0,
         taskKeys: [] as string[],
-        route: "/(app)/(tabs)/family" as Href,
+        route: "/(app)/(tabs)/plans" as Href,
         color: colors.featureFamily,
         tint: colors.featureFamilyTint,
         comingSoon: false,
@@ -212,12 +212,8 @@ export default function HomeScreen() {
   const { data: progress = {} } = useAllProgressQuery();
   const { isViewingSharedPlan } = usePlan();
   const t = useTranslations();
-  const {
-    showModal,
-    showGuidanceCard,
-    onModalDismissed,
-    onSilence,
-  } = useKeyBackupNudge();
+  const { showModal, showGuidanceCard, onModalDismissed, onSilence } =
+    useKeyBackupNudge();
   const {
     guidance,
     isLoading: guidanceLoading,

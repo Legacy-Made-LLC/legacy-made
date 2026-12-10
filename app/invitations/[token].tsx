@@ -238,9 +238,9 @@ export default function InvitationScreen() {
       router.dismiss();
       switchToSharedPlan(plan);
     } else {
-      // Plan data hasn't loaded yet — dismiss modal and go to Family tab
+      // Plan data hasn't loaded yet — dismiss modal and go to the Plans tab
       router.dismiss();
-      router.replace("/(app)/(tabs)/family");
+      router.replace("/(app)/(tabs)/plans");
     }
   };
 
