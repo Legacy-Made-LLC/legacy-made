@@ -140,6 +140,8 @@ export default function DeviceLinkingScreen() {
   const {
     ownedPlans,
     hasLoadedOwnedPlans,
+    isLoading: isPlanListLoading,
+    refetch: refetchPlans,
     activeOwnedPlanId,
     oldestOwnedPlanId,
     switchToOwnedPlan,
@@ -228,7 +230,13 @@ export default function DeviceLinkingScreen() {
     try {
       if (!userId) throw new Error("No user available");
       // An empty list that hasn't loaded would read as "nothing to link".
-      if (!hasLoadedOwnedPlans) throw new Error(PLANS_NOT_LOADED_MESSAGE);
+      // Say so, and load it again so the next tap can go ahead.
+      if (!hasLoadedOwnedPlans) {
+        refetchPlans().catch((refetchError: unknown) => {
+          logger.error("Couldn't reload the plan list", refetchError);
+        });
+        throw new Error(PLANS_NOT_LOADED_MESSAGE);
+      }
 
       // 1. The plans to link: owned plans this device can't unlock. With
       // none, an earlier attempt already brought every key over (the UI
@@ -518,6 +526,7 @@ export default function DeviceLinkingScreen() {
     keys,
     content,
     queryClient,
+    refetchPlans,
     ownedPlanIds,
     hasLoadedOwnedPlans,
     oldestOwnedPlanId,
@@ -1040,11 +1049,13 @@ export default function DeviceLinkingScreen() {
               <Pressable
                 style={[
                   styles.primaryButton,
-                  (isLoading || !hasLoadedOwnedPlans) &&
+                  (isLoading || isPlanListLoading) &&
                     styles.primaryButtonDisabled,
                 ]}
                 onPress={handleStartReceive}
-                disabled={isLoading || !hasLoadedOwnedPlans}
+                // Waits while the plan list loads. When it failed to load,
+                // a tap says so (see handleStartReceive).
+                disabled={isLoading || isPlanListLoading}
                 accessibilityRole="button"
                 accessibilityLabel="Generate session code"
               >

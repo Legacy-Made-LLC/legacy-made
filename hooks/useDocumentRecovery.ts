@@ -29,7 +29,7 @@ import { useCallback, useMemo, useState } from "react";
 import QuickCrypto from "react-native-quick-crypto";
 
 export function useDocumentRecovery() {
-  const { keys } = useApi();
+  const { keys, entries, wishes, messages } = useApi();
   const { ownedPlans } = usePlan();
   const { userId } = useAuth();
   const { completeRecovery } = useCrypto();
@@ -132,7 +132,13 @@ export function useDocumentRecovery() {
         // 7. Keep each recovered DEK on this device and store its copy
         //    wrapped for this device's key
         for (const { planId, dek } of recoveredDEKs) {
-          await adoptRecoveredPlanDEK(dek, { userId, planId, deviceKey, keys });
+          await adoptRecoveredPlanDEK(dek, {
+            userId,
+            planId,
+            deviceKey,
+            keys,
+            content: { entries, wishes, messages },
+          });
         }
 
         // 8. Complete recovery
@@ -149,7 +155,7 @@ export function useDocumentRecovery() {
         setIsRecovering(false);
       }
     },
-    [ownedPlanIds, userId, keys, completeRecovery],
+    [ownedPlanIds, userId, keys, entries, wishes, messages, completeRecovery],
   );
 
   return { recoverFromMnemonic, isRecovering, error, setError, isComplete };

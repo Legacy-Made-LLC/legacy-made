@@ -152,6 +152,7 @@ export default function RecoveryScreen() {
     oldestOwnedPlanId,
     switchToOwnedPlan,
     isLoading: isPlanLoading,
+    hasLoadedOwnedPlans,
   } = usePlan();
   const { userId } = useAuth();
   const { reason } = useLocalSearchParams<{ reason?: string }>();
@@ -281,7 +282,16 @@ export default function RecoveryScreen() {
 
   useEffect(() => {
     if (attemptedRef.current || isPlanLoading) return;
+    // The plan list failed to load, so which copies belong to the person's
+    // plans can't be told. Offer every option; the check runs if it loads.
+    if (!hasLoadedOwnedPlans) {
+      setRecoveryDocPlanIds(null);
+      setHasEscrowCopy(null);
+      setAutoState("manual");
+      return;
+    }
     attemptedRef.current = true;
+    setAutoState("checking");
 
     async function checkAndRecover() {
       try {
@@ -358,6 +368,7 @@ export default function RecoveryScreen() {
   }, [
     keys,
     isPlanLoading,
+    hasLoadedOwnedPlans,
     userId,
     isSettingUpAgain,
     ownedPlanIds,

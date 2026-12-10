@@ -977,8 +977,19 @@ export async function ensureDeviceKey(
 }
 
 /**
- * Keep a recovered plan DEK: store it on this device and upload the copy
+ * Keep a plan DEK that a recovery method gave back (Legacy Made recovery or
+ * the recovery document): store it on this device and upload the copy
  * wrapped for this device's key.
+ *
+ * One exception, the same rule as plan setup: when the device already holds
+ * a different DEK for the plan and that DEK opens one of the plan's items,
+ * the device keeps its own. A recovery copy is something any signed-in
+ * session can replace, so it must not overwrite a key that is working here.
+ *
+ * @param dek the DEK the recovery method returned
+ * @returns "kept-own-key" when the device's own DEK was kept instead
+ * @throws when the server can't be reached; the device's stored DEK is then
+ *   unchanged
  */
 export async function adoptRecoveredPlanDEK(
   dek: CryptoKey,
@@ -987,15 +998,36 @@ export async function adoptRecoveredPlanDEK(
     planId: string;
     deviceKey: DeviceKey;
     keys: Pick<KeysService, "storeDek">;
+    content: PlanContentApi;
   },
-): Promise<void> {
-  const { userId, planId, deviceKey, keys } = params;
-  await storePlanDEK(dek, userId, planId);
+): Promise<"adopted" | "kept-own-key"> {
+  const { userId, planId, deviceKey, keys, content } = params;
+
+  // Step 1: a different DEK already on this device wins when the plan's
+  // data opens with it.
+  const heldDEK = await getPlanDEK(userId, planId);
+  const keepsOwnKey =
+    heldDEK !== null &&
+    !(await isSameDEK(heldDEK, dek)) &&
+    (await checkDEKAgainstItems(
+      heldDEK,
+      await listEncryptedItems(planId, content),
+    )) === "opens";
+  if (keepsOwnKey) {
+    logger.error(
+      "E2EE: A recovered key isn't the key this device holds for the plan",
+    );
+  }
+  const dekToKeep = keepsOwnKey && heldDEK ? heldDEK : dek;
+
+  // Step 2: store it, and upload this device's copy of it.
+  await storePlanDEK(dekToKeep, userId, planId);
   await keys.storeDek({
     planId,
     recipientId: userId,
     dekType: "device",
-    encryptedDek: await wrapDEK(dek, deviceKey.publicKey),
+    encryptedDek: await wrapDEK(dekToKeep, deviceKey.publicKey),
     keyVersion: deviceKey.keyVersion,
   });
+  return keepsOwnKey ? "kept-own-key" : "adopted";
 }

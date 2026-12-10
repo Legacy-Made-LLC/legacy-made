@@ -528,7 +528,7 @@ export function useRetrySetupMutation() {
  */
 export function useEscrowRecoveryMutation() {
   const queryClient = useQueryClient();
-  const { keys } = useApi();
+  const { keys, entries, wishes, messages } = useApi();
 
   return useMutation({
     mutationFn: async ({
@@ -572,7 +572,13 @@ export function useEscrowRecoveryMutation() {
       // Step 3: keep the device key, then each recovered DEK.
       const deviceKey = await device.register();
       for (const { planId, dek } of recovered) {
-        await adoptRecoveredPlanDEK(dek, { userId, planId, deviceKey, keys });
+        await adoptRecoveredPlanDEK(dek, {
+          userId,
+          planId,
+          deviceKey,
+          keys,
+          content: { entries, wishes, messages },
+        });
       }
 
       logger.info("E2EE: Keys recovered from escrow");

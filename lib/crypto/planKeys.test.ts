@@ -61,6 +61,7 @@ import {
   wrapDEK,
 } from "./keys";
 import {
+  adoptRecoveredPlanDEK,
   DeviceKeyRevokedError,
   ensureDeviceKey,
   isDEKRuledOutByPlanData,
@@ -1868,6 +1869,146 @@ describe("prepareDeviceKeyForRecovery", () => {
     const deviceKey = await prepared.register();
 
     expect(deviceKey.keyVersion).toBe(2);
+  });
+});
+
+describe("adoptRecoveredPlanDEK", () => {
+  /** This device's registered key, as a recovery method would pass it. */
+  async function deviceKeyOf(keyPair: CryptoKeyPair) {
+    return {
+      publicKey: keyPair.publicKey,
+      publicKeyB64: await exportPublicKey(keyPair.publicKey),
+      keyVersion: 1,
+    };
+  }
+
+  it("stores a recovered key on a device that holds none for the plan, and uploads its copy", async () => {
+    const fake = makeFakeKeysApi();
+    const thisDevice = await registerThisDevice(fake);
+    const recoveredDEK = await generateDEK();
+
+    const outcome = await adoptRecoveredPlanDEK(recoveredDEK, {
+      userId: USER_ID,
+      planId: OLDEST_PLAN,
+      deviceKey: await deviceKeyOf(thisDevice),
+      keys: apiOf(fake),
+      content: await planContentEncryptedWith(recoveredDEK),
+    });
+
+    expect(outcome).toBe("adopted");
+    await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), recoveredDEK);
+    expect(fake.dekRecords).toHaveLength(1);
+    await expectSameDEK(
+      await unwrapDEK(fake.dekRecords[0].encryptedDek, thisDevice.privateKey),
+      recoveredDEK,
+    );
+  });
+
+  it("keeps the device's own key when the recovered one differs and the plan's data opens with the device's", async () => {
+    const fake = makeFakeKeysApi();
+    const thisDevice = await registerThisDevice(fake);
+    const heldDEK = await generateDEK();
+    await storePlanDEK(heldDEK, USER_ID, OLDEST_PLAN);
+    const recoveredDEK = await generateDEK();
+
+    const outcome = await adoptRecoveredPlanDEK(recoveredDEK, {
+      userId: USER_ID,
+      planId: OLDEST_PLAN,
+      deviceKey: await deviceKeyOf(thisDevice),
+      keys: apiOf(fake),
+      content: await planContentEncryptedWith(heldDEK),
+    });
+
+    expect(outcome).toBe("kept-own-key");
+    await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), heldDEK);
+    // The copy uploaded for this device is of the key it kept
+    expect(fake.dekRecords).toHaveLength(1);
+    await expectSameDEK(
+      await unwrapDEK(fake.dekRecords[0].encryptedDek, thisDevice.privateKey),
+      heldDEK,
+    );
+  });
+
+  it("takes the recovered key when the plan's data opens with it and not with the device's", async () => {
+    const fake = makeFakeKeysApi();
+    const thisDevice = await registerThisDevice(fake);
+    await storePlanDEK(await generateDEK(), USER_ID, OLDEST_PLAN);
+    const recoveredDEK = await generateDEK();
+
+    const outcome = await adoptRecoveredPlanDEK(recoveredDEK, {
+      userId: USER_ID,
+      planId: OLDEST_PLAN,
+      deviceKey: await deviceKeyOf(thisDevice),
+      keys: apiOf(fake),
+      content: await planContentEncryptedWith(recoveredDEK),
+    });
+
+    expect(outcome).toBe("adopted");
+    await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), recoveredDEK);
+  });
+
+  it("takes the recovered key when the plan holds nothing to check the device's key against", async () => {
+    const fake = makeFakeKeysApi();
+    const thisDevice = await registerThisDevice(fake);
+    await storePlanDEK(await generateDEK(), USER_ID, OLDEST_PLAN);
+    const recoveredDEK = await generateDEK();
+
+    const outcome = await adoptRecoveredPlanDEK(recoveredDEK, {
+      userId: USER_ID,
+      planId: OLDEST_PLAN,
+      deviceKey: await deviceKeyOf(thisDevice),
+      keys: apiOf(fake),
+      content: NOTHING_ENCRYPTED,
+    });
+
+    expect(outcome).toBe("adopted");
+    await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), recoveredDEK);
+  });
+
+  it("doesn't read the plan's data when the recovered key is the one the device holds", async () => {
+    const fake = makeFakeKeysApi();
+    const thisDevice = await registerThisDevice(fake);
+    const heldDEK = await generateDEK();
+    await storePlanDEK(heldDEK, USER_ID, OLDEST_PLAN);
+    const content = await planContentEncryptedWith(heldDEK);
+    content.wishes.listAll = async () => {
+      throw new Error("The plan's data should not be read");
+    };
+
+    const outcome = await adoptRecoveredPlanDEK(heldDEK, {
+      userId: USER_ID,
+      planId: OLDEST_PLAN,
+      deviceKey: await deviceKeyOf(thisDevice),
+      keys: apiOf(fake),
+      content,
+    });
+
+    expect(outcome).toBe("adopted");
+    expect(fake.dekRecords).toHaveLength(1);
+  });
+
+  it("fails and leaves the device's key in place when the plan's data can't be read", async () => {
+    const fake = makeFakeKeysApi();
+    const thisDevice = await registerThisDevice(fake);
+    const heldDEK = await generateDEK();
+    await storePlanDEK(heldDEK, USER_ID, OLDEST_PLAN);
+    const content = await planContentEncryptedWith(heldDEK);
+    content.wishes.listAll = async () => {
+      throw new Error("Network request failed");
+    };
+
+    await expect(
+      adoptRecoveredPlanDEK(await generateDEK(), {
+        userId: USER_ID,
+        planId: OLDEST_PLAN,
+        deviceKey: await deviceKeyOf(thisDevice),
+        keys: apiOf(fake),
+        content,
+      }),
+    ).rejects.toThrow("Network request failed");
+
+    await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), heldDEK);
+    expect(fake.calls).not.toContain("storeDek");
   });
 });
 
