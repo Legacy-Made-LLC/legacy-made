@@ -15,10 +15,10 @@
  */
 
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -197,13 +197,20 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
     useCallback(() => {
       // Clear the app's notification badge each time this tab is shown.
       Notifications.setBadgeCountAsync(0);
-      // Leaving the tab ends a refusal note's stay, and the word about a
-      // plan just deleted.
-      return () => {
-        dropRefusalNote();
-        clearJustDeletedPlan();
-      };
+      // Leaving the tab ends a refusal note's stay.
+      return dropRefusalNote;
     }, [dropRefusalNote]),
+  );
+
+  // Leaving this list also ends the word about a plan just deleted.
+  // - On the "blur" event, not in the cleanup above, which also runs when
+  //   the list is taken off screen and put back: deleting the account's
+  //   last plan does that (the app shows its loader for a moment), and the
+  //   word must still be here afterward.
+  const navigation = useNavigation();
+  useEffect(
+    () => navigation.addListener("blur", () => clearJustDeletedPlan()),
+    [navigation],
   );
 
   // Read the word about a plan just deleted out loud, once this list is on
