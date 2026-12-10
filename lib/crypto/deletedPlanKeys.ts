@@ -63,8 +63,12 @@ const DELETED_PLAN_CHANGE_TRIES = 2;
  * answers 404.
  *
  * - A 404 usually means the plan's 30 days ended after the list was read.
- * - It can also mean the plan was being restored at that moment (on another
- *   device). The same call sent again then works on the restored plan.
+ * - For a replaced copy (`rotateDek`) it can also mean the plan was being
+ *   restored at that moment, on another device. The same call sent again
+ *   then works on the restored plan.
+ * - A removal (`deleteDek`) never needs the second try: during a restore it
+ *   waits and removes the restored plan's copies. It gets one anyway, which
+ *   costs one request for a plan that is gone.
  *
  * @param change sends the change
  * @returns false when both tries answered 404: the plan is gone

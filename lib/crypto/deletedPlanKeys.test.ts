@@ -190,6 +190,31 @@ describe("syncDeletedPlansToRecoveryDocument", () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
+  it("leaves out a plan that is gone when its copy was to be cleared", async () => {
+    // No key for this plan here: its recovery copy is removed, not replaced.
+    const keys = {
+      rotateDek: jest.fn(async () => []),
+      deleteDek: jest.fn(async () => {
+        throw new ApiClientError("Plan not found", 404);
+      }),
+    };
+
+    const outcome = await syncDeletedPlansToRecoveryDocument({
+      userId: USER_ID,
+      deletedPlanIds: [DELETED_ELSEWHERE],
+      keyVersion: 3,
+      wrapForDocument,
+      keys,
+    });
+
+    expect(outcome).toEqual({
+      coveredPlanIds: [],
+      clearedPlanIds: [],
+      failedPlanIds: [],
+    });
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
   it("covers a plan that was being restored when its copy was first sent", async () => {
     await holdKeyFor(DELETED_HERE);
     const keys = {

@@ -21,7 +21,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useState } from "react";
 import {
-  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   Pressable,
@@ -53,7 +52,6 @@ import { usePlanSwitching, useShowTab } from "@/hooks/usePlanSwitching";
 import { logger } from "@/lib/logger";
 import {
   describeDeleteConfirmation,
-  describeDeleted,
   describeDeleteError,
 } from "@/lib/planDeletion";
 import { getRelationshipLabel } from "@/lib/planSubject";
@@ -89,13 +87,9 @@ export default function PlanDetailScreen() {
     setIsDeleting(true);
     setDeleteError(null);
     try {
-      const deletedPlan = await deletePlan(plan.id);
-      // The Plans list says it was deleted, and shows it under "Recently
-      // deleted" with Restore. Read out too: the list's note is on screen
-      // from the start, which a screen reader doesn't announce.
-      AccessibilityInfo.announceForAccessibility(
-        describeDeleted(deletedPlan, new Date()),
-      );
+      await deletePlan(plan.id);
+      // The Plans list says it was deleted (and reads it out), and shows
+      // it under "Recently deleted" with Restore.
       showTab("/(app)/(tabs)/plans");
     } catch (error) {
       logger.error("Couldn't delete a plan", error, { planId: plan.id });

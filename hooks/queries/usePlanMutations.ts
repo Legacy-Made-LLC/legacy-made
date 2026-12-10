@@ -323,9 +323,11 @@ export function useRestorePlanMutation() {
       //   not when it was deleted on another device.
       // - With no plan remembered, the user's own plan is the one in use.
       //   Restoring it would open it, so the plan in use now is remembered.
-      forgetOwnedPlan(restoredPlan.id);
-      if (activeOwnedPlanId && activeOwnedPlanId !== restoredPlan.id) {
-        keepOwnedPlanInUse(activeOwnedPlanId);
+      // - Unless this device still lists the restored plan as the one in
+      //   use (its list is out of date): then it stays the one in use.
+      if (activeOwnedPlanId !== restoredPlan.id) {
+        forgetOwnedPlan(restoredPlan.id);
+        if (activeOwnedPlanId) keepOwnedPlanInUse(activeOwnedPlanId);
       }
       clearJustDeletedPlan(restoredPlan.id);
       queryClient.setQueryData<DeletedPlan[]>(

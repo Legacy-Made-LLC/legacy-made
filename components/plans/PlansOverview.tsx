@@ -20,6 +20,7 @@ import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Pressable,
   ScrollView,
@@ -74,13 +75,20 @@ interface StartPlanNotice {
   kind: AddPlanNoticeKind;
 }
 
+/** What a screen reader says "Start my plan" does. */
+const START_HINT = "Creates a plan for your own information and wishes";
 /**
  * Under "Start my plan" while a plan of the user's own is waiting in
  * "Recently deleted": the API refuses to restore it once a new one exists.
  */
-const START_HINT = "Creates a plan for your own information and wishes";
 const START_AFTER_DELETE_DETAIL =
   "Your earlier plan is under Recently deleted. It can’t be restored while you have a new one.";
+
+/**
+ * How long after this list comes into view an announcement waits, so the
+ * screen reader has finished moving to the screen (milliseconds).
+ */
+const ANNOUNCE_AFTER_SCREEN_CHANGE_MS = 600;
 
 /** A message tied to one invitation card. */
 interface InvitationNotice {
@@ -198,6 +206,22 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
     }, [dropRefusalNote]),
   );
 
+  // Read the word about a plan just deleted out loud, once this list is on
+  // screen. Said any earlier, a screen reader drops it when it moves to the
+  // new screen. The note itself is here from the start, which isn't read
+  // out as a change.
+  useFocusEffect(
+    useCallback(() => {
+      if (!justDeletedPlan) return undefined;
+      const announcing = setTimeout(() => {
+        AccessibilityInfo.announceForAccessibility(
+          describeDeleted(justDeletedPlan, new Date()),
+        );
+      }, ANNOUNCE_AFTER_SCREEN_CHANGE_MS);
+      return () => clearTimeout(announcing);
+    }, [justDeletedPlan]),
+  );
+
   const openPlanDetail = (planId: string) =>
     router.push({ pathname: "/plans/[planId]", params: { planId } });
 
@@ -308,10 +332,7 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
         </Text>
         <Text style={styles.description}>{heading.description}</Text>
         {justDeletedPlan && (
-          <Text
-            style={[styles.notice, styles.headerNotice]}
-            accessibilityLiveRegion="polite"
-          >
+          <Text style={[styles.notice, styles.headerNotice]}>
             {describeDeleted(justDeletedPlan, new Date())}
           </Text>
         )}
