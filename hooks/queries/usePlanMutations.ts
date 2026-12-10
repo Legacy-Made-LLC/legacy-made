@@ -13,7 +13,7 @@ import type { KeysService } from "@/api/keys";
 import type { PlansService } from "@/api/plans";
 import type { NewPlanDetails, Plan, UpdatePlanRequest } from "@/api/types";
 import { storePlanDEK } from "@/lib/crypto/keys";
-import { prepareNewPlanDEK } from "@/lib/crypto/planKeys";
+import { type PlanContentApi, prepareNewPlanDEK } from "@/lib/crypto/planKeys";
 import { escrowPlanKeys } from "./useKeyBackupMutations";
 import { logger } from "@/lib/logger";
 import { findCreatedPlan, mayHaveCreatedPlan } from "@/lib/planCreation";
@@ -33,6 +33,7 @@ async function extendEscrowToNewPlan(
   newPlanId: string,
   userId: string,
   keys: KeysService,
+  content: PlanContentApi,
 ): Promise<void> {
   try {
     const copies = await keys.listDeks();
@@ -45,6 +46,7 @@ async function extendEscrowToNewPlan(
       // A new plan is never the oldest one, so no pre-multi-plan key applies.
       { planIds: [newPlanId], oldestPlanId: null, userId },
       keys,
+      content,
     );
   } catch (error) {
     logger.error("E2EE: Couldn't add the new plan to escrow recovery", error, {
@@ -100,7 +102,7 @@ async function lookForCreatedPlan(
  */
 export function useCreatePlanMutation() {
   const queryClient = useQueryClient();
-  const { plans, keys } = useApi();
+  const { plans, keys, entries, wishes, messages } = useApi();
   const { userId } = useAuth();
 
   return useMutation({
@@ -150,7 +152,11 @@ export function useCreatePlanMutation() {
             error,
           );
         });
-        await extendEscrowToNewPlan(plan.id, userId, keys);
+        await extendEscrowToNewPlan(plan.id, userId, keys, {
+          entries,
+          wishes,
+          messages,
+        });
       }
       return plan;
     },

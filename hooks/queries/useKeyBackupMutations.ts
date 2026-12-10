@@ -15,7 +15,10 @@ import { ApiClientError } from "@/api/errors";
 import type { KeysService } from "@/api/keys";
 import { base64ToUint8, uint8ToBase64 } from "@/lib/crypto/aes";
 import { exportDEK, getKeyVersion } from "@/lib/crypto/keys";
-import { resolveOwnedPlanDEKs } from "@/lib/crypto/planKeys";
+import {
+  type PlanContentApi,
+  resolveOwnedPlanDEKs,
+} from "@/lib/crypto/planKeys";
 import {
   RECOVERY_DOCUMENT_PBKDF2_ITERATIONS,
   RECOVERY_DOCUMENT_PBKDF2_SALT,
@@ -104,7 +107,7 @@ async function coverPlans(
  */
 export function useGenerateRecoveryDocumentMutation() {
   const queryClient = useQueryClient();
-  const { keys } = useApi();
+  const { keys, entries, wishes, messages } = useApi();
 
   return useMutation({
     mutationFn: async ({ planIds, oldestPlanId, userId }: BackupPlansInput) => {
@@ -144,6 +147,7 @@ export function useGenerateRecoveryDocumentMutation() {
         planIds,
         oldestPlanId,
         keys,
+        content: { entries, wishes, messages },
       });
 
       // 5. Per plan: encrypt its DEK with the wrapping key and store the
@@ -305,18 +309,25 @@ async function encryptDekForEscrow(
  * Each DEK is encrypted on this device with the escrow RSA public key, and
  * only the ciphertext is sent. The server never sees the plaintext.
  *
+ * @param content reads a plan's data, so a key the server holds for this
+ *   device can be checked before it is used (see resolveOwnedPlanDEK)
  * @throws when no plan could be covered
  */
 export async function escrowPlanKeys(
   { planIds, oldestPlanId, userId }: BackupPlansInput,
   keys: Pick<
     KeysService,
-    "getEscrowPublicKey" | "enableEscrow" | "getMyDeks" | "getMyKeys"
+    | "getEscrowPublicKey"
+    | "enableEscrow"
+    | "getMyDeks"
+    | "getMyKeys"
+    | "storeDek"
   >,
+  content: PlanContentApi,
 ): Promise<BackupCoverage> {
   const [escrowPublicKey, deks] = await Promise.all([
     fetchEscrowPublicKey(keys),
-    resolveOwnedPlanDEKs({ userId, planIds, oldestPlanId, keys }),
+    resolveOwnedPlanDEKs({ userId, planIds, oldestPlanId, keys, content }),
   ]);
 
   return coverPlans(
@@ -339,10 +350,11 @@ export async function escrowPlanKeys(
  */
 export function useEnableEscrowMutation() {
   const queryClient = useQueryClient();
-  const { keys } = useApi();
+  const { keys, entries, wishes, messages } = useApi();
 
   return useMutation({
-    mutationFn: (input: BackupPlansInput) => escrowPlanKeys(input, keys),
+    mutationFn: (input: BackupPlansInput) =>
+      escrowPlanKeys(input, keys, { entries, wishes, messages }),
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: queryKeys.crypto.backupStatusAll(),

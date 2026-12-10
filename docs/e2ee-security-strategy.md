@@ -216,21 +216,32 @@ When a user first authenticates, `CryptoProvider` automatically:
 
 An account can own several plans (the user's own and plans they manage for other people). Each plan has its own DEK. A device still has one RSA key pair.
 
-**Getting a plan's DEK on a device** (`resolveOwnedPlanDEK` in `lib/crypto/planKeys.ts`), in order:
+**Getting a plan's DEK on a device** (`resolveOwnedPlanDEK` in `lib/crypto/planKeys.ts`):
 
-1. The DEK stored on the device for that plan (`e2ee_plan_dek_<userId>_<planId>`).
-2. The server's `device` copy wrapped for this device's key version: unwrap it and store it.
-3. The single DEK an app version before 1.5.0 stored (`e2ee_dek`), with these guards:
-   - only for the account's oldest plan (the only plan older versions knew; `GET /plans/me` is pinned to it)
-   - never for a second plan: the first match is recorded in `e2ee_legacy_dek_plan`
-   - not on a device whose key the server has deactivated
-   - on a device the server lists as active, when the plan has no `device` copy at all. Versions before 1.5.0 left a plan that way when they saved a recovery document (the save replaced every copy), while each device kept the DEK
-   - when another device already has a `device` copy, only if the DEK decrypts one of the plan's stored items (an entry, wish or message). That is the second device of an account to upgrade: the first one has put its own copy back, and nobody uploads a copy for another device
-4. Otherwise the plan is locked on this device.
+1. The DEK stored on the device for that plan (`e2ee_plan_dek_<userId>_<planId>`) is used as is.
+2. Otherwise the device has up to two candidates:
+   - the server's `device` copy wrapped for this device's key version
+   - the single DEK an app version before 1.5.0 stored (`e2ee_dek`), which is a candidate:
+     - only for the account's oldest plan (the only plan older versions knew; `GET /plans/me` is pinned to it)
+     - never for a second plan: the first match is recorded in `e2ee_legacy_dek_plan`
+     - not on a device whose key the server has deactivated
+3. A candidate is checked against the plan's encrypted items (entries, wishes, messages). AES-GCM only decrypts with the key an item was encrypted with, so one item that opens is proof; every item is tried before a key is ruled out.
 
-After step 3, the device uploads its own `device` copy (`uploadOwnDeviceCopy`), so the server can give the DEK back to it later.
+| Candidates                              | Kept                                                                                                                                                                                                       |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server copy and pre-1.5.0 DEK, same key | That key, with no check                                                                                                                                                                                    |
+| Both, different keys                    | The pre-1.5.0 DEK, unless it opens none of the plan's items and the server copy opens one. When neither opens anything the plan holds, the plan is locked                                                  |
+| Server copy only                        | The server copy, unless the plan holds encrypted items and it opens none                                                                                                                                   |
+| Pre-1.5.0 DEK only                      | The DEK, unless the plan holds encrypted items and it opens none. When another device already has a `device` copy, it must open an item (a plan with nothing encrypted can't be checked, and stays locked) |
+| Neither                                 | The plan is locked on this device                                                                                                                                                                          |
 
-**A device wraps a plan's DEK only for its own key.** The server's list of an account's device keys is not proof that a key belongs to one of the owner's devices: any signed-in session can register a key, and device linking registers the new device's key before the code is confirmed. So no code path wraps a DEK for "every active device key". The public key used is the one held on the device, not the server's record of it. Another device gets a plan's DEK only through device linking (with the code), Legacy Made recovery, or the recovery document.
+- **Why a server copy is checked.** Any signed-in session can read this device's public key and store a `device` copy for it (`POST /encryption/deks`), wrapping a key of its own. A device that took such a copy on trust would encrypt new data with a key the other party holds. The check stops that for every plan that already holds encrypted data.
+- **What it doesn't cover.** A plan with nothing encrypted in it can't be checked, so a planted copy for such a plan is accepted. Closing that needs devices to confirm each other (authenticated key distribution), which is not built.
+- **Why the pre-1.5.0 DEK alone is adopted.** Versions before 1.5.0 left a plan with no `device` copy when they saved a recovery document (the save replaced every copy), while each device kept the DEK. The second device of such an account to upgrade finds the first one's copy already back, so it has to show its key is the plan's.
+
+After the pre-1.5.0 DEK is adopted, the device uploads its own `device` copy (`uploadOwnDeviceCopy`), so the server can give the DEK back to it later. When the plan's data showed the server's copy for this device to be a different key, that copy is replaced with the device's own.
+
+**A device wraps a plan's DEK only for its own key.** The server's list of an account's device keys is not proof that a key belongs to one of the owner's devices: any signed-in session can register a key, and device linking registers the new device's key before the code is confirmed. So no code path wraps a DEK for "every active device key". The public key used is one this device holds the private half of: the public key stored on the device when it matches the server's record at this device's key version, or the server's record once a test wrap and unwrap shows it pairs with the private key (devices linked by versions before 1.5.0 stored only the private half). A record that fails both is another device's key, and the device uploads nothing under that key version. Another device gets a plan's DEK only through device linking (with the code), Legacy Made recovery, or the recovery document.
 
 **Creating a plan:**
 

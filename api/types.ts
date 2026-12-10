@@ -488,8 +488,9 @@ export type NewPlanDetails = (
 
 /**
  * Body of POST /plans.
- * `deks` is required once the account has device keys: one copy for each
- * active device key. A first plan on a new account sends none.
+ * `deks` is required once the account has device keys: the new plan's DEK
+ * wrapped for this device's key (the API accepts one copy per active device
+ * key and needs at least one). A first plan on a new account sends none.
  */
 export type CreatePlanRequest = NewPlanDetails & {
   deks?: PlanDekCopy[];

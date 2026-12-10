@@ -42,7 +42,7 @@ export default function KeyBackupEscrowScreen() {
   const { backupStatus } = useCrypto();
   const { ownedPlans, oldestOwnedPlanId } = usePlan();
   const { userId } = useAuth();
-  const { keys } = useApi();
+  const { keys, entries, wishes, messages } = useApi();
 
   const ownedPlanIds = useMemo(
     () => ownedPlans.map((plan) => plan.id),
@@ -110,6 +110,7 @@ export default function KeyBackupEscrowScreen() {
             planIds,
             oldestPlanId: oldestOwnedPlanId,
             keys,
+            content: { entries, wishes, messages },
           });
           if (unlocked.size === 0) {
             resetEnable();
@@ -124,7 +125,17 @@ export default function KeyBackupEscrowScreen() {
         }
       }
     },
-    [userId, ownedPlanIds, oldestOwnedPlanId, keys, enableEscrow, resetEnable],
+    [
+      userId,
+      ownedPlanIds,
+      oldestOwnedPlanId,
+      keys,
+      entries,
+      wishes,
+      messages,
+      enableEscrow,
+      resetEnable,
+    ],
   );
 
   const handleEnable = useCallback(

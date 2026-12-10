@@ -110,7 +110,11 @@ export default function DeviceLinkingScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
-  const { keys } = useApi();
+  const { keys, entries, wishes, messages } = useApi();
+  const content = useMemo(
+    () => ({ entries, wishes, messages }),
+    [entries, wishes, messages],
+  );
   const queryClient = useQueryClient();
   const {
     ownedPlans,
@@ -209,6 +213,7 @@ export default function DeviceLinkingScreen() {
         planIds: ownedPlanIds,
         oldestPlanId: oldestOwnedPlanId,
         keys,
+        content,
       });
       const pendingPlanIds = ownedPlanIds.filter(
         (planId) => !alreadyUnlocked.has(planId),
@@ -433,6 +438,7 @@ export default function DeviceLinkingScreen() {
     }
   }, [
     keys,
+    content,
     queryClient,
     ownedPlanIds,
     oldestOwnedPlanId,
@@ -486,6 +492,7 @@ export default function DeviceLinkingScreen() {
           planIds: ownedPlanIds,
           oldestPlanId: oldestOwnedPlanId,
           keys,
+          content,
         });
         if (planDEKs.size === 0) {
           throw new Error("Encryption keys not ready");
@@ -621,7 +628,7 @@ export default function DeviceLinkingScreen() {
         setIsLoading(false);
       }
     },
-    [keys, ownedPlanIds, oldestOwnedPlanId, userId],
+    [keys, content, ownedPlanIds, oldestOwnedPlanId, userId],
   );
 
   // ── Notes for the success screen (plans that were left out) ──────────
