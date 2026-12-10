@@ -42,6 +42,14 @@ describe("reportLostErrorMessage", () => {
     ).toContain("Sign in and try again");
   });
 
+  it("says so when the device was already reported", () => {
+    expect(
+      reportLostErrorMessage(
+        new ApiClientError("Key is already deactivated", 409),
+      ),
+    ).toBe("This device has already been reported lost.");
+  });
+
   it("asks for a pause after too many tries", () => {
     expect(
       reportLostErrorMessage(new ApiClientError("Too Many Requests", 429)),

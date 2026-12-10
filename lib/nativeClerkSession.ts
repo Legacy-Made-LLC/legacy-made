@@ -51,8 +51,9 @@ export type NativeSessionCleanupResult =
  * - Kept here, not in the component: the root layout can mount again (it
  *   does when a sign-in finishes), and a ref would start empty each time.
  * - Read and written only through the two functions below. The app builds
- *   with React Compiler, which treats a module variable read inside a
- *   component as a value that never changes.
+ *   with React Compiler (1.0.0), which compiled a copy of this variable
+ *   taken inside the component's effect into a later read of the variable
+ *   itself, after it had been cleared.
  */
 let lastSignedInSessionId: string | null = null;
 

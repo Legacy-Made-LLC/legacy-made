@@ -82,10 +82,14 @@ export default function DevicesScreen() {
       }
     },
     onError: (error) => {
-      // Already reported: the refreshed list shows it, so there's no alert.
-      if (isAlreadyReportedLost(error)) return;
-      logger.error("Failed to report a device lost", error);
-      Alert.alert("Not reported yet", reportLostErrorMessage(error));
+      const isAlreadyReported = isAlreadyReportedLost(error);
+      if (!isAlreadyReported) {
+        logger.error("Failed to report a device lost", error);
+      }
+      Alert.alert(
+        isAlreadyReported ? "Already reported" : "Not reported yet",
+        reportLostErrorMessage(error),
+      );
     },
   });
 

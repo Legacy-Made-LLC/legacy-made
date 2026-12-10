@@ -1,4 +1,4 @@
-import { useAuth } from "@clerk/expo";
+import { useAuth, useClerk } from "@clerk/expo";
 import { useEffect } from "react";
 import { TurboModuleRegistry, type TurboModule } from "react-native";
 
@@ -27,6 +27,7 @@ export function NativeSessionCleanup() {
   // A session waiting on a Clerk task is still live. By default useAuth
   // reports it as signed out, and signing the native SDK out would end it.
   const { isLoaded, sessionId } = useAuth({ treatPendingAsSignedOut: false });
+  const clerk = useClerk();
 
   // Syncs an external system (the native SDK) with the app's sign-in state.
   useEffect(() => {
@@ -39,6 +40,10 @@ export function NativeSessionCleanup() {
     // Signed out. Cancelled by the cleanup below if a session comes back
     // in time.
     const timer = setTimeout(() => {
+      // Checked again at the last moment: only null means signed out
+      // (undefined is Clerk between two sessions).
+      if (clerk.session !== null) return;
+
       // Only a session this run of the app held can be stale.
       const endedSessionId = takeLastSignedInSession();
       if (!endedSessionId) return;
@@ -63,7 +68,7 @@ export function NativeSessionCleanup() {
     }, SIGNED_OUT_SETTLE_MS);
 
     return () => clearTimeout(timer);
-  }, [isLoaded, sessionId]);
+  }, [isLoaded, sessionId, clerk]);
 
   return null;
 }

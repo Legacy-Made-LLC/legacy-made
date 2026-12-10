@@ -39,7 +39,7 @@ const COULD_NOT_SIGN_OUT_STATUS = 503;
 /**
  * Whether the API refused a report because the device was already reported
  * lost. That happens when an earlier try went through and its answer never
- * arrived, so the screen only has to show the list again.
+ * arrived, so it is not a failure to log.
  *
  * @param error what the request was rejected with
  * @returns true when there is nothing left to report
@@ -65,6 +65,8 @@ export function reportLostErrorMessage(error: unknown): string {
         // key alone when that fails, so trying again is safe. Some of the
         // sessions may have ended before it failed.
         return "We couldn’t finish signing your other devices out, so the device hasn’t been reported lost yet. Some of them may already be signed out. Please try again.";
+      case ALREADY_REPORTED_STATUS:
+        return "This device has already been reported lost.";
       case SESSION_ENDED_STATUS:
         return "This device has been signed out, so it can’t report another device lost. Sign in and try again.";
       case TOO_MANY_REQUESTS_STATUS:
