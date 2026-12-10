@@ -606,7 +606,7 @@ describe("describePlanRestore", () => {
         restored: "Your information is unlocked and ready on this device.",
         notRestored: null,
         backupMismatch:
-          "The backup Legacy Made keeps didn’t match the key already on this device, so this device kept its own key. To replace the backup, turn Legacy Made recovery off and back on.",
+          "The backup Legacy Made keeps didn’t match the key already on this device, so this device kept its own key. If everything in the plan shows on this device, you can replace the backup: turn Legacy Made recovery off and back on.",
       });
     });
 
@@ -618,7 +618,7 @@ describe("describePlanRestore", () => {
         notRestored:
           "Pat’s plan wasn’t restored this time. If it’s locked when you open it, you’ll be shown the ways to restore it.",
         backupMismatch:
-          "The backup Legacy Made keeps for your plan didn’t match the key already on this device, so this device kept its own key. To replace it, turn Legacy Made recovery off and back on for that plan.",
+          "The backup Legacy Made keeps for your plan didn’t match the key already on this device, so this device kept its own key. If everything in that plan shows on this device, you can replace the backup: turn Legacy Made recovery off and back on for that plan.",
       });
     });
 
@@ -629,7 +629,7 @@ describe("describePlanRestore", () => {
           "Your plan and Mom’s plan are unlocked and ready on this device.",
         notRestored: null,
         backupMismatch:
-          "The backups Legacy Made keeps for your plan and Mom’s plan didn’t match the keys already on this device, so this device kept its own keys. To replace them, turn Legacy Made recovery off and back on for each of those plans.",
+          "The backups Legacy Made keeps for your plan and Mom’s plan didn’t match the keys already on this device, so this device kept its own keys. If everything in those plans shows on this device, you can replace the backups: turn Legacy Made recovery off and back on for each of them.",
       });
       expect(describePlanRestore([own, mom], [], ["mom"])?.restored).toBe(
         "Mom’s plan is unlocked and ready on this device.",
@@ -640,13 +640,13 @@ describe("describePlanRestore", () => {
       expect(
         describePlanRestore([own], [], ["own"], "document")?.backupMismatch,
       ).toBe(
-        "Your recovery document didn’t match the key already on this device, so this device kept its own key. To replace it, create a new recovery document.",
+        "Your recovery document didn’t match the key already on this device, so this device kept its own key. If everything in the plan shows on this device, you can replace the document by creating a new one.",
       );
       expect(
         describePlanRestore([own, mom], ["own"], ["mom"], "document")
           ?.backupMismatch,
       ).toBe(
-        "Your recovery document didn’t match the key already on this device for Mom’s plan, so this device kept its own key. To replace it, create a new recovery document.",
+        "Your recovery document didn’t match the key already on this device for Mom’s plan, so this device kept its own key. If everything in that plan shows on this device, you can replace the document by creating a new one.",
       );
       expect(
         describePlanRestore(
@@ -656,7 +656,7 @@ describe("describePlanRestore", () => {
           "document",
         )?.backupMismatch,
       ).toBe(
-        "Your recovery document didn’t match the keys already on this device for your plan and Mom’s plan, so this device kept its own keys. To replace it, create a new recovery document.",
+        "Your recovery document didn’t match the keys already on this device for your plan and Mom’s plan, so this device kept its own keys. If everything in those plans shows on this device, you can replace the document by creating a new one.",
       );
     });
 

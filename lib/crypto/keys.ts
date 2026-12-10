@@ -259,6 +259,23 @@ export async function setLegacyDEKPlanId(
   );
 }
 
+/**
+ * Stored in place of a plan id once the pre-multi-plan DEK must never be
+ * adopted on this device (see retireLegacyDEK). Plan ids are UUIDs, so it
+ * matches none.
+ */
+const LEGACY_DEK_RETIRED = "retired";
+
+/**
+ * Make sure the pre-multi-plan DEK is never adopted for any plan on this
+ * device. The DEK itself stays stored. Does nothing when the device holds
+ * none.
+ */
+export async function retireLegacyDEK(userId: string): Promise<void> {
+  if ((await getLegacyDEK(userId)) === null) return;
+  await setLegacyDEKPlanId(userId, LEGACY_DEK_RETIRED);
+}
+
 /** Plan ids that have a DEK stored on this device (for clearing them). */
 async function getPlanDEKIndex(userId: string): Promise<string[]> {
   const raw = await SecureStore.getItemAsync(

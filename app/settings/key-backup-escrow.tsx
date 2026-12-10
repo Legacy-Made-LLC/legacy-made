@@ -515,7 +515,7 @@ function NoPlanRecovery() {
   const retry = async () => {
     setIsRetrying(true);
     // No catch: the plans' refetch reports a failure through `error` on
-    // usePlan, it doesn't throw.
+    // usePlan, it doesn't throw. It doesn't wait for a connection either.
     try {
       await refetch();
     } finally {

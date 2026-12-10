@@ -19,6 +19,9 @@ import type {
 } from "@/api";
 import { useKeyValue, useUserStorageValue } from "@/contexts/KeyValueContext";
 import { usePlansQuery } from "@/hooks/queries/usePlanQuery";
+import { queryKeys } from "@/lib/queryKeys";
+import { useAuth } from "@clerk/expo";
+import { useQueryClient } from "@tanstack/react-query";
 import React, {
   createContext,
   useCallback,
@@ -55,8 +58,15 @@ interface PlanContextType {
   isLoading: boolean;
   /** Error if the plans fetch failed */
   error: Error | null;
-  /** Retry fetching the user's plans */
-  refetch: () => Promise<void>;
+  /**
+   * Reads the user's plans again.
+   *
+   * - Never throws: a failed load shows up in `error`.
+   * - Doesn't wait for a connection: offline it answers right away.
+   *
+   * @returns Whether the plan list is loaded once the read has ended
+   */
+  refetch: () => Promise<boolean>;
 
   /** Every plan the user owns: their own first, then the rest oldest first */
   ownedPlans: Plan[];
@@ -131,7 +141,9 @@ function findOldestPlanId(ownedPlans: Plan[]): string | null {
 }
 
 export function PlanProvider({ children }: PlanProviderProps) {
-  const { data, isLoading, error, refetch } = usePlansQuery();
+  const { data, isLoading, error } = usePlansQuery();
+  const queryClient = useQueryClient();
+  const { userId } = useAuth();
   const ownedPlans = data ?? NO_PLANS;
   // Not the query's isSuccess: that turns false when a refresh fails, even
   // though the list from the last good load is still here.
@@ -163,6 +175,15 @@ export function PlanProvider({ children }: PlanProviderProps) {
     setActiveSharedPlan(null);
   }, []);
 
+  // Through the query client, not the query's own refetch(): that promise
+  // stays pending for as long as the device is offline, which would leave
+  // a "Try Again" button spinning. This one ends at once for a paused load.
+  const refetch = useCallback(async () => {
+    const ownedPlansKey = queryKeys.plan.ownedBy(userId);
+    await queryClient.refetchQueries({ queryKey: ownedPlansKey, exact: true });
+    return queryClient.getQueryData(ownedPlansKey) !== undefined;
+  }, [queryClient, userId]);
+
   const value: PlanContextType = useMemo(() => {
     const activeOwnedPlan = pickActiveOwnedPlan(ownedPlans, rememberedPlanId);
     const activeAccessLevel = activeSharedPlan?.accessLevel ?? null;
@@ -191,9 +212,7 @@ export function PlanProvider({ children }: PlanProviderProps) {
       planId: activePlan?.id ?? null,
       isLoading,
       error,
-      refetch: async () => {
-        await refetch();
-      },
+      refetch,
 
       ownedPlans,
       hasLoadedOwnedPlans,

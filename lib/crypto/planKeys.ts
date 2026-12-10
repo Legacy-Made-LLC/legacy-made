@@ -34,6 +34,7 @@ import {
   getPrivateKey,
   getPublicKey,
   importPublicKey,
+  retireLegacyDEK,
   setLegacyDEKPlanId,
   storeKeyVersion,
   storePlanDEK,
@@ -889,6 +890,11 @@ async function findActiveDeviceKey(
  * memory until `register` is called. Call `register` only once a DEK has
  * been recovered, so a failed recovery leaves nothing behind.
  *
+ * On a device whose key the server deactivated (reported lost), `register`
+ * first retires the DEK an app version before 1.5.0 stored. Such a device
+ * never adopts that DEK, and a new key must not change that: what the
+ * device gets back is what the recovery method returns.
+ *
  * @param labelSuffix device label suffix for a newly registered key
  */
 export async function prepareDeviceKeyForRecovery(
@@ -909,11 +915,15 @@ export async function prepareDeviceKeyForRecovery(
     };
   }
 
+  const wasDeactivated = await isDeviceKeyDeactivated(userId, keys);
   const keyPair = await generateKeyPair();
   const publicKeyB64 = await exportPublicKey(keyPair.publicKey);
   return {
     publicKeyB64,
     register: async () => {
+      // Before the new key exists: once it does, nothing tells this device
+      // apart from one that was never reported lost.
+      if (wasDeactivated) await retireLegacyDEK(userId);
       await storePrivateKey(keyPair.privateKey, userId);
       await storePublicKey(keyPair.publicKey, userId);
       const keyRecord = await keys.registerKey({
@@ -986,11 +996,15 @@ export async function ensureDeviceKey(
  * the device keeps its own. A recovery copy is something any signed-in
  * session can replace, so it must not overwrite a key that is working here.
  *
+ * The upload comes last and may fail without failing the call: the plan
+ * opens on this device either way, and the copy is uploaded the next time
+ * the plan is opened (see useDeviceCopySyncMutation).
+ *
  * @param dek the DEK the recovery method returned
  * @returns "kept-own-key" when the device's own DEK was kept instead
- * @throws when the server can't be reached. The DEK may already be stored on
- *   this device by then (the upload of this device's copy comes last);
- *   calling again is safe.
+ * @throws when the plan's items can't be read to check a DEK the device
+ *   already holds, or the DEK can't be stored on this device. Nothing was
+ *   stored then; calling again is safe.
  */
 export async function adoptRecoveredPlanDEK(
   dek: CryptoKey,
@@ -1021,15 +1035,25 @@ export async function adoptRecoveredPlanDEK(
   }
   const dekToKeep = keepsOwnKey && heldDEK ? heldDEK : dek;
 
-  // Step 2: store it, and upload this device's copy of it.
+  // Step 2: store it on this device. From here the plan opens.
   await storePlanDEK(dekToKeep, userId, planId);
-  await keys.storeDek({
-    planId,
-    recipientId: userId,
-    dekType: "device",
-    encryptedDek: await wrapDEK(dekToKeep, deviceKey.publicKey),
-    keyVersion: deviceKey.keyVersion,
-  });
+
+  // Step 3: upload this device's copy of it.
+  try {
+    await keys.storeDek({
+      planId,
+      recipientId: userId,
+      dekType: "device",
+      encryptedDek: await wrapDEK(dekToKeep, deviceKey.publicKey),
+      keyVersion: deviceKey.keyVersion,
+    });
+  } catch (error) {
+    logger.error(
+      "E2EE: Couldn't upload this device's copy of a recovered plan key",
+      error,
+      { planId },
+    );
+  }
   return keepsOwnKey ? "kept-own-key" : "adopted";
 }
 
@@ -1042,7 +1066,10 @@ export interface RecoveredPlanKeysOutcome {
    * was a different key, and the plan's data opens with the device's.
    */
   keptOwnKeyPlanIds: string[];
-  /** Plans whose DEK couldn't be kept (the server couldn't be reached) */
+  /**
+   * Plans whose DEK isn't on this device: it couldn't be checked against the
+   * plan's items (the server couldn't be reached) or couldn't be stored.
+   */
   failedPlanIds: string[];
 }
 
@@ -1051,12 +1078,14 @@ export interface RecoveredPlanKeysOutcome {
  * the recovery document) on this device, plan by plan.
  *
  * 1. A device upgraded from before 1.5.0 may still hold its key where older
- *    versions stored it. That key is moved to the oldest plan first, under
- *    the rules of resolveOwnedPlanDEK, so a recovered key can't take the
- *    place of one that works here. Done before the device key is registered:
- *    a device whose key was deactivated must not get its old DEK back by
- *    registering a new key.
- * 2. Register the device key.
+ *    versions stored it. When the oldest plan is among the plans recovered,
+ *    that key is moved to it first, under the rules of resolveOwnedPlanDEK,
+ *    so a recovered key can't take the place of one that works here. If
+ *    that can't be done (the plan's items can't be read), the oldest plan
+ *    is left out and reported as failed; the others go on.
+ * 2. Register the device key. On a device whose key was deactivated this
+ *    also retires the pre-1.5.0 key (see prepareDeviceKeyForRecovery), so
+ *    step 1 comes first.
  * 3. Keep each plan's DEK (see adoptRecoveredPlanDEK). One plan failing
  *    doesn't stop the others.
  *
@@ -1064,8 +1093,8 @@ export interface RecoveredPlanKeysOutcome {
  * @param params.device from prepareDeviceKeyForRecovery, not yet registered
  * @param params.oldestPlanId id of the oldest plan the user owns
  * @returns what happened to each plan
- * @throws when step 1 can't reach the server (nothing is registered or
- *   stored then), or when no plan's DEK ended up on this device
+ * @throws when no plan's DEK ended up on this device. The device key is
+ *   registered by then unless the only plan recovered failed at step 1.
  */
 export async function keepRecoveredPlanDEKs(
   recovered: readonly { planId: string; dek: CryptoKey }[],
@@ -1079,31 +1108,49 @@ export async function keepRecoveredPlanDEKs(
 ): Promise<RecoveredPlanKeysOutcome> {
   const { userId, oldestPlanId, device, keys, content } = params;
 
-  // Step 1: the pre-1.5.0 key, if this device still holds one.
-  const recoversOldestPlan =
-    oldestPlanId !== null &&
-    recovered.some(({ planId }) => planId === oldestPlanId);
-  if (recoversOldestPlan && (await getLegacyDEK(userId)) !== null) {
-    await resolveOwnedPlanDEK({
-      userId,
-      planId: oldestPlanId,
-      isOldestOwnedPlan: true,
-      keys,
-      content,
-    });
-  }
-
-  // Step 2: the key the copies are wrapped for.
-  const deviceKey = await device.register();
-
-  // Step 3: each plan by itself.
   const outcome: RecoveredPlanKeysOutcome = {
     adoptedPlanIds: [],
     keptOwnKeyPlanIds: [],
     failedPlanIds: [],
   };
   let lastError: unknown = null;
-  for (const { planId, dek } of recovered) {
+  let plansToKeep = recovered;
+
+  // Step 1: the pre-1.5.0 key, if this device still holds one.
+  const recoversOldestPlan =
+    oldestPlanId !== null &&
+    recovered.some(({ planId }) => planId === oldestPlanId);
+  if (recoversOldestPlan && (await getLegacyDEK(userId)) !== null) {
+    try {
+      await resolveOwnedPlanDEK({
+        userId,
+        planId: oldestPlanId,
+        isOldestOwnedPlan: true,
+        keys,
+        content,
+      });
+    } catch (error) {
+      // Without this step a recovered key could replace a working one, so
+      // the oldest plan waits for another try.
+      lastError = error;
+      outcome.failedPlanIds.push(oldestPlanId);
+      plansToKeep = recovered.filter(({ planId }) => planId !== oldestPlanId);
+      logger.error(
+        "E2EE: Couldn't settle the pre-1.5.0 key before recovery",
+        error,
+        { planId: oldestPlanId },
+      );
+    }
+  }
+  if (plansToKeep.length === 0) {
+    throw lastError ?? new Error("No plan key was recovered");
+  }
+
+  // Step 2: the key the copies are wrapped for.
+  const deviceKey = await device.register();
+
+  // Step 3: each plan by itself.
+  for (const { planId, dek } of plansToKeep) {
     try {
       const result = await adoptRecoveredPlanDEK(dek, {
         userId,

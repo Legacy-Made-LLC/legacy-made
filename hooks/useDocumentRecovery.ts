@@ -33,6 +33,10 @@ import QuickCrypto from "react-native-quick-crypto";
 const PLANS_NOT_LOADED_MESSAGE =
   "We couldn’t load your plans just now. Please check your connection and try again.";
 
+/** Shown when the plans loaded on this try, so the next one can recover. */
+const PLANS_JUST_LOADED_MESSAGE =
+  "Your plans have loaded now. Please try again.";
+
 /**
  * @returns
  * - `recoverFromMnemonic`: run the recovery with the 12 words
@@ -72,10 +76,13 @@ export function useDocumentRecovery() {
 
       try {
         // 0. Without the plan list there is nothing to match the document
-        //    to. Read it again, so the next try can work.
+        //    to. Read it again, so the next try can work. (This call can't
+        //    go on by itself: it still holds the empty list.)
         if (!hasLoadedOwnedPlans) {
-          await refetchPlans();
-          throw new Error(PLANS_NOT_LOADED_MESSAGE);
+          const plansLoaded = await refetchPlans();
+          throw new Error(
+            plansLoaded ? PLANS_JUST_LOADED_MESSAGE : PLANS_NOT_LOADED_MESSAGE,
+          );
         }
         if (ownedPlanIds.length === 0) {
           throw new Error(

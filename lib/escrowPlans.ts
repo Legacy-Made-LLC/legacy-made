@@ -480,8 +480,13 @@ export function describePlanRestore(
  * Say that a backup held a different key than the one this device already
  * had for a plan, and how to replace the backup.
  *
+ * - The device kept its key because it opened one item of the plan. That
+ *   doesn't prove the backup is the wrong one, so replacing the backup is
+ *   offered only for a plan the person can see in full on this device.
+ *
  * @param keptOwnKeyPlans the plans where the device kept its own key
  * @param hasOnePlan true for an account with one plan, which isn't named
+ * @param method what the backup was: Legacy Made recovery or the document
  * @returns null when there is no such plan
  */
 function describeBackupMismatch(
@@ -497,6 +502,11 @@ function describeBackupMismatch(
   const keptOwn = several
     ? "so this device kept its own keys"
     : "so this device kept its own key";
+  const ifComplete = hasOnePlan
+    ? "If everything in the plan shows on this device"
+    : several
+      ? "If everything in those plans shows on this device"
+      : "If everything in that plan shows on this device";
 
   if (method === "document") {
     const mismatch = hasOnePlan
@@ -504,15 +514,15 @@ function describeBackupMismatch(
       : several
         ? `Your recovery document didn’t match the keys already on this device for ${names}`
         : `Your recovery document didn’t match the key already on this device for ${names}`;
-    return `${mismatch}, ${keptOwn}. To replace it, create a new recovery document.`;
+    return `${mismatch}, ${keptOwn}. ${ifComplete}, you can replace the document by creating a new one.`;
   }
 
   if (hasOnePlan) {
-    return `The backup Legacy Made keeps didn’t match the key already on this device, ${keptOwn}. To replace the backup, turn Legacy Made recovery off and back on.`;
+    return `The backup Legacy Made keeps didn’t match the key already on this device, ${keptOwn}. ${ifComplete}, you can replace the backup: turn Legacy Made recovery off and back on.`;
   }
   return several
-    ? `The backups Legacy Made keeps for ${names} didn’t match the keys already on this device, ${keptOwn}. To replace them, turn Legacy Made recovery off and back on for each of those plans.`
-    : `The backup Legacy Made keeps for ${names} didn’t match the key already on this device, ${keptOwn}. To replace it, turn Legacy Made recovery off and back on for that plan.`;
+    ? `The backups Legacy Made keeps for ${names} didn’t match the keys already on this device, ${keptOwn}. ${ifComplete}, you can replace the backups: turn Legacy Made recovery off and back on for each of them.`
+    : `The backup Legacy Made keeps for ${names} didn’t match the key already on this device, ${keptOwn}. ${ifComplete}, you can replace the backup: turn Legacy Made recovery off and back on for that plan.`;
 }
 
 /** "Your plan, Mom’s plan, and Dad" for the start of a sentence. */

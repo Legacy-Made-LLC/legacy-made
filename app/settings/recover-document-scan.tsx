@@ -5,6 +5,7 @@
  * On successful scan, immediately begins recovery.
  */
 
+import { Button } from "@/components/ui/Button";
 import { colors, spacing, typography } from "@/constants/theme";
 import { useDocumentRecovery } from "@/hooks/useDocumentRecovery";
 import { useShowTab } from "@/hooks/usePlanSwitching";
@@ -47,6 +48,13 @@ export default function RecoverDocumentScanScreen() {
     },
     [scanned, recoverFromMnemonic, setError],
   );
+
+  // A recovery that failed leaves the camera ignoring codes. This turns
+  // it back on, so the person isn't left with a screen that does nothing.
+  const handleScanAgain = useCallback(() => {
+    setError(null);
+    setScanned(false);
+  }, [setError]);
 
   return (
     <>
@@ -111,6 +119,14 @@ export default function RecoverDocumentScanScreen() {
                 <Text style={styles.errorText}>{error}</Text>
               </View>
             )}
+
+            {error && scanned && !isRecovering ? (
+              <Button
+                title="Scan Again"
+                variant="secondary"
+                onPress={handleScanAgain}
+              />
+            ) : null}
 
             {isRecovering && (
               <View style={styles.statusCard}>

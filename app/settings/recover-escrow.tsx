@@ -42,6 +42,10 @@ const NOTHING_RESTORED_MESSAGE =
 const PLANS_NOT_LOADED_MESSAGE =
   "We couldn\u2019t load your plans just now. Please check your connection and try again.";
 
+/** Shown when the plans loaded on this try, so the next one can restore. */
+const PLANS_JUST_LOADED_MESSAGE =
+  "Your plans have loaded now. Please try again.";
+
 export default function RecoverEscrowScreen() {
   const insets = useSafeAreaInsets();
   // Leaves one copy of the app whether or not it is under this screen
@@ -65,10 +69,13 @@ export default function RecoverEscrowScreen() {
 
     try {
       // Without the plan list there is nothing to ask a backup for. Read
-      // it again, so the next try can work.
+      // it again, so the next try can work. (This call can't go on by
+      // itself: the restore still holds the empty list it was built with.)
       if (!hasLoadedOwnedPlans) {
-        await refetchPlans();
-        setError(PLANS_NOT_LOADED_MESSAGE);
+        const plansLoaded = await refetchPlans();
+        setError(
+          plansLoaded ? PLANS_JUST_LOADED_MESSAGE : PLANS_NOT_LOADED_MESSAGE,
+        );
         return;
       }
 
