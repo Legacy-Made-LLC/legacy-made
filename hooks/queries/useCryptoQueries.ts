@@ -28,7 +28,7 @@ import {
   prepareDeviceKeyForRecovery,
   resolveOwnedPlanDEK,
   setUpPlanEncryption,
-  uploadMissingDeviceCopies,
+  uploadOwnDeviceCopy,
 } from "@/lib/crypto/planKeys";
 import type {
   KeyBackupMethodStatus,
@@ -74,7 +74,7 @@ export function useOwnedPlanDEKQuery(
   planId: string | null | undefined,
   isOldestOwnedPlan: boolean,
 ) {
-  const { keys } = useApi();
+  const { keys, entries, wishes, messages } = useApi();
   return useQuery({
     queryKey: queryKeys.crypto.planDek(userId!, planId!),
     queryFn: () =>
@@ -83,6 +83,7 @@ export function useOwnedPlanDEKQuery(
         planId: planId!,
         isOldestOwnedPlan,
         keys,
+        content: { entries, wishes, messages },
       }),
     enabled: !!userId && !!planId,
     staleTime: Infinity,
@@ -324,8 +325,8 @@ export function useKeySyncMutation() {
 }
 
 /**
- * Mutation: upload the device copies of a plan's DEK that the server lacks
- * (see uploadMissingDeviceCopies).
+ * Mutation: upload this device's copy of a plan's DEK when the server lacks
+ * it (see uploadOwnDeviceCopy).
  */
 export function useDeviceCopySyncMutation() {
   const { keys } = useApi();
@@ -340,18 +341,18 @@ export function useDeviceCopySyncMutation() {
       planId: string;
       userId: string;
     }) => {
-      const uploaded = await uploadMissingDeviceCopies({
+      const uploaded = await uploadOwnDeviceCopy({
         userId,
         planId,
         dek,
         keys,
       });
-      if (uploaded > 0) {
-        logger.info(`E2EE: Uploaded ${uploaded} missing device key copies`);
+      if (uploaded) {
+        logger.info("E2EE: Uploaded this device's missing key copy");
       }
     },
     onError: (error) => {
-      logger.error("E2EE: Couldn't upload missing device key copies", error);
+      logger.error("E2EE: Couldn't upload this device's key copy", error);
     },
   });
 }

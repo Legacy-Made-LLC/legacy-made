@@ -220,17 +220,23 @@ An account can own several plans (the user's own and plans they manage for other
 
 1. The DEK stored on the device for that plan (`e2ee_plan_dek_<userId>_<planId>`).
 2. The server's `device` copy wrapped for this device's key version: unwrap it and store it.
-3. The single DEK an app version before 1.5.0 stored (`e2ee_dek`), with three guards:
+3. The single DEK an app version before 1.5.0 stored (`e2ee_dek`), with these guards:
    - only for the account's oldest plan (the only plan older versions knew; `GET /plans/me` is pinned to it)
    - never for a second plan: the first match is recorded in `e2ee_legacy_dek_plan`
-   - not when the server knows this device's key, because then a missing copy means the plan isn't unlocked here
+   - not on a device whose key the server has deactivated
+   - on a device the server lists as active, when the plan has no `device` copy at all. Versions before 1.5.0 left a plan that way when they saved a recovery document (the save replaced every copy), while each device kept the DEK
+   - when another device already has a `device` copy, only if the DEK decrypts one of the plan's stored items (an entry, wish or message). That is the second device of an account to upgrade: the first one has put its own copy back, and nobody uploads a copy for another device
 4. Otherwise the plan is locked on this device.
+
+After step 3, the device uploads its own `device` copy (`uploadOwnDeviceCopy`), so the server can give the DEK back to it later.
+
+**A device wraps a plan's DEK only for its own key.** The server's list of an account's device keys is not proof that a key belongs to one of the owner's devices: any signed-in session can register a key, and device linking registers the new device's key before the code is confirmed. So no code path wraps a DEK for "every active device key". The public key used is the one held on the device, not the server's record of it. Another device gets a plan's DEK only through device linking (with the code), Legacy Made recovery, or the recovery document.
 
 **Creating a plan:**
 
-- Account with device keys: the app generates the DEK, wraps it for every active device key, and sends the copies with `POST /plans`. The API rejects the request unless every active device key has exactly one copy, so each signed-in device can open the plan right away.
+- Account with device keys: the app generates the DEK, wraps it for this device's key, and sends that copy with `POST /plans`. The API requires at least one copy, each for a different active device key. The plan is locked on the owner's other devices until they link again or use a recovery method.
 - Account with no keys (its first plan): the plan is created without a DEK, and `CryptoProvider` runs the first-launch setup above for it.
-- A plan that has no DEK yet on an account that already has keys: `setUpPlanEncryption` makes one and stores a copy for each device (`POST /encryption/setup` only accepts an account with no keys).
+- A plan that has no DEK yet on an account that already has keys: `setUpPlanEncryption` makes one and stores a copy for this device (`POST /encryption/setup` only accepts an account with no keys).
 
 **What "needs recovery" means:** the plan that is open has encryption turned on and this device can't get its DEK. It is judged per plan, not per account.
 

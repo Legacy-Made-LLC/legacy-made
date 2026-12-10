@@ -134,7 +134,7 @@ export default function RecoveryScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { recoverFromEscrow, completeRecovery } = useCrypto();
-  const { keys } = useApi();
+  const { keys, entries, wishes, messages } = useApi();
   const {
     ownedPlans,
     activeOwnedPlan,
@@ -197,9 +197,18 @@ export default function RecoveryScreen() {
       planIds: ownedPlanIds,
       oldestPlanId: oldestOwnedPlanId,
       keys,
+      content: { entries, wishes, messages },
     });
     return [...deks.keys()];
-  }, [userId, ownedPlanIds, oldestOwnedPlanId, keys]);
+  }, [
+    userId,
+    ownedPlanIds,
+    oldestOwnedPlanId,
+    keys,
+    entries,
+    wishes,
+    messages,
+  ]);
 
   const attemptEscrowRecovery = useCallback(async () => {
     setAutoState("recovering");
@@ -328,7 +337,9 @@ export default function RecoveryScreen() {
     recoveryDocPlanIds.some((planId) => !unlockedPlanIds.includes(planId));
 
   // Other owned plans that are unlocked on this device while the open one
-  // isn't: a recovery worked, but didn't include the open plan.
+  // isn't: a recovery didn't include the open plan, or the plan was added
+  // on another device (a new plan's key stays on the device that made it
+  // until this one links or recovers).
   const plansReadyToOpen = ownedPlans.filter(
     (plan) => plan.id !== openPlanId && unlockedPlanIds.includes(plan.id),
   );
@@ -338,7 +349,7 @@ export default function RecoveryScreen() {
     ? null
     : escrowMissedOpenPlan
       ? `Legacy Made recovery didn\u2019t include ${openPlanName}. You can restore it another way below, or open a plan that\u2019s ready on this device.`
-      : `${openPlanName} wasn\u2019t included when this device was set up. You can restore it below, or open a plan that\u2019s ready on this device.`;
+      : `${openPlanName} isn\u2019t on this device yet. You can restore it below, or open a plan that\u2019s ready on this device.`;
 
   /** Open another owned plan, one this device can already unlock. */
   const handleOpenPlan = (planId: string) => {

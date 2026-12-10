@@ -342,11 +342,12 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
     isRetrySetupPending,
   ]);
 
-  // ── Device copy sync (the server holds a copy for each device) ──────
+  // ── Device copy sync (the server holds this device's copy) ──────────
   //
   // Once per plan and session: if the server lists this device's key as
-  // active but lacks a device copy of the plan's DEK, upload it. Older app
-  // versions removed those copies when they saved a recovery document.
+  // active but lacks this device's copy of the plan's DEK, upload it. Older
+  // app versions removed those copies when they saved a recovery document.
+  // Only ever this device's own copy (see wrapDEKForThisDevice).
 
   const deviceCopySyncedPlans = useRef(new Set<string>());
 
