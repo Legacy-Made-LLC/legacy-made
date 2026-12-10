@@ -266,7 +266,8 @@ const NEXT_PLAN_WAIT_MS = 3000;
 
 /**
  * Wait for a promise, but only so long.
- * @param work a promise that never rejects
+ * @param work the promise to wait for; whether it resolves or rejects
+ *   makes no difference here
  * @param limitMs the longest to wait, in milliseconds
  * @returns a promise that resolves when the work ends or the time is up,
  *   whichever comes first; the work itself is not canceled
@@ -274,10 +275,11 @@ const NEXT_PLAN_WAIT_MS = 3000;
 function settledWithin(work: Promise<void>, limitMs: number): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, limitMs);
-    void work.then(() => {
+    const workEnded = () => {
       clearTimeout(timer);
       resolve();
-    });
+    };
+    void work.then(workEnded, workEnded);
   });
 }
 

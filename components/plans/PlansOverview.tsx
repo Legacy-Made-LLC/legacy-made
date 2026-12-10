@@ -147,12 +147,21 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
   const [invitationNotice, setInvitationNotice] =
     useState<InvitationNotice | null>(null);
 
+  const { data: deletedPlans } = useDeletedPlansQuery();
   // A plan deleted a moment ago sits at the very end of this list: say so
   // at the top, where the person lands.
-  const justDeletedPlan = useJustDeletedPlan();
+  // - Only while the plan is still among the deleted ones. One restored on
+  //   another device since then is no longer "deleted".
+  // - A list that never loaded can't say, so the word stays.
+  const notedDeletedPlan = useJustDeletedPlan();
+  const justDeletedPlan =
+    notedDeletedPlan &&
+    (deletedPlans === undefined ||
+      deletedPlans.some((plan) => plan.id === notedDeletedPlan.id))
+      ? notedDeletedPlan
+      : null;
   // A deleted plan of the user's own can't be restored while they have a
   // new one, so "Start my plan" says so before they start it.
-  const { data: deletedPlans } = useDeletedPlansQuery();
   const hasDeletedOwnPlan =
     deletedPlans?.some(
       (plan) =>

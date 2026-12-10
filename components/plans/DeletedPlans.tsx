@@ -51,7 +51,10 @@ interface RestoreNotice {
   message: string;
   /** False for good news and for the plan limit, which isn't a failure */
   isError: boolean;
-  /** True when it only says to make room, which stops being true */
+  /**
+   * True when it only says to make room, by this device's own count. It
+   * is hidden once that count shows room again.
+   */
   isAboutRoom?: boolean;
 }
 
@@ -110,7 +113,9 @@ export function DeletedPlans() {
                 ? RESTORE_NEEDS_ROOM_NOTE
                 : `${note} ${RESTORE_NEEDS_ROOM_NOTE}`,
             isError: false,
-            isAboutRoom: true,
+            // A refusal from the server stays: this device may still
+            // count room the account doesn't have.
+            isAboutRoom: refusedWith === undefined,
           }),
         { subjectName: getStewardSubjectName(plan) ?? undefined, refusedWith },
       );
@@ -160,8 +165,9 @@ export function DeletedPlans() {
   // The list never loaded. Someone who has just deleted a plan would be
   // left with no way back, so say so and offer another try.
   const couldNotLoad = didListFail && deletedPlans === undefined;
-  // "Delete another plan first" goes once the account has room again (a
-  // plan deleted, or a purchase), as the limit sentence above it does.
+  // "Delete another plan first", said from this device's own count, goes
+  // once the account has room again (a plan deleted, or a purchase), as
+  // the limit sentence above it does.
   const shownNotice = notice?.isAboutRoom && canAdd ? null : notice;
   const sectionNotice =
     shownNotice && !plans.some((plan) => plan.id === shownNotice.planId)
