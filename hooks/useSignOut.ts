@@ -13,8 +13,8 @@
  * 2. Unregister this device's push token on the server, so it stops getting
  *    the signed-out account's notifications. Best-effort: waits at most 5 s,
  *    and a failure is logged and sign-out continues.
- * 3. Clear cached server data and any unsaved onboarding contact, and sign
- *    out of Clerk.
+ * 3. Clear cached server data, sign out of Clerk, then drop any onboarding
+ *    contact that was never saved.
  *
  * If Clerk's sign-out fails the session is still active, so its push
  * registration is resumed.
