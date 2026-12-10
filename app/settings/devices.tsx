@@ -15,6 +15,7 @@ import { getKeyVersion } from "@/lib/crypto/keys";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
 import {
+  isAlreadyReportedLost,
   REPORT_LOST_CONFIRMATION,
   reportLostErrorMessage,
 } from "@/lib/reportLost";
@@ -67,8 +68,12 @@ export default function DevicesScreen() {
   const deactivateMutation = useMutation({
     mutationFn: (keyVersion: number) =>
       keys.deactivateKey(keyVersion, { signOutOtherDevices: true }),
-    onSuccess: () => {
-      // Refresh device list and server keys cache
+    // No automatic second try. If the first one went through and only its
+    // answer was lost, a second would be refused and read as a failure.
+    retry: false,
+    onSettled: () => {
+      // Refresh device list and server keys cache, after a failure too: the
+      // report may have gone through even when its answer didn't arrive.
       refetch();
       if (userId) {
         queryClient.invalidateQueries({
@@ -77,6 +82,8 @@ export default function DevicesScreen() {
       }
     },
     onError: (error) => {
+      // Already reported: the refreshed list shows it, so there's no alert.
+      if (isAlreadyReportedLost(error)) return;
       logger.error("Failed to report a device lost", error);
       Alert.alert("Not reported yet", reportLostErrorMessage(error));
     },
@@ -252,7 +259,7 @@ export default function DevicesScreen() {
                   : `Deactivated ${device.deactivatedAt ? formatDate(device.deactivatedAt) : formatDate(device.updatedAt)}`}
               </Text>
             </View>
-            {isActive && !isCurrentDevice && (
+            {isActive && !isCurrentDevice && !isRecoveryKey && (
               <Pressable
                 onPress={() => handleDeactivate(device)}
                 disabled={deactivateMutation.isPending}

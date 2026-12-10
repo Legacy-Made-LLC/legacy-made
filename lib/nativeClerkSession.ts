@@ -33,13 +33,50 @@ export interface NativeClerkSessionApi {
 
 /**
  * - `cleared`: the native SDK still held the ended session and was signed out.
+ * - `refused`: it held the ended session, and its sign-out reported an error.
+ *   Expected where the SDK passes on the server's refusal to end a session
+ *   that has already ended (clerk-ios 1.0.0 does, then reloads its sessions;
+ *   clerk-android 1.0.9 swallows it and forgets the session).
  * - `nothing_to_clear`: it holds no session, or a different one (left alone).
  * - `not_ready`: the native SDK isn't configured yet, so it holds nothing
  *   from this run of the app.
  * - `unavailable`: there is no native module (web, or a build without it).
  */
 export type NativeSessionCleanupResult =
-  "cleared" | "nothing_to_clear" | "not_ready" | "unavailable";
+  "cleared" | "refused" | "nothing_to_clear" | "not_ready" | "unavailable";
+
+/**
+ * The session the app was last signed in with, in this run of the app.
+ *
+ * - Kept here, not in the component: the root layout can mount again (it
+ *   does when a sign-in finishes), and a ref would start empty each time.
+ * - Read and written only through the two functions below. The app builds
+ *   with React Compiler, which treats a module variable read inside a
+ *   component as a value that never changes.
+ */
+let lastSignedInSessionId: string | null = null;
+
+/**
+ * Remember the session the app is signed in with.
+ *
+ * @param sessionId the id of the active session
+ */
+export function rememberSignedInSession(sessionId: string): void {
+  lastSignedInSessionId = sessionId;
+}
+
+/**
+ * The session the app was last signed in with. It is forgotten by this
+ * call, so each ended session is cleaned up at most once.
+ *
+ * @returns the session id, or null when the app hasn't been signed in since
+ *   the last call
+ */
+export function takeLastSignedInSession(): string | null {
+  const sessionId = lastSignedInSessionId;
+  lastSignedInSessionId = null;
+  return sessionId;
+}
 
 /** The native module's rejection code for a call before `configure()`. */
 const NOT_INITIALIZED_CODE = "E_NOT_INITIALIZED";
@@ -53,7 +90,7 @@ const NOT_INITIALIZED_CODE = "E_NOT_INITIALIZED";
  * @param nativeClerk the native module, or null when the build has none
  * @param endedSessionId the id of the session the app was signed out of
  * @returns what was done
- * @throws when reading the native session or signing it out fails
+ * @throws when reading the native session fails
  */
 export async function clearEndedNativeSession(
   nativeClerk: NativeClerkSessionApi | null,
@@ -78,7 +115,13 @@ export async function clearEndedNativeSession(
     return "nothing_to_clear";
   }
 
-  await nativeClerk.signOut();
+  try {
+    await nativeClerk.signOut();
+  } catch {
+    // Not logged as an error: the session has already ended on the server,
+    // so a refusal to end it again is expected. The caller notes it.
+    return "refused";
+  }
   return "cleared";
 }
 

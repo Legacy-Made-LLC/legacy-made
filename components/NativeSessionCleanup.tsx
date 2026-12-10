@@ -1,10 +1,12 @@
 import { useAuth } from "@clerk/expo";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { TurboModuleRegistry, type TurboModule } from "react-native";
 
 import { logger } from "@/lib/logger";
 import {
   clearEndedNativeSession,
+  rememberSignedInSession,
+  takeLastSignedInSession,
   type NativeClerkSessionApi,
 } from "@/lib/nativeClerkSession";
 
@@ -22,25 +24,25 @@ const SIGNED_OUT_SETTLE_MS = 1_000;
  * Renders nothing; mount once inside ClerkProvider.
  */
 export function NativeSessionCleanup() {
-  const { isLoaded, sessionId } = useAuth();
-  /** The session the app was last signed in with, in this run of the app. */
-  const lastSessionIdRef = useRef<string | null>(null);
+  // A session waiting on a Clerk task is still live. By default useAuth
+  // reports it as signed out, and signing the native SDK out would end it.
+  const { isLoaded, sessionId } = useAuth({ treatPendingAsSignedOut: false });
 
   // Syncs an external system (the native SDK) with the app's sign-in state.
   useEffect(() => {
     if (!isLoaded) return;
     if (sessionId) {
-      lastSessionIdRef.current = sessionId;
+      rememberSignedInSession(sessionId);
       return;
     }
 
-    // Signed out. Only a session this run of the app held can be stale.
-    const endedSessionId = lastSessionIdRef.current;
-    if (!endedSessionId) return;
-
-    // Cancelled by the cleanup below if a session comes back in time.
+    // Signed out. Cancelled by the cleanup below if a session comes back
+    // in time.
     const timer = setTimeout(() => {
-      lastSessionIdRef.current = null;
+      // Only a session this run of the app held can be stale.
+      const endedSessionId = takeLastSignedInSession();
+      if (!endedSessionId) return;
+
       const nativeClerk = TurboModuleRegistry.get<
         NativeClerkSessionApi & TurboModule
       >("ClerkExpo");
@@ -48,6 +50,10 @@ export function NativeSessionCleanup() {
         .then((result) => {
           if (result === "cleared") {
             logger.info("Cleared an ended session from Clerk's native SDK");
+          } else if (result === "refused") {
+            logger.info(
+              "Clerk's native SDK reported an error signing out of an ended session",
+            );
           }
         })
         .catch((error: unknown) => {

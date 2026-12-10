@@ -1,6 +1,10 @@
 import { ApiClientError } from "@/api/errors";
 
-import { REPORT_LOST_CONFIRMATION, reportLostErrorMessage } from "./reportLost";
+import {
+  isAlreadyReportedLost,
+  REPORT_LOST_CONFIRMATION,
+  reportLostErrorMessage,
+} from "./reportLost";
 
 describe("the Report Lost confirmation", () => {
   // The request tells the API the person agreed to this, so the words
@@ -28,6 +32,7 @@ describe("reportLostErrorMessage", () => {
     );
 
     expect(message).toContain("hasn’t been reported lost yet");
+    expect(message).toContain("Some of them may already be signed out");
     expect(message).toContain("try again");
   });
 
@@ -44,11 +49,10 @@ describe("reportLostErrorMessage", () => {
   });
 
   it.each([
-    [
-      "another API error",
-      new ApiClientError("Key is already deactivated", 409),
-    ],
-    ["a network failure", new TypeError("Network request failed")],
+    ["another API error", new ApiClientError("Bad Request", 400)],
+    // What the API client throws when the request never got an answer.
+    ["a timeout", new ApiClientError("Request timeout", 408)],
+    ["a network failure", new ApiClientError("Network request failed", 0)],
     ["something that isn't an error", "nope"],
   ])("falls back to a plain retry message for %s", (_name, error) => {
     expect(reportLostErrorMessage(error)).toBe(
@@ -65,5 +69,23 @@ describe("reportLostErrorMessage", () => {
     );
 
     expect(message).not.toContain("key");
+  });
+});
+
+describe("isAlreadyReportedLost", () => {
+  it("is true when the API says the device was already reported", () => {
+    expect(
+      isAlreadyReportedLost(
+        new ApiClientError("Key is already deactivated", 409),
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["another API error", new ApiClientError("Service Unavailable", 503)],
+    ["a timeout", new ApiClientError("Request timeout", 408)],
+    ["something that isn't an error", "nope"],
+  ])("is false for %s", (_name, error) => {
+    expect(isAlreadyReportedLost(error)).toBe(false);
   });
 });

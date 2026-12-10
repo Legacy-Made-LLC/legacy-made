@@ -1,5 +1,7 @@
 import {
   clearEndedNativeSession,
+  rememberSignedInSession,
+  takeLastSignedInSession,
   type NativeClerkSessionApi,
 } from "./nativeClerkSession";
 
@@ -103,7 +105,7 @@ describe("clearEndedNativeSession", () => {
     ).rejects.toThrow("bridge is gone");
   });
 
-  it("passes on a failed native sign-out, so the caller can log it", async () => {
+  it("reports a native sign-out that failed as refused, without throwing", async () => {
     const nativeClerk = {
       getSession: jest.fn(() =>
         Promise.resolve({ session: { id: ENDED_SESSION } }),
@@ -113,6 +115,26 @@ describe("clearEndedNativeSession", () => {
 
     await expect(
       clearEndedNativeSession(nativeClerk, ENDED_SESSION),
-    ).rejects.toThrow("Sign out failed");
+    ).resolves.toBe("refused");
+  });
+});
+
+describe("the remembered session", () => {
+  it("is null until the app has been signed in", () => {
+    expect(takeLastSignedInSession()).toBeNull();
+  });
+
+  it("is the latest session the app was signed in with", () => {
+    rememberSignedInSession("sess_first");
+    rememberSignedInSession("sess_second");
+
+    expect(takeLastSignedInSession()).toBe("sess_second");
+  });
+
+  it("is forgotten once taken, so a session is cleaned up at most once", () => {
+    rememberSignedInSession(ENDED_SESSION);
+
+    expect(takeLastSignedInSession()).toBe(ENDED_SESSION);
+    expect(takeLastSignedInSession()).toBeNull();
   });
 });
