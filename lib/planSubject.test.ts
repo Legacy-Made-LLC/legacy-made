@@ -28,6 +28,7 @@ import {
   isPlanRelationship,
   isPlanSubjectValid,
   OWN_EMAIL_MESSAGE,
+  OWN_EMAIL_REFUSED_MESSAGE,
   PLAN_RELATIONSHIP_OPTIONS,
   planSubjectValuesFrom,
   planDetailsErrorMessage,
@@ -367,16 +368,20 @@ describe("planDetailsErrorMessage", () => {
     expect(DEVICE_REMOVED_MESSAGE).not.toMatch(/sign out|sign back in/i);
   });
 
-  it("uses the form's own words when the API refuses the user's own email", () => {
+  it("names the field when the API refuses the user's own email", () => {
     // The API's sentence, with the straight apostrophes it sends
     const refusal = new ApiClientError(
       "That's your own email. Leave it blank if they don't have one.",
       400,
     );
     expect(isOwnEmailRefusal(refusal)).toBe(true);
-    expect(planDetailsErrorMessage(refusal, "Try again.")).toBe(
-      OWN_EMAIL_MESSAGE,
+    // Shown at the bottom of the form, away from the field: no "this"
+    const message = planDetailsErrorMessage(refusal, "Try again.");
+    expect(message).toBe(OWN_EMAIL_REFUSED_MESSAGE);
+    expect(message).toBe(
+      "Their email is the same as yours. You can leave it blank if they don’t have one.",
     );
+    expect(message).not.toMatch(/\bthis\b/i);
     // Curly apostrophes match too
     expect(
       isOwnEmailRefusal(new ApiClientError("That’s your own email.", 400)),

@@ -81,8 +81,13 @@ export const queryKeys = {
       ['trustedContacts', planId, 'detail', contactId] as const,
   },
   sharedPlans: {
-    // All plans shared with the current user
+    // The shared-plans list, whoever it was fetched for (use for invalidation)
     all: () => ['sharedPlans'] as const,
+    // The plans shared with one user. The user id is part of the key so a
+    // list fetched for one account is never read as another account's, even
+    // when a request answers after that account has signed out.
+    forUser: (userId: string | null | undefined) =>
+      ['sharedPlans', userId ?? null] as const,
   },
   preferences: {
     // Current user's notification preferences

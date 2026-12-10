@@ -18,7 +18,8 @@
  *    one that also covers a session that ends without this hook.
  * 4. Drop onboarding answers that are still waiting (the first plan to
  *    create, the contact to add), so they can't apply to whoever signs in
- *    on this device next.
+ *    on this device next. QueryProvider drops the stored answer as well,
+ *    which covers a session that ends without this hook.
  *
  * If Clerk's sign-out fails the session is still active, so its push
  * registration is resumed.

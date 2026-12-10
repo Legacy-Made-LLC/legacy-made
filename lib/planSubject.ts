@@ -317,9 +317,19 @@ export function tidyOptionalName(value: string): string | null {
   return isBlankName(value) ? null : tidyDisplayName(value);
 }
 
-/** Shown when "their email" is the signed-in user's own address. */
+/**
+ * Shown under the "Their email" field when it holds the signed-in user's
+ * own address. "This" is the field the message sits under.
+ */
 export const OWN_EMAIL_MESSAGE =
   "That’s your own email. You can leave this blank if they don’t have one.";
+
+/**
+ * The same point for the notice at the bottom of the form, shown when the
+ * API is the one to refuse the address. Away from the field, it names it.
+ */
+export const OWN_EMAIL_REFUSED_MESSAGE =
+  "Their email is the same as yours. You can leave it blank if they don’t have one.";
 
 /**
  * How the API's refusal of the user's own email starts (assertNotOwnEmail in
@@ -421,8 +431,9 @@ export function isDeviceRemovedError(error: unknown): boolean {
  * What to say when saving a plan's details fails.
  *
  * - A deactivated device can't add a plan until it is set up again.
- * - The API refused "their email" as the user's own: the same words the
- *   form uses when it catches that itself.
+ * - The API refused "their email" as the user's own: what the form says
+ *   when it catches that itself, worded to name the field, since this
+ *   message isn't shown under it.
  * - A 400 means the API refused something in the form that the checks here
  *   let through, so trying again unchanged won't help. The wording names no
  *   field: the form may hold only a plan name.
@@ -436,7 +447,7 @@ export function planDetailsErrorMessage(
   fallback: string,
 ): string {
   if (isDeviceRemovedError(error)) return DEVICE_REMOVED_MESSAGE;
-  if (isOwnEmailRefusal(error)) return OWN_EMAIL_MESSAGE;
+  if (isOwnEmailRefusal(error)) return OWN_EMAIL_REFUSED_MESSAGE;
   const wasRefused =
     error instanceof ApiClientError && error.statusCode === 400;
   return wasRefused

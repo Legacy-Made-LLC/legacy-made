@@ -88,6 +88,24 @@ describe("planLimitNote", () => {
     expect(planLimitNote()).toBe(unknown);
     expect(planLimitNote(null)).toBe(unknown);
     expect(planLimitNote(0)).toBe(unknown);
+    expect(planLimitNote(null, 5)).toBe(unknown);
+  });
+
+  it("gives both numbers when the account owns more than the subscription includes", () => {
+    expect(planLimitNote(3, 5)).toBe(
+      "Your subscription includes 3 plans, and you already have 5.",
+    );
+    expect(planLimitNote(1, 2)).toBe(
+      "Your subscription includes 1 plan, and you already have 2.",
+    );
+  });
+
+  it("says the number is reached when the count matches or is unknown", () => {
+    const reached =
+      "Your subscription includes 3 plans, and you\u2019ve reached that number.";
+    expect(planLimitNote(3, 3)).toBe(reached);
+    expect(planLimitNote(3, null)).toBe(reached);
+    expect(planLimitNote(3)).toBe(reached);
   });
 });
 
@@ -177,21 +195,26 @@ describe("planLimitRefusalFrom", () => {
 });
 
 describe("plansOnSaleReachedNote", () => {
-  it("says another plan can\u2019t be added, and why subscribing wouldn\u2019t help", () => {
+  it("says there\u2019s no room for another plan, and why subscribing wouldn\u2019t help", () => {
     expect(plansOnSaleReachedNote(3, 3)).toBe(
-      "You can\u2019t add another plan. You have 3 plans, and a subscription would include up to 3.",
+      "There isn\u2019t room to add another plan. You have 3 plans, and the subscription available today includes up to 3.",
     );
   });
 
   it("gives both numbers when the account has more", () => {
     expect(plansOnSaleReachedNote(5, 3)).toBe(
-      "You can\u2019t add another plan. You have 5 plans, and a subscription would include up to 3.",
+      "There isn\u2019t room to add another plan. You have 5 plans, and the subscription available today includes up to 3.",
     );
   });
 
   it("never reads as if a Free account already subscribes", () => {
     const note = plansOnSaleReachedNote(4, 3);
     expect(note).not.toMatch(/your subscription|a subscription includes/i);
+  });
+
+  it("opens gently, hurries nobody and sells nothing", () => {
+    const note = plansOnSaleReachedNote(5, 3);
+    expect(note).not.toMatch(/you can\u2019t|upgrade|right now|!/i);
   });
 
   it("uses the singular for one plan", () => {
@@ -250,15 +273,15 @@ describe("planLimitNoteFor", () => {
 
   it("uses the real plan count for a Free account that owns every plan on sale", () => {
     expect(planLimitNoteFor(account({ ownedPlanCount: 3 }))).toBe(
-      "You can\u2019t add another plan. You have 3 plans, and a subscription would include up to 3.",
+      "There isn\u2019t room to add another plan. You have 3 plans, and the subscription available today includes up to 3.",
     );
     expect(
       planLimitNoteFor(account({ ownedPlanCount: 5, plansOnSale: 5 })),
     ).toBe(
-      "You can\u2019t add another plan. You have 5 plans, and a subscription would include up to 5.",
+      "There isn\u2019t room to add another plan. You have 5 plans, and the subscription available today includes up to 5.",
     );
     expect(planLimitNoteFor(account({ ownedPlanCount: 4 }))).toBe(
-      "You can\u2019t add another plan. You have 4 plans, and a subscription would include up to 3.",
+      "There isn\u2019t room to add another plan. You have 4 plans, and the subscription available today includes up to 3.",
     );
   });
 
@@ -280,8 +303,24 @@ describe("planLimitNoteFor", () => {
     const refusal = { plansIncluded: 1, ownedPlanCount: 4 };
     expect(planLimitResponse(free, refusal)).toBe("note");
     expect(planLimitNoteFor(free, refusal)).toBe(
-      "You can\u2019t add another plan. You have 4 plans, and a subscription would include up to 3.",
+      "There isn\u2019t room to add another plan. You have 4 plans, and the subscription available today includes up to 3.",
     );
+  });
+
+  it("tells a subscriber who owns more than the subscription includes both numbers", () => {
+    // A five-plan subscription became a three-plan one; the five plans stay.
+    const overLimit = account({
+      isFree: false,
+      ownedPlanCount: 5,
+      plansIncluded: 3,
+    });
+    expect(planLimitNoteFor(overLimit)).toBe(
+      "Your subscription includes 3 plans, and you already have 5.",
+    );
+    // The same two numbers the server's refusal gives
+    expect(
+      planLimitNoteFor(overLimit, { plansIncluded: 3, ownedPlanCount: 5 }),
+    ).toBe("Your account includes 3 plans, and you already have 5.");
   });
 
   it("never tells a subscriber what a subscription on sale includes", () => {

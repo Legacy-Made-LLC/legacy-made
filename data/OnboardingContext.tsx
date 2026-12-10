@@ -145,6 +145,12 @@ interface OnboardingProviderProps {
  * Signing in (none → an id) is not reported. That is the moment sign-up
  * completes, which is when the pending answers are needed.
  *
+ * This only reaches a provider that is still mounted. KeyValueProvider,
+ * above it, usually unmounts the provider in the same step as the user
+ * change, and then this never runs: the answers held in memory go with the
+ * provider, and the answer in device storage is dropped by
+ * SignedInUserCacheReset (providers/QueryProvider), which sits above both.
+ *
  * Renders nothing. It is a component of its own so that Clerk's re-renders
  * (one for every token refresh) stay out of the provider and its consumers.
  */
@@ -274,8 +280,11 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
 
   // The pending answers belong to whoever was about to sign up. They are
   // dropped when the signed-in user is replaced, so one account's answers
-  // can't become another account's plan or contact. useSignOut clears them
-  // too; this also covers a session that ends without it.
+  // can't become another account's plan or contact.
+  // - This clears the copies held in memory, when this provider is still
+  //   mounted after the change (see SignedInUserWatcher).
+  // - The stored answer is dropped above this provider, for every way a
+  //   session ends (SignedInUserCacheReset). useSignOut clears both too.
   const dropPendingAnswers = useCallback(() => {
     logger.info("Signed-in user replaced: dropping pending onboarding answers");
     setPendingPlanIntent(null);

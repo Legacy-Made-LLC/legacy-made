@@ -145,16 +145,26 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
   const isLimitNoteUnderStartCard =
     isStartCardShown && coversLimitNote(startPlanNotice, limitNote);
 
+  /**
+   * Ends a refusal note's stay under "Start my plan". Called on the
+   * person's next action here (see the comment on limitState above); a
+   * failure message or a note from loaded numbers is left alone.
+   */
+  const dropRefusalNote = useCallback(
+    () =>
+      setStartPlanNotice((notice) =>
+        notice?.kind === "refusal" ? null : notice,
+      ),
+    [],
+  );
+
   useFocusEffect(
     useCallback(() => {
       // Clear the app's notification badge each time this tab is shown.
       Notifications.setBadgeCountAsync(0);
       // Leaving the tab ends a refusal note's stay.
-      return () =>
-        setStartPlanNotice((notice) =>
-          notice?.kind === "refusal" ? null : notice,
-        );
-    }, []),
+      return dropRefusalNote;
+    }, [dropRefusalNote]),
   );
 
   const openPlanDetail = (planId: string) =>
@@ -212,9 +222,7 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
 
   const handleAddPerson = () => {
     // The person's next action: a refusal note under "Start my plan" goes.
-    setStartPlanNotice((notice) =>
-      notice?.kind === "refusal" ? null : notice,
-    );
+    dropRefusalNote();
     if (!canAdd) {
       openUpgrade();
       return;
@@ -234,6 +242,9 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
     doneTitle: string,
     failedMessage: string,
   ) => {
+    // Accept and Decline are the person's next action too: a refusal note
+    // under "Start my plan" goes.
+    dropRefusalNote();
     setActioningPlanId(planId);
     setInvitationNotice(null);
     try {

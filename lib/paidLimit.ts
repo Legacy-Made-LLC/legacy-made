@@ -144,9 +144,12 @@ const countPlans = (count: number) =>
 
 /**
  * The note for a Free account that owns as many plans as the subscription
- * on sale includes, or more. It says that another plan can't be added, and
- * why subscribing wouldn't change that. "Would include" keeps it from
- * reading as if the account already subscribes.
+ * on sale includes, or more. It says that there is no room for another
+ * plan, and why subscribing wouldn't change that.
+ * - "The subscription available today" keeps it from reading as if the
+ *   account already subscribes.
+ * - It also stays true for someone whose plans date from a larger
+ *   subscription they once had, which "a subscription" would not.
  * @param ownedPlanCount plans the account owns
  * @param plansOnSale plans the subscription on sale includes
  */
@@ -154,7 +157,7 @@ export function plansOnSaleReachedNote(
   ownedPlanCount: number,
   plansOnSale: number,
 ): string {
-  return `You can\u2019t add another plan. You have ${countPlans(ownedPlanCount)}, and a subscription would include up to ${plansOnSale}.`;
+  return `There isn\u2019t room to add another plan. You have ${countPlans(ownedPlanCount)}, and the subscription available today includes up to ${plansOnSale}.`;
 }
 
 /**
@@ -188,7 +191,8 @@ export function planLimitRefusalNote(
  * 2. The server refused a create: its numbers (with the plan count when
  *    the account owns more than it includes), or wording without a number.
  * 3. Subscription not loaded, or Free: wording that names no subscription.
- * 4. A subscriber: how many plans the subscription includes.
+ * 4. A subscriber: how many plans the subscription includes (with the plan
+ *    count when the account owns more than that).
  * @param account the account's subscription and plan counts
  * @param refusal the server's numbers, when it refused a create
  */
@@ -214,7 +218,7 @@ export function planLimitNoteFor(
     );
   }
   if (!account.isKnown || account.isFree) return PLAN_LIMIT_NOTE_TIER_UNKNOWN;
-  return planLimitNote(account.plansIncluded);
+  return planLimitNote(account.plansIncluded, account.ownedPlanCount);
 }
 
 /** Why a note is showing under an action that adds a plan. */
@@ -260,8 +264,15 @@ export function coversLimitNote(
  * The plain note for a subscriber who has every plan their subscription
  * includes. Shown inline next to "Add a plan"; never sells anything.
  * @param plansIncluded - plans the subscription includes, counting the first
+ * @param ownedPlanCount - plans the account owns, when known. An account
+ *   that owns more than its subscription includes (it moved to a smaller
+ *   subscription and kept its plans) is told both numbers, since "reached
+ *   that number" wouldn't match the list on screen.
  */
-export function planLimitNote(plansIncluded?: number | null): string {
+export function planLimitNote(
+  plansIncluded?: number | null,
+  ownedPlanCount: number | null = null,
+): string {
   if (
     plansIncluded === undefined ||
     plansIncluded === null ||
@@ -269,9 +280,10 @@ export function planLimitNote(plansIncluded?: number | null): string {
   ) {
     return "You\u2019ve reached the number of plans your subscription includes.";
   }
-  return plansIncluded === 1
-    ? "Your subscription includes 1 plan, and you\u2019ve reached that number."
-    : `Your subscription includes ${plansIncluded} plans, and you\u2019ve reached that number.`;
+  if (ownedPlanCount !== null && ownedPlanCount > plansIncluded) {
+    return `Your subscription includes ${countPlans(plansIncluded)}, and you already have ${ownedPlanCount}.`;
+  }
+  return `Your subscription includes ${countPlans(plansIncluded)}, and you\u2019ve reached that number.`;
 }
 
 /**

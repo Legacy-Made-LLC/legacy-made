@@ -19,7 +19,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AppStateStatus } from "react-native";
 import { AppState, Platform } from "react-native";
 
+import { globalStorage } from "@/lib/kv";
 import { logger } from "@/lib/logger";
+import { dropStoredPlanIntentOnUserChange } from "@/lib/planIntent";
 import { createQueryClient } from "@/lib/queryClient";
 import { signedInUserChange } from "@/lib/signedInUser";
 
@@ -33,13 +35,21 @@ onlineManager.setEventListener((setOnline) => {
 });
 
 /**
- * Empties the cache when the signed-in user is replaced, so one account's
- * data (and its writes still waiting to be sent) can't be shown to, or sent
- * as, the next account on the device.
+ * Clears what the app holds for one account when the signed-in user is
+ * replaced, so none of it can be shown to, sent as, or turned into a plan
+ * for the next account on the device:
+ * - cached server data, and writes still waiting to be sent
+ * - the onboarding answer kept in device storage (who the first plan is
+ *   for), which stays there when the plan couldn't be created
  *
- * This is the one place that covers every way a session ends. useSignOut
- * also clears before it calls Clerk; the second clear here is harmless and
- * removes anything fetched in between.
+ * This is the one place that covers every way a session ends. It sits above
+ * KeyValueProvider, which unmounts everything below it when the user
+ * changes; a watcher down there is removed before its effect can run.
+ * useSignOut also clears before it calls Clerk; the second clear here is
+ * harmless and removes anything fetched in between.
+ *
+ * Signing in (nobody, then a user) clears nothing: sign-up needs the
+ * onboarding answer given just before it.
  *
  * Renders nothing. It is a component of its own so that Clerk's re-renders
  * (one for every token refresh) stay out of the provider's children, and it
@@ -62,6 +72,14 @@ function SignedInUserCacheReset() {
     logger.info("Signed-in user replaced: clearing cached server data", {
       change,
     });
+
+    // The stored onboarding answer goes first. The provider below reads it
+    // when it mounts again, which is after this effect.
+    try {
+      dropStoredPlanIntentOnUserChange(globalStorage, change);
+    } catch (error) {
+      logger.error("Couldn't drop the stored onboarding answer", error);
+    }
 
     if (change === "signed_out") {
       // The signed-in screens are gone, so nothing is left reading the

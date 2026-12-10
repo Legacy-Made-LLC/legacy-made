@@ -11,6 +11,7 @@ import {
   PLAN_FIELD_MAX_LENGTHS,
   validateDisplayName,
 } from "@/lib/planSubject";
+import type { SignedInUserChange } from "@/lib/signedInUser";
 
 /** Device storage key for the answer (not tied to a user: none exists yet). */
 export const PENDING_PLAN_INTENT_KEY = "legacy_made_pending_plan_intent";
@@ -111,6 +112,30 @@ export function parseStoredPlanIntent(
     default:
       return null;
   }
+}
+
+/** The one call dropping the stored answer needs; device storage has it. */
+interface PlanIntentStorage {
+  remove: (key: string) => unknown;
+}
+
+/**
+ * Drop the stored answer when the signed-in user has gone away or been
+ * replaced, so it can't become a plan for whoever signs in next.
+ *
+ * Signing in (nobody, then a user) keeps it: the answer is given while
+ * signed out, and the plan is created from it right after sign-up.
+ * @param storage device storage holding the answer
+ * @param change what happened to the signed-in user (see signedInUserChange)
+ * @returns true when the stored answer was dropped
+ */
+export function dropStoredPlanIntentOnUserChange(
+  storage: PlanIntentStorage,
+  change: SignedInUserChange,
+): boolean {
+  if (change === "none") return false;
+  storage.remove(PENDING_PLAN_INTENT_KEY);
+  return true;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
