@@ -23,7 +23,7 @@ import {
   unwrapDEK,
 } from "@/lib/crypto/keys";
 import {
-  adoptRecoveredPlanDEK,
+  keepRecoveredPlanDEKs,
   PlanKeyHeldElsewhereError,
   prepareDeviceKeyForRecovery,
   resolveOwnedPlanDEK,
@@ -518,12 +518,28 @@ export function useRetrySetupMutation() {
   });
 }
 
+/** What an escrow recovery (Legacy Made recovery) brought back. */
+export interface EscrowRecoveryResult {
+  /**
+   * Ids of the owned plans whose DEK escrow put on this device. An owned
+   * plan in neither list has no escrow copy, or its recovery failed.
+   */
+  restoredPlanIds: string[];
+  /**
+   * Ids of the owned plans where this device kept the DEK it already held,
+   * because the escrow copy was a different key and the plan's data opens
+   * with the device's. The two lists are never both empty.
+   */
+  keptOwnKeyPlanIds: string[];
+}
+
 /**
  * Mutation: recover plan DEKs from KMS escrow onto this device.
  *
  * Tries every plan given and keeps the ones that have an escrow copy.
  *
- * @returns the ids of the plans recovered
+ * @returns the plans recovered, and the plans where the device kept the key
+ *   it already held (see keepRecoveredPlanDEKs)
  * @throws when none of the plans could be recovered
  */
 export function useEscrowRecoveryMutation() {
@@ -533,12 +549,15 @@ export function useEscrowRecoveryMutation() {
   return useMutation({
     mutationFn: async ({
       planIds,
+      oldestPlanId,
       userId,
     }: {
       /** The plans the user owns */
       planIds: string[];
+      /** The oldest of them */
+      oldestPlanId: string | null;
       userId: string;
-    }): Promise<string[]> => {
+    }): Promise<EscrowRecoveryResult> => {
       // Step 1: the device key the recovered DEKs will be wrapped for.
       const device = await prepareDeviceKeyForRecovery(userId, keys);
 
@@ -570,19 +589,23 @@ export function useEscrowRecoveryMutation() {
       }
 
       // Step 3: keep the device key, then each recovered DEK.
-      const deviceKey = await device.register();
-      for (const { planId, dek } of recovered) {
-        await adoptRecoveredPlanDEK(dek, {
-          userId,
-          planId,
-          deviceKey,
-          keys,
-          content: { entries, wishes, messages },
-        });
-      }
+      const kept = await keepRecoveredPlanDEKs(recovered, {
+        userId,
+        oldestPlanId,
+        device,
+        keys,
+        content: { entries, wishes, messages },
+      });
 
-      logger.info("E2EE: Keys recovered from escrow");
-      return recovered.map(({ planId }) => planId);
+      logger.info("E2EE: Keys recovered from escrow", {
+        adopted: kept.adoptedPlanIds.length,
+        keptOwnKey: kept.keptOwnKeyPlanIds.length,
+        failed: kept.failedPlanIds.length,
+      });
+      return {
+        restoredPlanIds: kept.adoptedPlanIds,
+        keptOwnKeyPlanIds: kept.keptOwnKeyPlanIds,
+      };
     },
     onSuccess: (_data, { userId }) => {
       invalidateKeyQueries(queryClient, userId);

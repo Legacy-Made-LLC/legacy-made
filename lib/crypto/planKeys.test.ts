@@ -66,6 +66,7 @@ import {
   ensureDeviceKey,
   isDEKRuledOutByPlanData,
   isDeviceKeyDeactivated,
+  keepRecoveredPlanDEKs,
   type PlanContentApi,
   PlanKeyHeldElsewhereError,
   prepareDeviceKeyForRecovery,
@@ -2009,6 +2010,270 @@ describe("adoptRecoveredPlanDEK", () => {
 
     await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), heldDEK);
     expect(fake.calls).not.toContain("storeDek");
+  });
+});
+
+describe("keepRecoveredPlanDEKs", () => {
+  /** Plan content that answers by plan id. */
+  function contentByPlan(
+    byPlan: Record<string, PlanContentApi>,
+  ): PlanContentApi {
+    const listOf =
+      (kind: "entries" | "wishes" | "messages") => (planId: string) =>
+        byPlan[planId][kind].listAll(planId);
+    return {
+      entries: { listAll: listOf("entries") },
+      wishes: { listAll: listOf("wishes") },
+      messages: { listAll: listOf("messages") },
+    } as unknown as PlanContentApi;
+  }
+
+  it("keeps each plan's recovered key and says which plans those are", async () => {
+    const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
+    const oldestDEK = await generateDEK();
+    const newerDEK = await generateDEK();
+
+    const outcome = await keepRecoveredPlanDEKs(
+      [
+        { planId: OLDEST_PLAN, dek: oldestDEK },
+        { planId: NEWER_PLAN, dek: newerDEK },
+      ],
+      {
+        userId: USER_ID,
+        oldestPlanId: OLDEST_PLAN,
+        device: await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake)),
+        keys: apiOf(fake),
+        content: NOTHING_ENCRYPTED,
+      },
+    );
+
+    expect(outcome).toEqual({
+      adoptedPlanIds: [OLDEST_PLAN, NEWER_PLAN],
+      keptOwnKeyPlanIds: [],
+      failedPlanIds: [],
+    });
+    await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), oldestDEK);
+    await expectSameDEK(await getPlanDEK(USER_ID, NEWER_PLAN), newerDEK);
+  });
+
+  it("reports a plan where the device kept its own key, apart from the plans it restored", async () => {
+    const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
+    const heldDEK = await generateDEK();
+    await storePlanDEK(heldDEK, USER_ID, OLDEST_PLAN);
+    const newerDEK = await generateDEK();
+
+    const outcome = await keepRecoveredPlanDEKs(
+      [
+        { planId: OLDEST_PLAN, dek: await generateDEK() },
+        { planId: NEWER_PLAN, dek: newerDEK },
+      ],
+      {
+        userId: USER_ID,
+        oldestPlanId: OLDEST_PLAN,
+        device: await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake)),
+        keys: apiOf(fake),
+        content: contentByPlan({
+          [OLDEST_PLAN]: await planContentEncryptedWith(heldDEK),
+          [NEWER_PLAN]: await planContentEncryptedWith(newerDEK),
+        }),
+      },
+    );
+
+    expect(outcome).toEqual({
+      adoptedPlanIds: [NEWER_PLAN],
+      keptOwnKeyPlanIds: [OLDEST_PLAN],
+      failedPlanIds: [],
+    });
+    await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), heldDEK);
+  });
+
+  it("still keeps the other plans when one plan's data can't be read", async () => {
+    const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
+    const heldDEK = await generateDEK();
+    await storePlanDEK(heldDEK, USER_ID, OLDEST_PLAN);
+    const unreadable = await planContentEncryptedWith(heldDEK);
+    unreadable.wishes.listAll = async () => {
+      throw new Error("Network request failed");
+    };
+    const newerDEK = await generateDEK();
+
+    const outcome = await keepRecoveredPlanDEKs(
+      [
+        { planId: OLDEST_PLAN, dek: await generateDEK() },
+        { planId: NEWER_PLAN, dek: newerDEK },
+      ],
+      {
+        userId: USER_ID,
+        oldestPlanId: OLDEST_PLAN,
+        device: await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake)),
+        keys: apiOf(fake),
+        content: contentByPlan({
+          [OLDEST_PLAN]: unreadable,
+          [NEWER_PLAN]: NOTHING_ENCRYPTED,
+        }),
+      },
+    );
+
+    expect(outcome).toEqual({
+      adoptedPlanIds: [NEWER_PLAN],
+      keptOwnKeyPlanIds: [],
+      failedPlanIds: [OLDEST_PLAN],
+    });
+    // The plan that failed keeps the key the device had.
+    await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), heldDEK);
+    await expectSameDEK(await getPlanDEK(USER_ID, NEWER_PLAN), newerDEK);
+  });
+
+  it("fails with the plan's error when no plan's key could be kept", async () => {
+    const fake = makeFakeKeysApi();
+    await registerThisDevice(fake);
+    const heldDEK = await generateDEK();
+    await storePlanDEK(heldDEK, USER_ID, OLDEST_PLAN);
+    const unreadable = await planContentEncryptedWith(heldDEK);
+    unreadable.wishes.listAll = async () => {
+      throw new Error("Network request failed");
+    };
+
+    await expect(
+      keepRecoveredPlanDEKs(
+        [{ planId: OLDEST_PLAN, dek: await generateDEK() }],
+        {
+          userId: USER_ID,
+          oldestPlanId: OLDEST_PLAN,
+          device: await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake)),
+          keys: apiOf(fake),
+          content: unreadable,
+        },
+      ),
+    ).rejects.toThrow("Network request failed");
+  });
+
+  describe("on a device that still holds its key from before 1.5.0", () => {
+    it("keeps that key for the oldest plan when the plan's data opens with it", async () => {
+      const fake = makeFakeKeysApi();
+      await registerThisDevice(fake);
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+
+      const outcome = await keepRecoveredPlanDEKs(
+        [{ planId: OLDEST_PLAN, dek: await generateDEK() }],
+        {
+          userId: USER_ID,
+          oldestPlanId: OLDEST_PLAN,
+          device: await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake)),
+          keys: apiOf(fake),
+          content: await planContentEncryptedWith(legacyDEK),
+        },
+      );
+
+      expect(outcome).toEqual({
+        adoptedPlanIds: [],
+        keptOwnKeyPlanIds: [OLDEST_PLAN],
+        failedPlanIds: [],
+      });
+      await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), legacyDEK);
+      expect(await getLegacyDEKPlanId(USER_ID)).toBe(OLDEST_PLAN);
+    });
+
+    it("takes the recovered key when the plan's data opens with it and not with the old key", async () => {
+      const fake = makeFakeKeysApi();
+      await registerThisDevice(fake);
+      await storeDEK(await generateDEK(), USER_ID);
+      const recoveredDEK = await generateDEK();
+
+      const outcome = await keepRecoveredPlanDEKs(
+        [{ planId: OLDEST_PLAN, dek: recoveredDEK }],
+        {
+          userId: USER_ID,
+          oldestPlanId: OLDEST_PLAN,
+          device: await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake)),
+          keys: apiOf(fake),
+          content: await planContentEncryptedWith(recoveredDEK),
+        },
+      );
+
+      expect(outcome.adoptedPlanIds).toEqual([OLDEST_PLAN]);
+      await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), recoveredDEK);
+    });
+
+    it("never uses that key for a plan that isn't the oldest", async () => {
+      const fake = makeFakeKeysApi();
+      await registerThisDevice(fake);
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+      const recoveredDEK = await generateDEK();
+
+      const outcome = await keepRecoveredPlanDEKs(
+        [{ planId: NEWER_PLAN, dek: recoveredDEK }],
+        {
+          userId: USER_ID,
+          oldestPlanId: OLDEST_PLAN,
+          device: await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake)),
+          keys: apiOf(fake),
+          content: await planContentEncryptedWith(legacyDEK),
+        },
+      );
+
+      expect(outcome.adoptedPlanIds).toEqual([NEWER_PLAN]);
+      await expectSameDEK(await getPlanDEK(USER_ID, NEWER_PLAN), recoveredDEK);
+      expect(await getPlanDEK(USER_ID, OLDEST_PLAN)).toBeNull();
+    });
+
+    it("doesn't give a deactivated device its old key back by registering a new one", async () => {
+      const fake = makeFakeKeysApi();
+      await registerThisDevice(fake);
+      fake.keyRecords[0].isActive = false;
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+      const recoveredDEK = await generateDEK();
+
+      const outcome = await keepRecoveredPlanDEKs(
+        [{ planId: OLDEST_PLAN, dek: recoveredDEK }],
+        {
+          userId: USER_ID,
+          oldestPlanId: OLDEST_PLAN,
+          device: await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake)),
+          keys: apiOf(fake),
+          // The plan's data opens with the old key: it would win if the
+          // device were allowed to use it.
+          content: await planContentEncryptedWith(legacyDEK),
+        },
+      );
+
+      expect(outcome.adoptedPlanIds).toEqual([OLDEST_PLAN]);
+      await expectSameDEK(await getPlanDEK(USER_ID, OLDEST_PLAN), recoveredDEK);
+      // The new key was registered only after the old one was ruled out.
+      expect(fake.keyRecords).toHaveLength(2);
+    });
+
+    it("registers nothing when the old key can't be checked", async () => {
+      const fake = makeFakeKeysApi();
+      const legacyDEK = await generateDEK();
+      await storeDEK(legacyDEK, USER_ID);
+      const unreadable = await planContentEncryptedWith(legacyDEK);
+      unreadable.wishes.listAll = async () => {
+        throw new Error("Network request failed");
+      };
+
+      await expect(
+        keepRecoveredPlanDEKs(
+          [{ planId: OLDEST_PLAN, dek: await generateDEK() }],
+          {
+            userId: USER_ID,
+            oldestPlanId: OLDEST_PLAN,
+            device: await prepareDeviceKeyForRecovery(USER_ID, apiOf(fake)),
+            keys: apiOf(fake),
+            content: unreadable,
+          },
+        ),
+      ).rejects.toThrow("Network request failed");
+
+      expect(fake.calls).not.toContain("registerKey");
+      expect(await getPlanDEK(USER_ID, OLDEST_PLAN)).toBeNull();
+    });
   });
 });
 

@@ -15,6 +15,7 @@
 import { useApi } from "@/api";
 import { usePlan } from "@/data/PlanProvider";
 import {
+  type EscrowRecoveryResult,
   useBackupStatusQuery,
   useDeviceCopySyncMutation,
   useEscrowRecoveryMutation,
@@ -108,16 +109,6 @@ interface CryptoContextType {
   clearSharedDEKCache: (planId: string) => void;
   /** Complete recovery — reload the plan DEKs from SecureStore and mark ready */
   completeRecovery: () => Promise<void>;
-}
-
-/** What an escrow recovery (Legacy Made recovery) brought back. */
-export interface EscrowRecoveryResult {
-  /**
-   * Ids of the owned plans whose DEK is now on this device; never empty.
-   * An owned plan that isn't listed has no escrow copy, or its recovery
-   * failed.
-   */
-  restoredPlanIds: string[];
 }
 
 /** See `backupStatusState` on the crypto context. */
@@ -547,16 +538,16 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
         return null;
       }
       try {
-        const restoredPlanIds = await escrowRecoveryMutateAsync({
+        return await escrowRecoveryMutateAsync({
           planIds: ownedPlanIds,
+          oldestPlanId: oldestOwnedPlanId,
           userId,
         });
-        return { restoredPlanIds };
       } catch (error) {
         logger.warn("E2EE: Escrow recovery failed", { error });
         return null;
       }
-    }, [escrowRecoveryMutateAsync, ownedPlanIds, userId]);
+    }, [escrowRecoveryMutateAsync, ownedPlanIds, oldestOwnedPlanId, userId]);
 
   const completeRecovery = useCallback(async () => {
     if (!userId) return;

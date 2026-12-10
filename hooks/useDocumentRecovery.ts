@@ -14,13 +14,14 @@ import { base64ToUint8, uint8ToBase64 } from "@/lib/crypto/aes";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { importDEK } from "@/lib/crypto/keys";
 import {
-  adoptRecoveredPlanDEK,
+  keepRecoveredPlanDEKs,
   prepareDeviceKeyForRecovery,
 } from "@/lib/crypto/planKeys";
 import {
   RECOVERY_DOCUMENT_PBKDF2_ITERATIONS,
   RECOVERY_DOCUMENT_PBKDF2_SALT,
 } from "@/lib/crypto/types";
+import { describePlanRestore } from "@/lib/escrowPlans";
 import { logger } from "@/lib/logger";
 import { useAuth } from "@clerk/expo";
 import { mnemonicToEntropy, validateMnemonic } from "@scure/bip39";
@@ -28,9 +29,24 @@ import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { useCallback, useMemo, useState } from "react";
 import QuickCrypto from "react-native-quick-crypto";
 
+/** Shown when the person's plans couldn't be loaded, so nothing was tried. */
+const PLANS_NOT_LOADED_MESSAGE =
+  "We couldn’t load your plans just now. Please check your connection and try again.";
+
+/**
+ * @returns
+ * - `recoverFromMnemonic`: run the recovery with the 12 words
+ * - `restoreSummary`: what the recovery did, plan by plan, once at least
+ *   one plan is ready on this device (see describePlanRestore); null before
+ */
 export function useDocumentRecovery() {
   const { keys, entries, wishes, messages } = useApi();
-  const { ownedPlans } = usePlan();
+  const {
+    ownedPlans,
+    oldestOwnedPlanId,
+    hasLoadedOwnedPlans,
+    refetch: refetchPlans,
+  } = usePlan();
   const { userId } = useAuth();
   const { completeRecovery } = useCrypto();
 
@@ -41,16 +57,32 @@ export function useDocumentRecovery() {
 
   const [isRecovering, setIsRecovering] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isComplete, setIsComplete] = useState(false);
+  // What the recovery did; null until it has run
+  const [outcome, setOutcome] = useState<{
+    restoredPlanIds: string[];
+    keptOwnKeyPlanIds: string[];
+  } | null>(null);
 
   const recoverFromMnemonic = useCallback(
     async (mnemonicString: string) => {
-      if (ownedPlanIds.length === 0 || !userId) return;
+      if (!userId) return;
 
       setIsRecovering(true);
       setError(null);
 
       try {
+        // 0. Without the plan list there is nothing to match the document
+        //    to. Read it again, so the next try can work.
+        if (!hasLoadedOwnedPlans) {
+          await refetchPlans();
+          throw new Error(PLANS_NOT_LOADED_MESSAGE);
+        }
+        if (ownedPlanIds.length === 0) {
+          throw new Error(
+            "This account doesn’t have a plan to restore with a recovery document.",
+          );
+        }
+
         // 1. Validate mnemonic
         if (!validateMnemonic(mnemonicString, wordlist)) {
           throw new Error(
@@ -125,27 +157,30 @@ export function useDocumentRecovery() {
         }
 
         // 6. This device's key pair: the one it has if the server still
-        //    knows it, otherwise a fresh one registered now
-        const { register } = await prepareDeviceKeyForRecovery(userId, keys);
-        const deviceKey = await register();
+        //    knows it, otherwise a fresh one registered in the next step
+        const device = await prepareDeviceKeyForRecovery(userId, keys);
 
         // 7. Keep each recovered DEK on this device and store its copy
-        //    wrapped for this device's key
-        for (const { planId, dek } of recoveredDEKs) {
-          await adoptRecoveredPlanDEK(dek, {
-            userId,
-            planId,
-            deviceKey,
-            keys,
-            content: { entries, wishes, messages },
-          });
-        }
+        //    wrapped for this device's key. One plan failing doesn't stop
+        //    the others.
+        const kept = await keepRecoveredPlanDEKs(recoveredDEKs, {
+          userId,
+          oldestPlanId: oldestOwnedPlanId,
+          device,
+          keys,
+          content: { entries, wishes, messages },
+        });
 
         // 8. Complete recovery
         await completeRecovery();
-        setIsComplete(true);
+        setOutcome({
+          restoredPlanIds: kept.adoptedPlanIds,
+          keptOwnKeyPlanIds: kept.keptOwnKeyPlanIds,
+        });
         logger.info("E2EE: Keys recovered from recovery document", {
-          recoveredPlans: recoveredDEKs.length,
+          adopted: kept.adoptedPlanIds.length,
+          keptOwnKey: kept.keptOwnKeyPlanIds.length,
+          failed: kept.failedPlanIds.length,
           ownedPlans: ownedPlanIds.length,
         });
       } catch (err) {
@@ -155,8 +190,40 @@ export function useDocumentRecovery() {
         setIsRecovering(false);
       }
     },
-    [ownedPlanIds, userId, keys, entries, wishes, messages, completeRecovery],
+    [
+      ownedPlanIds,
+      oldestOwnedPlanId,
+      hasLoadedOwnedPlans,
+      refetchPlans,
+      userId,
+      keys,
+      entries,
+      wishes,
+      messages,
+      completeRecovery,
+    ],
   );
 
-  return { recoverFromMnemonic, isRecovering, error, setError, isComplete };
+  // What the recovery did, plan by plan: a document that opened one plan
+  // must not read as "everything is restored".
+  const restoreSummary = useMemo(
+    () =>
+      outcome
+        ? describePlanRestore(
+            ownedPlans,
+            outcome.restoredPlanIds,
+            outcome.keptOwnKeyPlanIds,
+            "document",
+          )
+        : null,
+    [ownedPlans, outcome],
+  );
+
+  return {
+    recoverFromMnemonic,
+    isRecovering,
+    error,
+    setError,
+    restoreSummary,
+  };
 }

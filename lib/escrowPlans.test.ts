@@ -19,7 +19,7 @@ import {
   clearPlanEscrowFailures,
   describeBackupNudge,
   describeEscrowCoverage,
-  describeEscrowRestore,
+  describePlanRestore,
   getEscrowPlanStatuses,
   getTurnOnAvailability,
   isPlanBackedUp,
@@ -541,66 +541,137 @@ describe("describeBackupNudge", () => {
   });
 });
 
-describe("describeEscrowRestore", () => {
+describe("describePlanRestore", () => {
   it("reads as it always has for an account with one plan", () => {
-    expect(describeEscrowRestore([own], ["own"])).toEqual({
+    expect(describePlanRestore([own], ["own"])).toEqual({
       title: "You’re all set",
       restored:
         "Your key has been restored. All of your information is unlocked and ready on this device.",
       notRestored: null,
+      backupMismatch: null,
     });
   });
 
   it("names every plan when all of them came back", () => {
-    expect(describeEscrowRestore([own, mom], ["mom", "own"])).toEqual({
+    expect(describePlanRestore([own, mom], ["mom", "own"])).toEqual({
       title: "You’re all set",
       restored:
         "Your plan and Mom’s plan have been restored. They’re unlocked and ready on this device.",
       notRestored: null,
+      backupMismatch: null,
     });
   });
 
   it("doesn't say all set when one plan came back and another didn't", () => {
-    expect(describeEscrowRestore([own, mom], ["mom"])).toEqual({
+    expect(describePlanRestore([own, mom], ["mom"])).toEqual({
       title: "Here’s what was restored",
       restored:
         "Mom’s plan has been restored. It’s unlocked and ready on this device.",
       notRestored:
         "Your plan wasn’t restored this time. If it’s locked when you open it, you’ll be shown the ways to restore it.",
+      backupMismatch: null,
     });
   });
 
   it("names several plans on each side", () => {
     const sam = plan({ id: "sam", planType: "dependent", forName: "Sam" });
 
-    expect(describeEscrowRestore([own, mom, pat, sam], ["own", "pat"])).toEqual(
-      {
-        title: "Here’s what was restored",
-        restored:
-          "Your plan and Pat’s plan have been restored. They’re unlocked and ready on this device.",
-        notRestored:
-          "Mom’s plan and Sam’s plan weren’t restored this time. If one is locked when you open it, you’ll be shown the ways to restore it.",
-      },
-    );
+    expect(describePlanRestore([own, mom, pat, sam], ["own", "pat"])).toEqual({
+      title: "Here’s what was restored",
+      restored:
+        "Your plan and Pat’s plan have been restored. They’re unlocked and ready on this device.",
+      notRestored:
+        "Mom’s plan and Sam’s plan weren’t restored this time. If one is locked when you open it, you’ll be shown the ways to restore it.",
+      backupMismatch: null,
+    });
   });
 
   it("uses a plan's nickname", () => {
     const named = plan({ id: "own", nickname: "Family binder" });
 
-    expect(describeEscrowRestore([named, mom], ["own"])?.restored).toBe(
+    expect(describePlanRestore([named, mom], ["own"])?.restored).toBe(
       "Family binder has been restored. It’s unlocked and ready on this device.",
     );
   });
 
   it("doesn't say all set when the one plan isn't among the restored", () => {
-    expect(describeEscrowRestore([own], ["someone-else"])).toBeNull();
-    expect(describeEscrowRestore([own], [])).toBeNull();
+    expect(describePlanRestore([own], ["someone-else"])).toBeNull();
+    expect(describePlanRestore([own], [])).toBeNull();
+  });
+
+  describe("when the device kept its own key over the backup's", () => {
+    it("says the one plan is ready and how to replace the backup", () => {
+      expect(describePlanRestore([own], [], ["own"])).toEqual({
+        title: "Here’s what we found",
+        restored: "Your information is unlocked and ready on this device.",
+        notRestored: null,
+        backupMismatch:
+          "The backup Legacy Made keeps didn’t match the key already on this device, so this device kept its own key. To replace the backup, turn Legacy Made recovery off and back on.",
+      });
+    });
+
+    it("names the plan beside one that was restored and one that wasn't", () => {
+      expect(describePlanRestore([own, mom, pat], ["mom"], ["own"])).toEqual({
+        title: "Here’s what was restored",
+        restored:
+          "Mom’s plan has been restored. It’s unlocked and ready on this device.",
+        notRestored:
+          "Pat’s plan wasn’t restored this time. If it’s locked when you open it, you’ll be shown the ways to restore it.",
+        backupMismatch:
+          "The backup Legacy Made keeps for your plan didn’t match the key already on this device, so this device kept its own key. To replace it, turn Legacy Made recovery off and back on for that plan.",
+      });
+    });
+
+    it("doesn't say plans were restored when the device kept its own key for each", () => {
+      expect(describePlanRestore([own, mom], [], ["own", "mom"])).toEqual({
+        title: "Here’s what we found",
+        restored:
+          "Your plan and Mom’s plan are unlocked and ready on this device.",
+        notRestored: null,
+        backupMismatch:
+          "The backups Legacy Made keeps for your plan and Mom’s plan didn’t match the keys already on this device, so this device kept its own keys. To replace them, turn Legacy Made recovery off and back on for each of those plans.",
+      });
+      expect(describePlanRestore([own, mom], [], ["mom"])?.restored).toBe(
+        "Mom’s plan is unlocked and ready on this device.",
+      );
+    });
+
+    it("points to a new recovery document when that was the method", () => {
+      expect(
+        describePlanRestore([own], [], ["own"], "document")?.backupMismatch,
+      ).toBe(
+        "Your recovery document didn’t match the key already on this device, so this device kept its own key. To replace it, create a new recovery document.",
+      );
+      expect(
+        describePlanRestore([own, mom], ["own"], ["mom"], "document")
+          ?.backupMismatch,
+      ).toBe(
+        "Your recovery document didn’t match the key already on this device for Mom’s plan, so this device kept its own key. To replace it, create a new recovery document.",
+      );
+      expect(
+        describePlanRestore(
+          [own, mom, pat],
+          ["pat"],
+          ["own", "mom"],
+          "document",
+        )?.backupMismatch,
+      ).toBe(
+        "Your recovery document didn’t match the keys already on this device for your plan and Mom’s plan, so this device kept its own keys. To replace it, create a new recovery document.",
+      );
+    });
+
+    it("counts a plan in both lists as restored", () => {
+      expect(describePlanRestore([own], ["own"], ["own"])).toMatchObject({
+        title: "You’re all set",
+        backupMismatch: null,
+      });
+    });
   });
 
   it("doesn't say plans were restored when none of the owned ones were", () => {
-    expect(describeEscrowRestore([own, mom], ["someone-else"])).toBeNull();
-    expect(describeEscrowRestore([own, mom], [])).toBeNull();
-    expect(describeEscrowRestore([], ["own"])).toBeNull();
+    expect(describePlanRestore([own, mom], ["someone-else"])).toBeNull();
+    expect(describePlanRestore([own, mom], [])).toBeNull();
+    expect(describePlanRestore([], ["own"])).toBeNull();
   });
 });
 

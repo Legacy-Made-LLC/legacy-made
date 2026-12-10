@@ -357,60 +357,105 @@ export function describeBackupNudge(
   return `Set up a recovery method for ${getOwnedPlanNameInSentence(openPlan)} so you can restore access to it if you lose your phone or switch devices.`;
 }
 
-/** What the restore screen says after Legacy Made recovery has run. */
-export interface EscrowRestoreSummary {
+/** The recovery method a restore used. */
+export type RestoreMethod = "escrow" | "document";
+
+/** What a restore screen says after a recovery method has run. */
+export interface PlanRestoreSummary {
   /** The heading */
   title: string;
   /** Which plans were restored */
   restored: string;
   /** Which plans weren't, and what happens with them; null when none */
   notRestored: string | null;
+  /**
+   * Which plans' backup turned out to hold a different key than the one
+   * this device already had, and how to replace it; null when none
+   */
+  backupMismatch: string | null;
 }
 
 /**
- * Say what a restore with Legacy Made recovery did, plan by plan.
+ * Say what a restore with Legacy Made recovery or the recovery document
+ * did, plan by plan.
  *
- * A restore brings back the plans it can. A plan is left out when recovery
- * is off for it or when its restore failed, so the screen names the plans
- * that came back and the ones that didn't instead of saying everything did.
+ * A restore brings back the plans it can. A plan is left out when the
+ * method has no copy for it or when its restore failed, so the screen names
+ * the plans that came back and the ones that didn't instead of saying
+ * everything did.
+ *
+ * A plan can also end up with the key the device already held: the backup
+ * was a different key, and the plan's data opens with the device's (see
+ * adoptRecoveredPlanDEK). That plan is ready on the device, and the person
+ * is told its backup needs replacing.
  *
  * @param ownedPlans every plan the user owns; sets the order of the names
  * @param restoredPlanIds ids of the plans the restore brought back
- * @returns null when none of the owned plans came back, so the screen says
+ * @param keptOwnKeyPlanIds ids of the plans where the device kept its own
+ *   key over the backup's
+ * @param method words how to replace a backup that didn't match
+ * @returns null when no owned plan is in either list, so the screen says
  *   the restore didn't work instead of "all set"
  */
-export function describeEscrowRestore(
+export function describePlanRestore(
   ownedPlans: readonly Plan[],
   restoredPlanIds: readonly string[],
-): EscrowRestoreSummary | null {
-  // 1. Sort the plans by whether they came back.
+  keptOwnKeyPlanIds: readonly string[] = [],
+  method: RestoreMethod = "escrow",
+): PlanRestoreSummary | null {
+  // 1. Sort the plans by what happened to them.
   const restoredPlans = ownedPlans.filter((plan) =>
     restoredPlanIds.includes(plan.id),
   );
-  const otherPlans = ownedPlans.filter(
-    (plan) => !restoredPlanIds.includes(plan.id),
+  const keptOwnKeyPlans = ownedPlans.filter(
+    (plan) =>
+      keptOwnKeyPlanIds.includes(plan.id) && !restoredPlanIds.includes(plan.id),
   );
-  if (restoredPlans.length === 0) return null;
+  const otherPlans = ownedPlans.filter(
+    (plan) => !restoredPlans.includes(plan) && !keptOwnKeyPlans.includes(plan),
+  );
+  if (restoredPlans.length === 0 && keptOwnKeyPlans.length === 0) return null;
 
-  // 2. An account with one plan reads as it always has.
-  if (ownedPlans.length === 1) {
-    return {
-      title: "You’re all set",
-      restored:
-        "Your key has been restored. All of your information is unlocked and ready on this device.",
-      notRestored: null,
-    };
+  // 2. An account with one plan reads as it always has, unless the device
+  //    kept its own key.
+  const hasOnePlan = ownedPlans.length === 1;
+  const backupMismatch = describeBackupMismatch(
+    keptOwnKeyPlans,
+    hasOnePlan,
+    method,
+  );
+  if (hasOnePlan) {
+    return backupMismatch
+      ? {
+          title: "Here’s what we found",
+          restored: "Your information is unlocked and ready on this device.",
+          notRestored: null,
+          backupMismatch,
+        }
+      : {
+          title: "You’re all set",
+          restored:
+            "Your key has been restored. All of your information is unlocked and ready on this device.",
+          notRestored: null,
+          backupMismatch: null,
+        };
   }
 
-  // 3. Name the plans that came back.
+  // 3. Name the plans that came back. With none, name the ones that were
+  //    ready here already.
   const restored =
-    restoredPlans.length === 1
-      ? `${nameInSentenceList(restoredPlans)} has been restored. It’s unlocked and ready on this device.`
-      : `${nameInSentenceList(restoredPlans)} have been restored. They’re unlocked and ready on this device.`;
+    restoredPlans.length === 0
+      ? keptOwnKeyPlans.length === 1
+        ? `${nameInSentenceList(keptOwnKeyPlans)} is unlocked and ready on this device.`
+        : `${nameInSentenceList(keptOwnKeyPlans)} are unlocked and ready on this device.`
+      : restoredPlans.length === 1
+        ? `${nameInSentenceList(restoredPlans)} has been restored. It’s unlocked and ready on this device.`
+        : `${nameInSentenceList(restoredPlans)} have been restored. They’re unlocked and ready on this device.`;
 
   // 4. Name the ones that didn't, and what happens next. The same words
-  //    hold whether recovery was off for the plan or its restore failed:
-  //    a plan that is still locked shows the ways to restore it when opened.
+  //    hold whether the method had no copy for the plan or its restore
+  //    failed: a plan that is still locked shows the ways to restore it
+  //    when opened.
   const notRestored =
     otherPlans.length === 0
       ? null
@@ -419,10 +464,55 @@ export function describeEscrowRestore(
         : `${nameInSentenceList(otherPlans)} weren’t restored this time. If one is locked when you open it, you’ll be shown the ways to restore it.`;
 
   return {
-    title: notRestored ? "Here’s what was restored" : "You’re all set",
+    title:
+      !notRestored && !backupMismatch
+        ? "You’re all set"
+        : restoredPlans.length > 0
+          ? "Here’s what was restored"
+          : "Here’s what we found",
     restored,
     notRestored,
+    backupMismatch,
   };
+}
+
+/**
+ * Say that a backup held a different key than the one this device already
+ * had for a plan, and how to replace the backup.
+ *
+ * @param keptOwnKeyPlans the plans where the device kept its own key
+ * @param hasOnePlan true for an account with one plan, which isn't named
+ * @returns null when there is no such plan
+ */
+function describeBackupMismatch(
+  keptOwnKeyPlans: readonly Plan[],
+  hasOnePlan: boolean,
+  method: RestoreMethod,
+): string | null {
+  if (keptOwnKeyPlans.length === 0) return null;
+  const several = keptOwnKeyPlans.length > 1;
+  const names = formatNameList(
+    keptOwnKeyPlans.map((plan) => getOwnedPlanNameInSentence(plan, "middle")),
+  );
+  const keptOwn = several
+    ? "so this device kept its own keys"
+    : "so this device kept its own key";
+
+  if (method === "document") {
+    const mismatch = hasOnePlan
+      ? "Your recovery document didn’t match the key already on this device"
+      : several
+        ? `Your recovery document didn’t match the keys already on this device for ${names}`
+        : `Your recovery document didn’t match the key already on this device for ${names}`;
+    return `${mismatch}, ${keptOwn}. To replace it, create a new recovery document.`;
+  }
+
+  if (hasOnePlan) {
+    return `The backup Legacy Made keeps didn’t match the key already on this device, ${keptOwn}. To replace the backup, turn Legacy Made recovery off and back on.`;
+  }
+  return several
+    ? `The backups Legacy Made keeps for ${names} didn’t match the keys already on this device, ${keptOwn}. To replace them, turn Legacy Made recovery off and back on for each of those plans.`
+    : `The backup Legacy Made keeps for ${names} didn’t match the key already on this device, ${keptOwn}. To replace it, turn Legacy Made recovery off and back on for that plan.`;
 }
 
 /** "Your plan, Mom’s plan, and Dad" for the start of a sentence. */

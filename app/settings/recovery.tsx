@@ -42,7 +42,7 @@ import {
 } from "@/hooks/useSignOut";
 import { useAuth, useUser } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import React, {
   useCallback,
   useEffect,
@@ -186,6 +186,7 @@ export default function RecoveryScreen() {
   // True when escrow recovery worked here but left the open plan locked
   const [escrowMissedOpenPlan, setEscrowMissedOpenPlan] = useState(false);
   const attemptedRef = useRef(false);
+  const isScreenFocused = useIsFocused();
 
   const userEmail = user?.primaryEmailAddress?.emailAddress;
 
@@ -282,6 +283,11 @@ export default function RecoveryScreen() {
 
   useEffect(() => {
     if (attemptedRef.current || isPlanLoading) return;
+    // Not while another screen is open over this one (the person is entering
+    // recovery words, or linking): the check can start Legacy Made recovery
+    // by itself, which must not run beside the method they chose. It runs
+    // when they come back.
+    if (!isScreenFocused) return;
     // The plan list failed to load, so which copies belong to the person's
     // plans can't be told. Offer every option; the check runs if it loads.
     if (!hasLoadedOwnedPlans) {
@@ -368,6 +374,7 @@ export default function RecoveryScreen() {
   }, [
     keys,
     isPlanLoading,
+    isScreenFocused,
     hasLoadedOwnedPlans,
     userId,
     isSettingUpAgain,

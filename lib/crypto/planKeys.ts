@@ -988,8 +988,9 @@ export async function ensureDeviceKey(
  *
  * @param dek the DEK the recovery method returned
  * @returns "kept-own-key" when the device's own DEK was kept instead
- * @throws when the server can't be reached; the device's stored DEK is then
- *   unchanged
+ * @throws when the server can't be reached. The DEK may already be stored on
+ *   this device by then (the upload of this device's copy comes last);
+ *   calling again is safe.
  */
 export async function adoptRecoveredPlanDEK(
   dek: CryptoKey,
@@ -1030,4 +1031,105 @@ export async function adoptRecoveredPlanDEK(
     keyVersion: deviceKey.keyVersion,
   });
   return keepsOwnKey ? "kept-own-key" : "adopted";
+}
+
+/** What became of the plan DEKs a recovery method gave back. */
+export interface RecoveredPlanKeysOutcome {
+  /** Plans whose recovered DEK is now on this device */
+  adoptedPlanIds: string[];
+  /**
+   * Plans where the device kept the DEK it already held: the recovered one
+   * was a different key, and the plan's data opens with the device's.
+   */
+  keptOwnKeyPlanIds: string[];
+  /** Plans whose DEK couldn't be kept (the server couldn't be reached) */
+  failedPlanIds: string[];
+}
+
+/**
+ * Keep the plan DEKs a recovery method gave back (Legacy Made recovery or
+ * the recovery document) on this device, plan by plan.
+ *
+ * 1. A device upgraded from before 1.5.0 may still hold its key where older
+ *    versions stored it. That key is moved to the oldest plan first, under
+ *    the rules of resolveOwnedPlanDEK, so a recovered key can't take the
+ *    place of one that works here. Done before the device key is registered:
+ *    a device whose key was deactivated must not get its old DEK back by
+ *    registering a new key.
+ * 2. Register the device key.
+ * 3. Keep each plan's DEK (see adoptRecoveredPlanDEK). One plan failing
+ *    doesn't stop the others.
+ *
+ * @param recovered the DEKs the recovery method returned, by plan
+ * @param params.device from prepareDeviceKeyForRecovery, not yet registered
+ * @param params.oldestPlanId id of the oldest plan the user owns
+ * @returns what happened to each plan
+ * @throws when step 1 can't reach the server (nothing is registered or
+ *   stored then), or when no plan's DEK ended up on this device
+ */
+export async function keepRecoveredPlanDEKs(
+  recovered: readonly { planId: string; dek: CryptoKey }[],
+  params: {
+    userId: string;
+    oldestPlanId: string | null;
+    device: { register: () => Promise<DeviceKey> };
+    keys: PlanKeysApi;
+    content: PlanContentApi;
+  },
+): Promise<RecoveredPlanKeysOutcome> {
+  const { userId, oldestPlanId, device, keys, content } = params;
+
+  // Step 1: the pre-1.5.0 key, if this device still holds one.
+  const recoversOldestPlan =
+    oldestPlanId !== null &&
+    recovered.some(({ planId }) => planId === oldestPlanId);
+  if (recoversOldestPlan && (await getLegacyDEK(userId)) !== null) {
+    await resolveOwnedPlanDEK({
+      userId,
+      planId: oldestPlanId,
+      isOldestOwnedPlan: true,
+      keys,
+      content,
+    });
+  }
+
+  // Step 2: the key the copies are wrapped for.
+  const deviceKey = await device.register();
+
+  // Step 3: each plan by itself.
+  const outcome: RecoveredPlanKeysOutcome = {
+    adoptedPlanIds: [],
+    keptOwnKeyPlanIds: [],
+    failedPlanIds: [],
+  };
+  let lastError: unknown = null;
+  for (const { planId, dek } of recovered) {
+    try {
+      const result = await adoptRecoveredPlanDEK(dek, {
+        userId,
+        planId,
+        deviceKey,
+        keys,
+        content,
+      });
+      if (result === "kept-own-key") {
+        outcome.keptOwnKeyPlanIds.push(planId);
+      } else {
+        outcome.adoptedPlanIds.push(planId);
+      }
+    } catch (error) {
+      lastError = error;
+      outcome.failedPlanIds.push(planId);
+      logger.error("E2EE: Couldn't keep a recovered plan key", error, {
+        planId,
+      });
+    }
+  }
+  if (
+    outcome.adoptedPlanIds.length === 0 &&
+    outcome.keptOwnKeyPlanIds.length === 0
+  ) {
+    throw lastError ?? new Error("No plan key was recovered");
+  }
+  return outcome;
 }

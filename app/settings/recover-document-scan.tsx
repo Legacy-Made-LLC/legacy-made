@@ -27,7 +27,7 @@ export default function RecoverDocumentScanScreen() {
   // Leaves one copy of the app whether or not it is under this screen
   // (the recovery prompt replaces it; My Devices opens over it).
   const showTab = useShowTab();
-  const { recoverFromMnemonic, isRecovering, error, setError, isComplete } =
+  const { recoverFromMnemonic, isRecovering, error, setError, restoreSummary } =
     useDocumentRecovery();
 
   const [scanned, setScanned] = useState(false);
@@ -58,7 +58,7 @@ export default function RecoverDocumentScanScreen() {
           { paddingBottom: insets.bottom + spacing.xl },
         ]}
       >
-        {isComplete ? (
+        {restoreSummary ? (
           <View style={styles.successContainer}>
             <View style={styles.successIcon}>
               <Ionicons
@@ -67,11 +67,20 @@ export default function RecoverDocumentScanScreen() {
                 color={colors.success}
               />
             </View>
-            <Text style={styles.successTitle}>You&apos;re all set</Text>
+            <Text style={styles.successTitle}>{restoreSummary.title}</Text>
             <Text style={styles.successDescription}>
-              Your access has been restored. All of your information is unlocked
-              and ready for you.
+              {restoreSummary.restored}
             </Text>
+            {restoreSummary.notRestored ? (
+              <Text style={styles.successDescription}>
+                {restoreSummary.notRestored}
+              </Text>
+            ) : null}
+            {restoreSummary.backupMismatch ? (
+              <Text style={styles.successDescription}>
+                {restoreSummary.backupMismatch}
+              </Text>
+            ) : null}
             <Pressable
               style={styles.doneButton}
               onPress={() => showTab("/(app)/(tabs)/home")}
