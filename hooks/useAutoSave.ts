@@ -12,6 +12,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import {
+  isSaveForAnotherPlan,
+  SAVE_FOR_ANOTHER_PLAN_MESSAGE,
+} from "@/lib/autoSavePlan";
+import { logger } from "@/lib/logger";
+
 export type AutoSaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 
 export interface UseAutoSaveOptions<T> {
@@ -29,6 +35,12 @@ export interface UseAutoSaveOptions<T> {
   onSaveComplete?: (id: string) => void;
   /** Callback when a save is about to start (after debounce, before network call) */
   onSaveInitiated?: () => void;
+  /**
+   * The plan on screen. The first one seen is the plan the form was opened
+   * for. Once another plan is on screen nothing more is saved, because
+   * onCreate and onUpdate write to whichever plan is open when they run.
+   */
+  planId?: string | null;
 }
 
 export interface TriggerSaveOptions {
@@ -61,6 +73,7 @@ export function useAutoSave<T>({
   initialId,
   onSaveComplete,
   onSaveInitiated,
+  planId,
 }: UseAutoSaveOptions<T>): UseAutoSaveReturn<T> {
   const [status, setStatus] = useState<AutoSaveStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string | undefined>();
@@ -75,6 +88,12 @@ export function useAutoSave<T>({
   // Keep recordId ref in sync for use in async callbacks
   const recordIdRef = useRef(recordId);
   recordIdRef.current = recordId;
+
+  // The plan the form was opened for, and the plan on screen now
+  const openedForPlanIdRef = useRef(planId);
+  if (!openedForPlanIdRef.current) openedForPlanIdRef.current = planId;
+  const planIdRef = useRef(planId);
+  planIdRef.current = planId;
 
   // Keep callbacks in refs to avoid effect dependencies
   const onCreateRef = useRef(onCreate);
@@ -102,6 +121,15 @@ export function useAutoSave<T>({
    * Perform the actual save operation
    */
   const performSave = useCallback(async (data: T): Promise<void> => {
+    // Never save to a plan the form wasn't opened for
+    if (isSaveForAnotherPlan(openedForPlanIdRef.current, planIdRef.current)) {
+      pendingDataRef.current = null;
+      logger.info("Autosave dropped: another plan is on screen");
+      setErrorMessage(SAVE_FOR_ANOTHER_PLAN_MESSAGE);
+      setStatus("error");
+      return;
+    }
+
     if (isSavingRef.current) {
       // Already saving, queue this data for next save
       pendingDataRef.current = data;

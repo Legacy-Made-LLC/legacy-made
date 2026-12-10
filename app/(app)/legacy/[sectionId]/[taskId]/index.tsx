@@ -185,6 +185,7 @@ export default function LegacyTaskScreen() {
   const autoSave = useAutoSave<LegacySaveData>({
     debounceMs: 600,
     savedDurationMs: 1500,
+    planId,
     initialId: existingMessage?.id,
     onCreate: async (data) => {
       const created = await createMutation.mutateAsync(data);
