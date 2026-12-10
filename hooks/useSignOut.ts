@@ -13,7 +13,8 @@
  * 2. Unregister this device's push token on the server, so it stops getting
  *    the signed-out account's notifications. Best-effort: waits at most 5 s,
  *    and a failure is logged and sign-out continues.
- * 3. Clear cached server data and sign out of Clerk.
+ * 3. Clear cached server data and any unsaved onboarding contact, and sign
+ *    out of Clerk.
  *
  * If Clerk's sign-out fails the session is still active, so its push
  * registration is resumed.
@@ -39,6 +40,7 @@ import {
   withTimeout,
 } from "@/hooks/usePushNotifications";
 import { logger } from "@/lib/logger";
+import { clearPendingContact } from "@/lib/pendingContact";
 
 // Sign-out shouldn't hang on a slow unregister call
 const UNREGISTER_WAIT_MS = 5_000;
@@ -95,6 +97,8 @@ export function useSignOut(): () => Promise<SignOutResult> {
 
     try {
       queryClient.clear();
+      // An onboarding contact that was never saved doesn't outlive the session
+      clearPendingContact();
       await signOut();
       return "signed_out";
     } catch (err) {

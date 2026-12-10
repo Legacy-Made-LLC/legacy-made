@@ -106,9 +106,14 @@ function updateEntriesQuota(
  * Hook for creating a new entry with optimistic updates
  *
  * Includes client-side quota checking to prevent unnecessary API calls.
+ *
+ * @param options.retry pass false to turn off the automatic retry, for a
+ *   caller that checks its own conditions before every attempt. A retry
+ *   runs later, with whatever plan and encryption key are current by then.
  */
 export function useCreateEntry<T = Record<string, unknown>>(
   taskKey: string | undefined,
+  options?: { retry?: false },
 ) {
   const queryClient = useQueryClient();
   const { planId, isReadOnly } = usePlan();
@@ -118,6 +123,7 @@ export function useCreateEntry<T = Record<string, unknown>>(
   const crypto = useOptionalCrypto();
 
   return useMutation({
+    ...(options?.retry === false ? { retry: false } : {}),
     mutationFn: async (data: CreateEntryData<T>) => {
       if (isReadOnly) {
         throw new Error("This plan is read-only");

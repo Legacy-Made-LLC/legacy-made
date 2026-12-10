@@ -1,11 +1,14 @@
 import {
+  MAX_SAVE_ATTEMPTS,
   buildPendingContact,
   canSavePendingContact,
+  claimPendingContactSave,
   clearPendingContact,
   getHeldPendingContact,
   getNewAccountUserId,
   holdPendingContact,
   pendingContactFor,
+  settlePendingContactSave,
   subscribeToPendingContact,
 } from "./pendingContact";
 
@@ -148,6 +151,108 @@ describe("the held contact", () => {
     holdPendingContact(contact, "user_new");
 
     expect(getHeldPendingContact()).toBe(getHeldPendingContact());
+  });
+});
+
+describe("saving the held contact", () => {
+  /** Makes entry ids "entry-1", "entry-2", ... and counts how many. */
+  const entryIds = () => {
+    let made = 0;
+    return jest.fn((): string => {
+      made += 1;
+      return `entry-${made}`;
+    });
+  };
+
+  it("lets one save run at a time", () => {
+    holdPendingContact(contact, "user_new");
+    const newEntryId = entryIds();
+
+    expect(claimPendingContactSave(contact, newEntryId)).toBe("entry-1");
+    // A remounted screen asks again while the first save is still running.
+    expect(claimPendingContactSave(contact, newEntryId)).toBeNull();
+  });
+
+  it("drops the contact once it is saved", () => {
+    holdPendingContact(contact, "user_new");
+    claimPendingContactSave(contact, entryIds());
+    settlePendingContactSave(contact, true);
+
+    expect(getHeldPendingContact()).toBeNull();
+    expect(claimPendingContactSave(contact, entryIds())).toBeNull();
+  });
+
+  it("keeps the contact after a failed save and reuses the entry id", () => {
+    holdPendingContact(contact, "user_new");
+    const newEntryId = entryIds();
+
+    const firstId = claimPendingContactSave(contact, newEntryId);
+    settlePendingContactSave(contact, false);
+
+    expect(pendingContactFor(getHeldPendingContact(), "user_new")).toEqual(
+      contact,
+    );
+    expect(claimPendingContactSave(contact, newEntryId)).toBe(firstId);
+    expect(newEntryId).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not tell subscribers about a failed attempt", () => {
+    holdPendingContact(contact, "user_new");
+    const heldBefore = getHeldPendingContact();
+    const listener = jest.fn();
+    const unsubscribe = subscribeToPendingContact(listener);
+
+    claimPendingContactSave(contact, entryIds());
+    settlePendingContactSave(contact, false);
+    unsubscribe();
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(getHeldPendingContact()).toBe(heldBefore);
+  });
+
+  it("gives up after the attempt limit", () => {
+    holdPendingContact(contact, "user_new");
+    const newEntryId = entryIds();
+
+    for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt += 1) {
+      expect(claimPendingContactSave(contact, newEntryId)).toBe("entry-1");
+      settlePendingContactSave(contact, false);
+    }
+
+    expect(claimPendingContactSave(contact, newEntryId)).toBeNull();
+  });
+
+  it("refuses a contact that is not the one held", () => {
+    expect(claimPendingContactSave(contact, entryIds())).toBeNull();
+
+    holdPendingContact(contact, "user_new");
+    expect(claimPendingContactSave({ ...contact }, entryIds())).toBeNull();
+  });
+
+  it("leaves a newer contact alone when an older save finishes", () => {
+    const newerContact = { ...contact, firstName: "Newer" };
+    holdPendingContact(contact, "user_first");
+    claimPendingContactSave(contact, entryIds());
+
+    // The first account signs out; another sign-up hands over its contact.
+    clearPendingContact();
+    holdPendingContact(newerContact, "user_second");
+    settlePendingContactSave(contact, true);
+
+    expect(pendingContactFor(getHeldPendingContact(), "user_second")).toEqual(
+      newerContact,
+    );
+  });
+
+  it("starts over for a contact handed over later", () => {
+    holdPendingContact(contact, "user_first");
+    const newEntryId = entryIds();
+    claimPendingContactSave(contact, newEntryId);
+
+    const laterContact = { ...contact, firstName: "Later" };
+    holdPendingContact(laterContact, "user_second");
+
+    expect(claimPendingContactSave(laterContact, newEntryId)).toBe("entry-2");
   });
 });
 

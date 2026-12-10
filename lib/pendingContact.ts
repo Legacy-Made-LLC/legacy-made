@@ -102,11 +102,28 @@ export interface HeldPendingContact {
   contact: PendingContact;
 }
 
+/** How many times one contact's save is tried before giving up. */
+export const MAX_SAVE_ATTEMPTS = 3;
+
+/** Progress of the held contact's save. */
+interface SaveProgress {
+  /** Id for the entry, the same on every attempt (see claimPendingContactSave) */
+  entryId: string;
+  /** Attempts started so far */
+  attempts: number;
+  /** An attempt is running */
+  isSaving: boolean;
+}
+
 let held: HeldPendingContact | null = null;
+// Kept apart from `held`, so the snapshot React reads only changes when the
+// contact itself does.
+let saveProgress: SaveProgress | null = null;
 const listeners = new Set<() => void>();
 
 function setHeld(next: HeldPendingContact | null) {
   held = next;
+  saveProgress = null;
   listeners.forEach((listener) => listener());
 }
 
@@ -120,9 +137,61 @@ export function holdPendingContact(contact: PendingContact, userId: string) {
   setHeld({ userId, contact });
 }
 
-/** Drop the held contact, once it is saved. */
+/** Drop the held contact, whatever state its save is in (at sign-out). */
 export function clearPendingContact() {
   setHeld(null);
+}
+
+/**
+ * Claim the held contact for one save attempt. The claim lives here, not in
+ * a component, so a remounted screen can't start a second save while one is
+ * running.
+ *
+ * @param contact the contact about to be saved (see pendingContactFor)
+ * @param newEntryId makes an id for the entry; called once per contact. Every
+ *   attempt reuses that id, so the server refuses a repeat of a save whose
+ *   response was lost, and no duplicate contact is created.
+ * @returns the entry id to save with, or null when there is nothing to do:
+ *   the contact is no longer held, a save is running, or MAX_SAVE_ATTEMPTS
+ *   attempts have failed
+ */
+export function claimPendingContactSave(
+  contact: PendingContact,
+  newEntryId: () => string,
+): string | null {
+  if (!held || held.contact !== contact) return null;
+  if (!saveProgress) {
+    saveProgress = { entryId: newEntryId(), attempts: 0, isSaving: false };
+  }
+  if (saveProgress.isSaving || saveProgress.attempts >= MAX_SAVE_ATTEMPTS) {
+    return null;
+  }
+  saveProgress.isSaving = true;
+  saveProgress.attempts += 1;
+  return saveProgress.entryId;
+}
+
+/**
+ * Report how a claimed save attempt ended.
+ *
+ * - Saved: the contact is dropped.
+ * - Failed: it stays held, and can be claimed again.
+ * - Does nothing when that contact is no longer the one held (signed out, or
+ *   another sign-up has handed over its own since).
+ *
+ * @param contact the contact that was claimed
+ * @param wasSaved whether the save succeeded
+ */
+export function settlePendingContactSave(
+  contact: PendingContact,
+  wasSaved: boolean,
+) {
+  if (!held || held.contact !== contact) return;
+  if (wasSaved) {
+    setHeld(null);
+  } else if (saveProgress) {
+    saveProgress.isSaving = false;
+  }
 }
 
 /** What is held right now, whoever it is for (for useSyncExternalStore). */
