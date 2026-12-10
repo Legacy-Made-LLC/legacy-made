@@ -18,6 +18,7 @@ import type {
   UpdateEntryRequest,
 } from "@/api/types";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
+import { dekForSave } from "@/lib/crypto/saveKey";
 import {
   encryptForCreate,
   encryptForUpdate,
@@ -115,12 +116,10 @@ function updateEntriesQuota(
  * @param options.retry pass false to turn off the automatic retry, for a
  *   caller that checks its own conditions before every attempt. A retry
  *   runs later, with whatever plan and encryption key are current by then.
- * @param options.requireEncryption pass true to refuse the save when no
- *   encryption key is loaded, where it would otherwise be sent unencrypted
  */
 export function useCreateEntry<T = Record<string, unknown>>(
   taskKey: string | undefined,
-  options?: { retry?: false; requireEncryption?: true },
+  options?: { retry?: false },
 ) {
   const queryClient = useQueryClient();
   const { planId, isReadOnly } = usePlan();
@@ -141,9 +140,6 @@ export function useCreateEntry<T = Record<string, unknown>>(
       if (data.expectedPlanId && data.expectedPlanId !== planId) {
         throw new Error("Another plan was opened before the save ran");
       }
-      if (options?.requireEncryption && !crypto?.activeDEK) {
-        throw new Error("Encryption key not ready");
-      }
 
       // Client-side quota check to provide immediate feedback
       if (!canCreate("entries")) {
@@ -162,11 +158,13 @@ export function useCreateEntry<T = Record<string, unknown>>(
         completionStatus: data.completionStatus,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         const encrypted = await encryptForCreate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
-          crypto.activeDEK,
+          saveDEK,
         );
         return entries
           .create({
@@ -304,8 +302,10 @@ export function useUpdateEntry<T = Record<string, unknown>>(
         completionStatus: data.completionStatus,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         // Get current entry to merge metadata for encryption
         const currentEntries = queryClient.getQueryData<Entry<T>[]>(
           queryKeys.entries.byTaskKey(planId, taskKey!),
@@ -321,7 +321,7 @@ export function useUpdateEntry<T = Record<string, unknown>>(
         const encrypted = await encryptForUpdate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
           currentMetadata,
-          crypto.activeDEK,
+          saveDEK,
         );
         return entries.update(planId, entryId, {
           ...baseRequest,

@@ -15,6 +15,7 @@ import {
   parseStorageQuotaError,
 } from "@/lib/entitlementHelpers";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
+import { dekForSave } from "@/lib/crypto/saveKey";
 import { encryptFileForUpload } from "@/lib/crypto/fileEncryption";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
@@ -208,12 +209,12 @@ export function useFileUpload(
         let uploadContentType = file.mimeType;
         let uploadSize = file.fileSize;
 
-        if (crypto?.activeDEK) {
+        // Throws while the plan's key is loading, so a file is never sent
+        // unencrypted.
+        const uploadDEK = dekForSave(crypto);
+        if (uploadDEK) {
           const arrayBuffer = await blobToArrayBuffer(blob);
-          const encrypted = await encryptFileForUpload(
-            arrayBuffer,
-            crypto.activeDEK,
-          );
+          const encrypted = await encryptFileForUpload(arrayBuffer, uploadDEK);
           uploadData = encrypted;
           // Encrypted files are opaque binary data
           uploadContentType = "application/octet-stream";
@@ -225,7 +226,7 @@ export function useFileUpload(
         }
 
         // 3. Initialize upload - get presigned URL
-        const isEncrypted = !!crypto?.activeDEK;
+        const isEncrypted = uploadDEK !== null;
         const initResponse = await filesService.initUpload(target, {
           filename: file.fileName,
           mimeType: file.mimeType,
@@ -271,11 +272,11 @@ export function useFileUpload(
               let thumbContentType = "image/jpeg";
               let thumbSize = thumbBlob.size;
 
-              if (crypto?.activeDEK) {
+              if (uploadDEK) {
                 const thumbArrayBuffer = await blobToArrayBuffer(thumbBlob);
                 const encryptedThumb = await encryptFileForUpload(
                   thumbArrayBuffer,
-                  crypto.activeDEK,
+                  uploadDEK,
                 );
                 thumbUploadData = encryptedThumb;
                 thumbContentType = "application/octet-stream";

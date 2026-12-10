@@ -203,7 +203,6 @@ const AppContent = React.memo(function AppContent() {
   // can change between attempts.
   const createContactMutation = useCreateEntry("contacts.primary", {
     retry: false,
-    requireEncryption: true,
   });
   // Bumped a while after a failed save, to run the checks below again
   const [contactSaveRetries, setContactSaveRetries] = useState(0);

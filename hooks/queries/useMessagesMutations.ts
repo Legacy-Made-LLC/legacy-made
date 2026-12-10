@@ -23,6 +23,7 @@ import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
 import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
+import { dekForSave } from "@/lib/crypto/saveKey";
 import {
   encryptForCreate,
   encryptForUpdate,
@@ -148,11 +149,13 @@ export function useCreateMessage<T = Record<string, unknown>>(
         metadataSchema: data.metadataSchema,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         const encrypted = await encryptForCreate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
-          crypto.activeDEK,
+          saveDEK,
         );
         return messages
           .create({
@@ -323,8 +326,10 @@ export function useUpdateMessage<T = Record<string, unknown>>(
         throw new Error("Plan ID is required");
       }
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         // Get current message to merge metadata for encryption
         const currentMessages = queryClient.getQueryData<Message<T>[]>(
           taskKey
@@ -342,7 +347,7 @@ export function useUpdateMessage<T = Record<string, unknown>>(
         const encrypted = await encryptForUpdate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
           currentMetadata,
-          crypto.activeDEK,
+          saveDEK,
         );
 
         return messages.update(planId, messageId, {
