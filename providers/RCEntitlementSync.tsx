@@ -31,7 +31,7 @@ export function RCEntitlementSync() {
   // getCustomerInfo() would otherwise be swallowed by a skip-first guard.
   useEffect(() => {
     if (!customerInfo) return;
-    queryClient.invalidateQueries({ queryKey: queryKeys.plan.current() });
+    queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
     queryClient.invalidateQueries({ queryKey: queryKeys.entitlements.all() });
   }, [customerInfo, queryClient]);
 
@@ -43,7 +43,7 @@ export function RCEntitlementSync() {
       const prev = prevAppStateRef.current;
       prevAppStateRef.current = next;
       if (next === "active" && prev !== "active") {
-        queryClient.invalidateQueries({ queryKey: queryKeys.plan.current() });
+        queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
         queryClient.invalidateQueries({
           queryKey: queryKeys.entitlements.all(),
         });

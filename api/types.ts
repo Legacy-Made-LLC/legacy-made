@@ -424,14 +424,81 @@ export interface EntriesListResponse<T = Record<string, unknown>> {
 
 export type PlanEncryptionStatus = "unencrypted" | "migrating" | "encrypted";
 
+/** Whose plan it is: the owner's own, or one they manage for someone else. */
+export type PlanType = "self" | "dependent";
+
+/** How the person a dependent plan is for relates to its owner. */
+export type PlanRelationship =
+  | "mother"
+  | "father"
+  | "spouse_partner"
+  | "grandparent"
+  | "other";
+
+/**
+ * A plan the current user owns (GET /plans).
+ *
+ * The `for*` fields describe the person a dependent plan is for and are null
+ * on a self plan.
+ */
 export interface Plan {
   id: string;
   userId: string;
+  /** Legacy column. Use `getPlanDisplayName` for anything shown to the user. */
   name: string;
+  /** Optional name the owner gave the plan; replaces the default name. */
+  nickname: string | null;
+  planType: PlanType;
+  /** First name of the person the plan is for. */
+  forName: string | null;
+  forLastName: string | null;
+  /** What the owner calls them ("Mom"). Only the owner sees it. */
+  forCalledName: string | null;
+  forRelationship: PlanRelationship | null;
+  /** Unverified email of the person the plan is for. Nothing is sent to it. */
+  forEmail: string | null;
+  e2eeEnabled: boolean;
   encryptionStatus?: PlanEncryptionStatus;
   createdAt: string;
   updatedAt: string;
 }
+
+/** The person a dependent plan is for, as sent when creating or editing. */
+export interface PlanSubjectInput {
+  forName: string;
+  forLastName?: string | null;
+  forCalledName?: string | null;
+  forRelationship?: PlanRelationship | null;
+  forEmail?: string | null;
+}
+
+/** One copy of a new plan's key, wrapped for one of the owner's device keys. */
+export interface PlanDekCopy {
+  encryptedDek: string;
+  keyVersion: number;
+}
+
+/** Who a new plan is for and what it is called. */
+export type NewPlanDetails = (
+  | { planType: "self" }
+  | ({ planType: "dependent" } & PlanSubjectInput)
+) & {
+  nickname?: string | null;
+};
+
+/**
+ * Body of POST /plans.
+ * `deks` is required once the account has device keys: one copy for each
+ * active device key. A first plan on a new account sends none.
+ */
+export type CreatePlanRequest = NewPlanDetails & {
+  deks?: PlanDekCopy[];
+};
+
+/** Body of PATCH /plans/:planId. Unsent fields are left alone. */
+export type UpdatePlanRequest = Partial<PlanSubjectInput> & {
+  nickname?: string | null;
+};
 
 // ============================================================================
 // Plan Permissions (returned with shared plans by the backend)
@@ -464,9 +531,9 @@ export type PlanPermissions = Record<PlanResource, ResourcePermission>;
 export interface SharedPlan {
   planId: string;
   planName: string;
-  planType: string;
-  /** The name the plan is "for" (e.g., the plan owner's name) */
-  forName: string;
+  planType: PlanType;
+  /** First name of the person a dependent plan is for; null on a self plan */
+  forName: string | null;
   ownerFirstName: string;
   ownerLastName: string;
   ownerAvatarUrl: string | null;

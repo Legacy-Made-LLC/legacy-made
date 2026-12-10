@@ -1,9 +1,13 @@
 /**
  * PlanProvider - Manages the active plan context for the entire app
  *
- * Supports viewing the user's own plan or switching to view a shared plan.
+ * A user can own several plans (their own and ones they manage for other
+ * people) and can view plans shared with them. One plan is active at a time.
  * All downstream query hooks use `planId` from this context, so switching
  * the active plan automatically cascades to all data queries.
+ *
+ * - The owned plan in use is remembered per user on the device.
+ * - A shared plan being viewed sits on top of it and isn't remembered.
  */
 
 import type {
@@ -13,7 +17,8 @@ import type {
   SharedPlan,
   TrustedContactAccessLevel,
 } from "@/api";
-import { usePlanQuery } from "@/hooks/queries/usePlanQuery";
+import { useKeyValue, useUserStorageValue } from "@/contexts/KeyValueContext";
+import { usePlansQuery } from "@/hooks/queries/usePlanQuery";
 import React, {
   createContext,
   useCallback,
@@ -22,6 +27,12 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
+
+/** Per-user storage key for the owned plan last in use on this device. */
+const ACTIVE_OWNED_PLAN_KEY = "active_owned_plan_id";
+
+/** A stable empty list, so `ownedPlans` keeps its identity while loading. */
+const NO_PLANS: Plan[] = [];
 
 /**
  * Maps frontend pillars to backend permission resources.
@@ -36,30 +47,46 @@ const PILLAR_TO_RESOURCE: Record<Pillar, PlanResource | null> = {
 };
 
 interface PlanContextType {
-  /** The currently active plan (own or shared) */
+  /** The currently active plan (owned or shared) */
   plan: Plan | null;
   /** The active plan ID for API calls */
   planId: string | null;
-  /** Whether the plan is currently being fetched */
+  /** Whether the user's plans are currently being fetched */
   isLoading: boolean;
-  /** Error if plan fetch failed */
+  /** Error if the plans fetch failed */
   error: Error | null;
-  /** Retry fetching the plan */
+  /** Retry fetching the user's plans */
   refetch: () => Promise<void>;
 
-  /** The user's own plan (always available when loaded) */
-  myPlan: Plan | null;
-  /** The user's own plan ID */
-  myPlanId: string | null;
+  /** Every plan the user owns: their own first, then the rest oldest first */
+  ownedPlans: Plan[];
+  /** True once the plans have loaded and the user owns none */
+  hasNoOwnedPlans: boolean;
+  /** The user's own plan, if they have one */
+  selfPlan: Plan | null;
+  /**
+   * The owned plan in use. Stays set while a shared plan is being viewed, so
+   * key management and "return" have a plan to work with.
+   */
+  activeOwnedPlan: Plan | null;
+  /** ID of the owned plan in use */
+  activeOwnedPlanId: string | null;
+  /** ID of the oldest plan the user owns (the only plan on older app versions) */
+  oldestOwnedPlanId: string | null;
+  /** Make one of the user's owned plans the active plan */
+  switchToOwnedPlan: (planId: string) => void;
+  /** True when the active plan is one the user manages for someone else */
+  isSteward: boolean;
+
   /** Whether the user is currently viewing a shared plan */
   isViewingSharedPlan: boolean;
-  /** Info about the shared plan being viewed (null if viewing own plan) */
+  /** Info about the shared plan being viewed (null if viewing an owned plan) */
   sharedPlanInfo: SharedPlan | null;
   /** Switch to viewing a shared plan */
   viewSharedPlan: (sharedPlan: SharedPlan) => void;
-  /** Switch back to viewing own plan */
-  returnToMyPlan: () => void;
-  /** The access level for the active plan (null = own plan = full access) */
+  /** Stop viewing a shared plan and go back to the owned plan in use */
+  returnToOwnedPlan: () => void;
+  /** The access level for the active plan (null = owned plan = full access) */
   activeAccessLevel: TrustedContactAccessLevel | null;
   /** Whether the active plan is read-only */
   isReadOnly: boolean;
@@ -73,33 +100,83 @@ interface PlanProviderProps {
   children: ReactNode;
 }
 
+/**
+ * Pick the owned plan to use: the remembered one if the user still owns it,
+ * else their own plan, else the first plan they manage.
+ */
+function pickActiveOwnedPlan(
+  ownedPlans: Plan[],
+  rememberedPlanId: string | undefined,
+): Plan | null {
+  return (
+    ownedPlans.find((plan) => plan.id === rememberedPlanId) ??
+    ownedPlans.find((plan) => plan.planType === "self") ??
+    ownedPlans[0] ??
+    null
+  );
+}
+
+/** ID of the plan with the earliest `createdAt`. */
+function findOldestPlanId(ownedPlans: Plan[]): string | null {
+  let oldest: Plan | null = null;
+  for (const plan of ownedPlans) {
+    if (!oldest || plan.createdAt < oldest.createdAt) oldest = plan;
+  }
+  return oldest?.id ?? null;
+}
+
 export function PlanProvider({ children }: PlanProviderProps) {
-  const { data: myPlan, isLoading, error, refetch } = usePlanQuery();
+  const { data, isLoading, isSuccess, error, refetch } = usePlansQuery();
+  const ownedPlans = data ?? NO_PLANS;
+
+  const { userStorage } = useKeyValue();
+  const rememberedPlanId = useUserStorageValue({
+    key: ACTIVE_OWNED_PLAN_KEY,
+    get: (storage) => storage.getString(ACTIVE_OWNED_PLAN_KEY),
+  });
+
   const [activeSharedPlan, setActiveSharedPlan] = useState<SharedPlan | null>(
     null,
+  );
+
+  const switchToOwnedPlan = useCallback(
+    (planId: string) => {
+      userStorage.set(ACTIVE_OWNED_PLAN_KEY, planId);
+      setActiveSharedPlan(null);
+    },
+    [userStorage],
   );
 
   const viewSharedPlan = useCallback((sharedPlan: SharedPlan) => {
     setActiveSharedPlan(sharedPlan);
   }, []);
 
-  const returnToMyPlan = useCallback(() => {
+  const returnToOwnedPlan = useCallback(() => {
     setActiveSharedPlan(null);
   }, []);
 
   const value: PlanContextType = useMemo(() => {
+    const activeOwnedPlan = pickActiveOwnedPlan(ownedPlans, rememberedPlanId);
     const activeAccessLevel = activeSharedPlan?.accessLevel ?? null;
     // When viewing a shared plan, derive a Plan object from the flat SharedPlan data.
-    // When viewing own plan, use myPlan directly.
-    const activePlan = activeSharedPlan
-      ? ({
+    // Otherwise the active plan is the owned plan in use.
+    const activePlan: Plan | null = activeSharedPlan
+      ? {
           id: activeSharedPlan.planId,
-          userId: "",
+          userId: activeSharedPlan.ownerId,
           name: activeSharedPlan.planName,
+          nickname: null,
+          planType: activeSharedPlan.planType,
+          forName: activeSharedPlan.forName,
+          forLastName: null,
+          forCalledName: null,
+          forRelationship: null,
+          forEmail: null,
+          e2eeEnabled: true,
           createdAt: "",
           updatedAt: "",
-        } as Plan)
-      : (myPlan ?? null);
+        }
+      : activeOwnedPlan;
 
     return {
       plan: activePlan,
@@ -110,19 +187,27 @@ export function PlanProvider({ children }: PlanProviderProps) {
         await refetch();
       },
 
-      myPlan: myPlan ?? null,
-      myPlanId: myPlan?.id ?? null,
+      ownedPlans,
+      hasNoOwnedPlans: isSuccess && ownedPlans.length === 0,
+      selfPlan: ownedPlans.find((plan) => plan.planType === "self") ?? null,
+      activeOwnedPlan,
+      activeOwnedPlanId: activeOwnedPlan?.id ?? null,
+      oldestOwnedPlanId: findOldestPlanId(ownedPlans),
+      switchToOwnedPlan,
+      isSteward:
+        activeSharedPlan === null && activeOwnedPlan?.planType === "dependent",
+
       isViewingSharedPlan: activeSharedPlan !== null,
       sharedPlanInfo: activeSharedPlan,
       viewSharedPlan,
-      returnToMyPlan,
+      returnToOwnedPlan,
       activeAccessLevel,
       isReadOnly:
         activeAccessLevel !== null &&
         (!activeSharedPlan?.permissions ||
           !Object.values(activeSharedPlan.permissions).some((p) => p.write)),
       canAccessPillar: (pillar: Pillar) => {
-        // Own plan — full access to everything
+        // Owned plan — full access to everything
         if (!activeAccessLevel) return true;
         // Use backend-provided permissions
         const permissions = activeSharedPlan?.permissions;
@@ -135,7 +220,18 @@ export function PlanProvider({ children }: PlanProviderProps) {
         return permissions[resource].read;
       },
     };
-  }, [myPlan, activeSharedPlan, isLoading, error, refetch, viewSharedPlan, returnToMyPlan]);
+  }, [
+    ownedPlans,
+    rememberedPlanId,
+    activeSharedPlan,
+    isLoading,
+    isSuccess,
+    error,
+    refetch,
+    switchToOwnedPlan,
+    viewSharedPlan,
+    returnToOwnedPlan,
+  ]);
 
   return <PlanContext.Provider value={value}>{children}</PlanContext.Provider>;
 }
@@ -151,7 +247,7 @@ export function PlanProvider({ children }: PlanProviderProps) {
  *   if (isLoading) return <Loading />;
  *   if (!planId) return <SignInPrompt />;
  *
- *   // planId automatically points to either own or shared plan
+ *   // planId automatically points to the owned or shared plan in use
  * }
  * ```
  */

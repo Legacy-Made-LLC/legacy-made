@@ -18,7 +18,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useCallback } from "react";
 
-import { usePerspective } from "@/contexts/LocaleContext";
 import { usePlanTransition } from "@/contexts/PlanTransitionContext";
 import { usePlan } from "@/data/PlanProvider";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
@@ -34,8 +33,7 @@ import { toast } from "./useToast";
 let isHandlingRevocation = false;
 
 export function useRevocationHandler() {
-  const { returnToMyPlan, sharedPlanInfo, isViewingSharedPlan } = usePlan();
-  const { setPerspective } = usePerspective();
+  const { returnToOwnedPlan, sharedPlanInfo, isViewingSharedPlan } = usePlan();
   const { transition } = usePlanTransition();
   const queryClient = useQueryClient();
   const { clearSharedDEKCache } = useCrypto();
@@ -48,9 +46,8 @@ export function useRevocationHandler() {
     const ownerName = sharedPlanInfo?.ownerFirstName ?? "The owner";
     const revokedPlanId = sharedPlanInfo?.planId;
 
-    transition("Returning to Your Plan", () => {
-      returnToMyPlan();
-      setPerspective("owner");
+    transition("Returning", () => {
+      returnToOwnedPlan();
       router.push("/(app)/(tabs)/home");
 
       // Clear the shared plan's decryption key from memory
@@ -83,7 +80,7 @@ export function useRevocationHandler() {
       setTimeout(() => {
         toast.info({
           title: "Access changed",
-          message: `${ownerName} has updated your access to their plan.`,
+          message: `${ownerName} has updated your access to this plan.`,
         });
         isHandlingRevocation = false;
       }, 1200);
@@ -92,8 +89,7 @@ export function useRevocationHandler() {
     isViewingSharedPlan,
     sharedPlanInfo,
     transition,
-    returnToMyPlan,
-    setPerspective,
+    returnToOwnedPlan,
     queryClient,
     clearSharedDEKCache,
   ]);

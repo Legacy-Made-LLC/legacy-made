@@ -17,8 +17,10 @@ export const queryKeys = {
     counts: (planId: string) => ['entries', planId, 'counts'] as const,
   },
   plan: {
-    // Current user's plan
-    current: () => ['plan', 'current'] as const,
+    // Everything about the user's plans (use for invalidation)
+    all: () => ['plan'] as const,
+    // Plans the current user owns
+    owned: () => ['plan', 'owned'] as const,
   },
   files: {
     // Files for a specific entry
@@ -85,10 +87,17 @@ export const queryKeys = {
   crypto: {
     all: () => ['crypto'] as const,
     hasKeys: (userId: string) => ['crypto', 'hasKeys', userId] as const,
-    dek: (userId: string) => ['crypto', 'dek', userId] as const,
+    // Every owned-plan DEK held in memory (use for removal on background)
+    planDeks: (userId: string) => ['crypto', 'planDek', userId] as const,
+    // The DEK of one plan the user owns
+    planDek: (userId: string, planId: string) =>
+      ['crypto', 'planDek', userId, planId] as const,
     keyVersion: (userId: string) => ['crypto', 'keyVersion', userId] as const,
     e2eeStatus: (planId: string) => ['crypto', 'e2eeStatus', planId] as const,
-    backupStatus: (planId: string) => ['crypto', 'backupStatus', planId] as const,
+    // Backup status across the given owned plans (invalidate with backupStatusAll)
+    backupStatusAll: () => ['crypto', 'backupStatus'] as const,
+    backupStatus: (planIds: string[]) =>
+      ['crypto', 'backupStatus', ...planIds] as const,
     sharedDEK: (planId: string, ownerId: string) =>
       ['crypto', 'sharedDEK', planId, ownerId] as const,
     serverKeys: (userId: string) => ['crypto', 'serverKeys', userId] as const,
