@@ -129,7 +129,7 @@ export interface WelcomeCopy {
  * - `default_period`: `"year"` or `"month"`, the plan preselected.
  * - `features`: per-feature `{ "label", "note" }`, keyed by quota feature
  *   (`entries`, `wishes`, `legacy_messages`, `trusted_contacts`,
- *   `storage_mb`).
+ *   `family_profiles` for plans, `storage_mb`).
  * - `welcome`: `{ "eyebrow", "headline", "body" }` for the screen after a
  *   purchase from this offering.
  */
@@ -154,6 +154,7 @@ const QUOTA_FEATURES: readonly QuotaFeature[] = [
   "wishes",
   "legacy_messages",
   "trusted_contacts",
+  "family_profiles",
   "storage_mb",
 ];
 
@@ -246,13 +247,12 @@ export interface PlacementContext {
 }
 
 /**
- * Built-in wording for a placement, used wherever the offering's metadata
- * says nothing. Only the plan limit has its own; other placements use each
- * variant's defaults.
+ * Built-in wording for a placement. Only the plan limit has its own; other
+ * placements use the offering's wording or each variant's defaults.
  *
  * @param placement the paywall placement, e.g. "plan_limit_reached"
  * @param context names and numbers to work into the wording
- * @returns the fields to lay under the offering's copy
+ * @returns the fields the placement words itself; empty for the others
  */
 export function placementCopy(
   placement: string | undefined,
@@ -272,6 +272,27 @@ export function placementCopy(
         ? `Each person gets a plan of their own. Upgrading gives you up to ${count} plans, all in your account.`
         : "Each person gets a plan of their own. Upgrading makes room for more, all in your account.",
   };
+}
+
+/**
+ * The wording a paywall shows: the offering's, with the placement's own
+ * lines on top.
+ *
+ * The placement wins because it knows why the paywall opened ("Add Dad's
+ * plan too."), and an offering's headline is written for every placement
+ * that shows it. A general headline set on the dashboard would otherwise
+ * replace the one line that says the paywall is about plans.
+ *
+ * @param offeringCopy wording from the offering's metadata
+ * @param placement the paywall placement, e.g. "plan_limit_reached"
+ * @param context names and numbers for the placement's wording
+ */
+export function paywallCopyFor(
+  offeringCopy: PaywallCopy,
+  placement: string | undefined,
+  context: PlacementContext = {},
+): PaywallCopy {
+  return { ...offeringCopy, ...placementCopy(placement, context) };
 }
 
 /** One run of headline text, either plain or the italic accent. */

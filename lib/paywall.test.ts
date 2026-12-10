@@ -11,6 +11,7 @@ import {
   initialPeriod,
   listPlanOptions,
   PAYWALL_VARIANTS,
+  paywallCopyFor,
   placementCopy,
   PLAN_LIMIT_PLACEMENT,
   welcomeContinueLabel,
@@ -203,12 +204,24 @@ describe("parsePaywallCopy", () => {
         default_period: "week",
         features: {
           toString: { label: "x" },
-          family_profiles: { label: "Family" },
+          pets: { label: "Pets" },
           wishes: { label: "  " },
         },
         welcome: ["Thank you"],
       }),
     ).toEqual({});
+  });
+
+  it("reads wording for the plans row", () => {
+    expect(
+      parsePaywallCopy({
+        features: {
+          family_profiles: { label: "Plans in your account" },
+        },
+      }),
+    ).toEqual({
+      features: { family_profiles: { label: "Plans in your account" } },
+    });
   });
 
   it("tolerates missing or malformed metadata", () => {
@@ -385,11 +398,35 @@ describe("placementCopy", () => {
     expect(placementCopy("trusted_limit_reached")).toEqual({});
     expect(placementCopy(undefined)).toEqual({});
   });
+});
 
-  it("gives way to wording set on the offering", () => {
-    const offeringCopy = parsePaywallCopy({ headline: "From the dashboard" });
-    const copy = { ...placementCopy(PLAN_LIMIT_PLACEMENT), ...offeringCopy };
-    expect(copy.headline).toBe("From the dashboard");
-    expect(copy.subhead).toContain("Each person gets a plan");
+describe("paywallCopyFor", () => {
+  const offeringCopy = parsePaywallCopy({
+    headline: "From the dashboard",
+    subhead: "Also from the dashboard",
+    eyebrow: "Membership",
+    plan_name: "Plus",
+  });
+
+  it("keeps the plan-limit headline and subhead over the offering's", () => {
+    const copy = paywallCopyFor(offeringCopy, PLAN_LIMIT_PLACEMENT, {
+      subjectName: "Dad",
+      plansIncluded: 3,
+    });
+    expect(copy.headline).toBe("Add *Dad\u2019s plan* too.");
+    expect(copy.subhead).toContain("up to 3 plans");
+  });
+
+  it("keeps the offering's other wording at the plan limit", () => {
+    const copy = paywallCopyFor(offeringCopy, PLAN_LIMIT_PLACEMENT);
+    expect(copy.eyebrow).toBe("Membership");
+    expect(copy.planName).toBe("Plus");
+  });
+
+  it("uses the offering's wording as it is for every other placement", () => {
+    expect(paywallCopyFor(offeringCopy, "trusted_limit_reached")).toEqual(
+      offeringCopy,
+    );
+    expect(paywallCopyFor(offeringCopy, undefined)).toEqual(offeringCopy);
   });
 });

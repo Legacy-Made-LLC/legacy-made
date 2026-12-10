@@ -45,7 +45,7 @@ interface SubmitNotice {
 
 export default function NewPlanScreen() {
   const insets = useSafeAreaInsets();
-  const { canAdd, isSubscriber, limitNote, openUpgrade } = usePlanLimit();
+  const { canAdd, showLimit } = usePlanLimit();
   const { switchToOwnedPlan } = usePlanSwitching();
   const { requestInvitePrompt } = useInviteFamilyPrompt();
   const createPlanMutation = useCreatePlanMutation();
@@ -67,13 +67,12 @@ export default function NewPlanScreen() {
   const acknowledgmentText = `I’m creating this plan to help ${firstName || "this person"}, with their knowledge or on their behalf.`;
   const isAcknowledgmentMissing = hasTriedToSubmit && !isAcknowledged;
 
-  /** The account has every plan its subscription includes. */
+  /** The account has every plan it includes: the paywall or a plain note. */
   const showPlanLimit = () => {
-    if (isSubscriber) {
-      setSubmitNotice({ message: limitNote, isError: false });
-    } else {
-      openUpgrade(subjectName || undefined);
-    }
+    showLimit(
+      (note) => setSubmitNotice({ message: note, isError: false }),
+      subjectName || undefined,
+    );
   };
 
   const handleSubmit = async () => {

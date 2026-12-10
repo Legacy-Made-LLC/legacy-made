@@ -99,8 +99,10 @@ export function useUpgradePrompt() {
   // The global prompt renders outside EntitlementsProvider, so the viewer's
   // tier is read here, where callers sit inside it, and passed along.
   const entitlements = useOptionalEntitlements();
+  // "Paid" only once the viewer's own subscription has loaded; the open
+  // plan's entitlements loading or failing says nothing about it.
   const isPaid = entitlements
-    ? !entitlements.isLoading && !entitlements.isFree
+    ? entitlements.isOwnTierKnown && !entitlements.isFree
     : false;
   const getQuotaInfo = entitlements?.getQuotaInfo;
   const getOwnQuotaInfo = entitlements?.getOwnQuotaInfo;

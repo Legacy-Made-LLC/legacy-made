@@ -96,7 +96,7 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
   const { isLoading: isLoadingPlans } = usePlan();
   const { ownPlan, managedPlans, sharedPlans, invitations, isLoadingShared } =
     usePlanList();
-  const { canAdd, isAtIncludedLimit, isSubscriber, limitNote, openUpgrade } =
+  const { canAdd, isAtIncludedLimit, limitNote, showLimit, openUpgrade } =
     usePlanLimit();
   const { switchToOwnedPlan } = usePlanSwitching();
 
@@ -125,18 +125,6 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
   const openPlanDetail = (planId: string) =>
     router.push({ pathname: "/plans/[planId]", params: { planId } });
 
-  /**
-   * The account has every plan its subscription includes.
-   * A subscriber sees a plain note; a Free account sees the upgrade.
-   */
-  const showPlanLimit = (showNote: () => void) => {
-    if (isSubscriber) {
-      showNote();
-    } else {
-      openUpgrade();
-    }
-  };
-
   const handleStartMyPlan = async () => {
     // The user's own plan is what sign-up asked for and couldn't get: go
     // through the same step again, so the contact typed during sign-up is
@@ -146,10 +134,13 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
       return;
     }
 
-    const showLimitNote = () =>
-      setStartPlanNotice({ message: limitNote, isError: false });
+    // The paywall for a Free account, otherwise a plain note under the card.
+    const showPlanLimit = () =>
+      showLimit((note) =>
+        setStartPlanNotice({ message: note, isError: false }),
+      );
     if (!canAdd) {
-      showPlanLimit(showLimitNote);
+      showPlanLimit();
       return;
     }
 
@@ -162,7 +153,7 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
       // on another device).
       if (isQuotaExceededFor(error, "family_profiles")) {
         logger.info("Plan limit reached while starting the user's own plan");
-        showPlanLimit(showLimitNote);
+        showPlanLimit();
         return;
       }
       logger.error("Couldn't start the user's own plan", error);

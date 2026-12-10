@@ -1,4 +1,9 @@
-import { paidLimitCopy, planLimitNote } from "./paidLimit";
+import {
+  paidLimitCopy,
+  PLAN_LIMIT_NOTE_TIER_UNKNOWN,
+  planLimitNote,
+  planLimitResponse,
+} from "./paidLimit";
 
 describe("paidLimitCopy", () => {
   it("names the trusted-contact limit and never mentions upgrading", () => {
@@ -76,5 +81,24 @@ describe("planLimitNote", () => {
     expect(planLimitNote()).toBe(unknown);
     expect(planLimitNote(null)).toBe(unknown);
     expect(planLimitNote(0)).toBe(unknown);
+  });
+});
+
+describe("planLimitResponse", () => {
+  it("opens the paywall for a Free account", () => {
+    expect(planLimitResponse({ isKnown: true, isFree: true })).toBe("paywall");
+  });
+
+  it("shows a subscriber a note", () => {
+    expect(planLimitResponse({ isKnown: true, isFree: false })).toBe("note");
+  });
+
+  it("shows a note while the subscription is unknown, whatever the defaults say", () => {
+    expect(planLimitResponse({ isKnown: false, isFree: true })).toBe("note");
+    expect(planLimitResponse({ isKnown: false, isFree: false })).toBe("note");
+  });
+
+  it("has a note for an unknown subscription that doesn't mention one", () => {
+    expect(PLAN_LIMIT_NOTE_TIER_UNKNOWN).not.toMatch(/subscri|upgrade/i);
   });
 });

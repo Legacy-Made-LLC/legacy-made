@@ -38,7 +38,7 @@ import {
   initialPeriod,
   parsePaywallCopy,
   parseVariant,
-  placementCopy,
+  paywallCopyFor,
   planLimitsFrom,
   type PlanOption,
 } from "@/lib/paywall";
@@ -352,16 +352,11 @@ export default function PaywallScreen() {
         plans={plans}
         selectedPeriod={period}
         savingsPercent={annualSavingsPercent(plans)}
-        // The placement's own wording sits under the offering's, so the
-        // dashboard can still replace any line.
-        copy={{
-          ...placementCopy(placement, {
-            subjectName: paywallSubjectName,
-            // family_profiles counts plans beyond the first.
-            plansIncluded: limits.individual.family_profiles + 1,
-          }),
-          ...copy,
-        }}
+        copy={paywallCopyFor(copy, placement, {
+          subjectName: paywallSubjectName,
+          // family_profiles counts plans beyond the first.
+          plansIncluded: limits.individual.family_profiles + 1,
+        })}
         limits={limits}
         onSelectPlan={(next) => {
           setError(null);

@@ -30,6 +30,33 @@ export interface PaidLimitContext {
 }
 
 /**
+ * The note for an account at its plan limit whose subscription hasn't
+ * loaded. It can't say "subscription": the account may be on Free.
+ */
+export const PLAN_LIMIT_NOTE_TIER_UNKNOWN =
+  "You\u2019ve reached the number of plans your account includes.";
+
+/** What a screen does when the account can't add another plan. */
+export type PlanLimitResponse = "paywall" | "note";
+
+/**
+ * Whether the plan limit opens the paywall or shows a plain note.
+ * - Free: the paywall, since upgrading makes room.
+ * - A subscriber: a note; there is nothing more to buy.
+ * - Subscription not loaded: a note too. The Free defaults stand in until
+ *   it loads, and selling an upgrade to someone who may already subscribe
+ *   would be wrong.
+ * @param tier.isKnown whether the account's own subscription has loaded
+ * @param tier.isFree whether that subscription is the Free tier
+ */
+export function planLimitResponse(tier: {
+  isKnown: boolean;
+  isFree: boolean;
+}): PlanLimitResponse {
+  return tier.isKnown && tier.isFree ? "paywall" : "note";
+}
+
+/**
  * The plain note for a subscriber who has every plan their subscription
  * includes. Shown inline next to "Add a plan"; never sells anything.
  * @param plansIncluded - plans the subscription includes, counting the first

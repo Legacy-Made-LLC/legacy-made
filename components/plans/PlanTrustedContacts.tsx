@@ -54,6 +54,7 @@ function OpenPlanTrustedContacts() {
     getQuotaInfo,
     isLoading: isLoadingEntitlements,
     error: entitlementsError,
+    refetch: refetchEntitlements,
   } = useEntitlements();
   const { showUpgradePrompt: openUpgradePrompt } = useUpgradePrompt();
   const { data: contacts, isLoading } = useTrustedContactsQuery();
@@ -80,6 +81,10 @@ function OpenPlanTrustedContacts() {
 
   const handleAddContact = () => {
     if (!canCreate("trusted_contacts")) {
+      // The count may be out of date (a contact declined, or was removed on
+      // another device). Refresh it, so the next try is judged on current
+      // numbers.
+      refetchEntitlements();
       openUpgradePrompt({ placement: "trusted_limit_reached" });
       return;
     }

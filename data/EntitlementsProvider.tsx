@@ -58,6 +58,12 @@ export interface EntitlementsContextType {
   tierDescription: string;
   /** Whether the viewer is on free tier */
   isFree: boolean;
+  /**
+   * Whether the viewer's own subscription has loaded at least once. Until
+   * then `tier` and `isFree` hold the Free defaults, which say nothing about
+   * the viewer: don't sell an upgrade on them.
+   */
+  isOwnTierKnown: boolean;
   /** Whether the viewer has cancelled but retains access until currentPeriodEnd */
   cancellationPending: boolean;
   /** ISO date when the current paid period ends (null for free/lifetime/never-paid) */
@@ -130,6 +136,7 @@ export function EntitlementsProvider({ children }: EntitlementsProviderProps) {
   const planEntitlements = planQuery.data ?? DEFAULT_ENTITLEMENTS;
 
   const isLoading = ownQuery.isLoading || planQuery.isLoading;
+  const isOwnTierKnown = ownQuery.data !== undefined;
   const error = ownQuery.error ?? planQuery.error ?? null;
 
   const refetch = useCallback(() => {
@@ -243,6 +250,7 @@ export function EntitlementsProvider({ children }: EntitlementsProviderProps) {
       tierName,
       tierDescription,
       isFree,
+      isOwnTierKnown,
       cancellationPending,
       currentPeriodEnd,
       getOwnQuotaInfo,
@@ -263,7 +271,14 @@ export function EntitlementsProvider({ children }: EntitlementsProviderProps) {
       isStorageFull,
       isStorageUnlimited,
     };
-  }, [planEntitlements, ownEntitlements, isLoading, error, refetch]);
+  }, [
+    planEntitlements,
+    ownEntitlements,
+    isLoading,
+    isOwnTierKnown,
+    error,
+    refetch,
+  ]);
 
   return (
     <EntitlementsContext.Provider value={value}>
