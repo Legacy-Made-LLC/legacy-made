@@ -29,27 +29,38 @@ const formText = {
     dispositionLabel: "What are your wishes for your body?",
     prearrangedLabel: "Have you made any pre-arrangements?",
     notesPlaceholder: "Anything else those closest to you should know...",
+    flexibleOption: "Whatever my family prefers",
   },
   family: {
     dispositionLabel: "What are their wishes for their body?",
     prearrangedLabel: "Have they made any pre-arrangements?",
     notesPlaceholder: "Anything else those closest to them should know...",
+    flexibleOption: "Whatever their family prefers",
   },
   caregiver: {
     dispositionLabel: "What are {name's} wishes for their body?",
     prearrangedLabel: "Has {name} made any pre-arrangements?",
     notesPlaceholder: "Anything else those closest to {name} should know...",
+    flexibleOption: "Whatever {name's} family prefers",
   },
 };
 
-const dispositionOptions = [
-  { value: "burial", label: "Traditional burial" },
-  { value: "cremation", label: "Cremation" },
-  { value: "green-burial", label: "Green/natural burial" },
-  { value: "donation", label: "Whole body donation to science" },
-  { value: "flexible", label: "Whatever my family prefers" },
-  { value: "other", label: "Other" },
-];
+/**
+ * Choices for the disposition question.
+ *
+ * @param flexibleLabel wording of the "leave it to the family" choice for
+ *   the current perspective
+ */
+function dispositionOptionsFor(flexibleLabel: string) {
+  return [
+    { value: "burial", label: "Traditional burial" },
+    { value: "cremation", label: "Cremation" },
+    { value: "green-burial", label: "Green/natural burial" },
+    { value: "donation", label: "Whole body donation to science" },
+    { value: "flexible", label: flexibleLabel },
+    { value: "other", label: "Other" },
+  ];
+}
 
 const prearrangedOptions = [
   { value: "yes", label: "Yes, it's all arranged" },
@@ -76,6 +87,10 @@ export function AfterDeathPreferencesForm({
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const t = usePerspectiveText(formText);
+  const dispositionOptions = useMemo(
+    () => dispositionOptionsFor(t.flexibleOption),
+    [t.flexibleOption],
+  );
 
   const initialMetadata = initialData?.metadata as
     AfterDeathMetadata | undefined;

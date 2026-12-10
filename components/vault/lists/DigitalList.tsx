@@ -11,8 +11,13 @@ import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { SkeletonList } from "@/components/ui/SkeletonCard";
 import { SortControl } from "@/components/ui/SortControl";
 import { spacing } from "@/constants/theme";
-import { getSectionByTaskKey, getTaskByKey } from "@/constants/vault";
+import {
+  useVaultSectionByTaskKey,
+  useVaultTaskByKey,
+} from "@/constants/vault";
+import { useTranslations } from "@/contexts/LocaleContext";
 import { useSortedEntries } from "@/hooks/useSortedEntries";
+import type { Translations } from "@/locales/types";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback } from "react";
 import { ScrollView, Text, View } from "react-native";
@@ -25,46 +30,43 @@ interface DigitalMetadata {
   username?: string;
 }
 
-// Get display labels based on task type
-function getLabels(taskKey: string) {
+type EmptyStates = Translations["common"]["emptyStates"];
+
+/**
+ * Wording and icon for one digital task.
+ *
+ * @param taskKey backend key of the task (e.g. "digital.email")
+ * @param emptyStates empty-state wording for the current perspective
+ */
+function getLabels(taskKey: string, emptyStates: EmptyStates) {
   switch (taskKey) {
     case "digital.email":
       return {
-        emptyTitle: "No email accounts added yet",
-        emptyDescription:
-          "Add your email accounts so others can access important communications.",
+        emptyState: emptyStates.digitalEmail,
         addButton: "Add Email Account",
         icon: "mail-outline" as const,
       };
     case "digital.passwords":
       return {
-        emptyTitle: "No password info added yet",
-        emptyDescription:
-          "Note where your passwords are stored and how to access them.",
+        emptyState: emptyStates.digitalPasswords,
         addButton: "Add Password Info",
         icon: "key-outline" as const,
       };
     case "digital.devices":
       return {
-        emptyTitle: "No devices added yet",
-        emptyDescription:
-          "Add your phones, computers, and tablets with access information.",
+        emptyState: emptyStates.digitalDevices,
         addButton: "Add Device",
         icon: "phone-portrait-outline" as const,
       };
     case "digital.social":
       return {
-        emptyTitle: "No social accounts added yet",
-        emptyDescription:
-          "Add your social media accounts and any legacy settings you've configured.",
+        emptyState: emptyStates.digitalSocial,
         addButton: "Add Social Account",
         icon: "share-social-outline" as const,
       };
     default:
       return {
-        emptyTitle: "No accounts added yet",
-        emptyDescription:
-          "Add your important digital accounts and how to access them.",
+        emptyState: emptyStates.digital,
         addButton: "Add Account",
         icon: "laptop-outline" as const,
       };
@@ -82,9 +84,10 @@ export function DigitalList({
   onEmptySecondaryAction,
 }: EntryListProps) {
   const insets = useSafeAreaInsets();
-  const task = getTaskByKey(taskKey);
-  const section = getSectionByTaskKey(taskKey);
-  const labels = getLabels(taskKey);
+  const task = useVaultTaskByKey(taskKey);
+  const section = useVaultSectionByTaskKey(taskKey);
+  const emptyStates = useTranslations().common.emptyStates;
+  const labels = getLabels(taskKey, emptyStates);
 
   const getDisplayTitle = useCallback(
     (entry: Entry) => entry.title || "",
@@ -139,8 +142,8 @@ export function DigitalList({
       >
         {renderGuidanceCard()}
         <EmptyState
-          title={labels.emptyTitle}
-          description={labels.emptyDescription}
+          title={labels.emptyState.title}
+          description={labels.emptyState.description}
           buttonTitle={readOnly ? undefined : labels.addButton}
           onButtonPress={readOnly ? undefined : onAddPress}
           secondaryActionLabel={emptySecondaryLabel}

@@ -5,8 +5,18 @@ describe("paidLimitCopy", () => {
     const copy = paidLimitCopy("trusted_limit_reached", {
       trustedContactsLimit: 3,
     });
-    expect(copy.message).toContain("includes 3 trusted contacts");
+    expect(copy.message).toContain("Each plan includes 3 trusted contacts.");
     expect(`${copy.title} ${copy.message}`).not.toMatch(/upgrade|subscribe/i);
+  });
+
+  it("never calls the open plan the user's own", () => {
+    // The limit is per plan, and the open plan may be someone else's.
+    for (const trustedContactsLimit of [3, undefined]) {
+      const copy = paidLimitCopy("trusted_limit_reached", {
+        trustedContactsLimit,
+      });
+      expect(`${copy.title} ${copy.message}`).not.toMatch(/your plan/i);
+    }
   });
 
   it("uses the singular for a one-contact limit", () => {
@@ -29,22 +39,23 @@ describe("paidLimitCopy", () => {
   it("formats the storage limit", () => {
     expect(
       paidLimitCopy("storage_limit", { storageLimitMB: 10240 }).message,
-    ).toContain("10 GB of secure storage");
+    ).toBe(
+      "Your subscription includes 10 GB of secure storage. Delete files you no longer need to make room.",
+    );
   });
 
   it("names the number of plans and never mentions upgrading", () => {
     const copy = paidLimitCopy("plan_limit_reached", { plansIncluded: 3 });
+    expect(copy.title).toBe("All Your Plans Are in Use");
     expect(copy.message).toContain("includes 3 plans");
     expect(`${copy.title} ${copy.message}`).not.toMatch(/upgrade|subscribe/i);
   });
 
   it("has a generic fallback for other placements", () => {
-    expect(paidLimitCopy("wishes_limit_reached").title).toBe(
-      "You've Reached Your Plan's Limit",
-    );
-    expect(paidLimitCopy(undefined).title).toBe(
-      "You've Reached Your Plan's Limit",
-    );
+    const title = "You\u2019ve Reached Your Subscription\u2019s Limit";
+    expect(paidLimitCopy("wishes_limit_reached").title).toBe(title);
+    expect(paidLimitCopy(undefined).title).toBe(title);
+    expect(paidLimitCopy(undefined).message).not.toMatch(/your plan/i);
   });
 });
 

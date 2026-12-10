@@ -177,6 +177,19 @@ export function useLegacyTask(
 }
 
 /**
+ * Hook to get a legacy task by its taskKey with current perspective translations.
+ *
+ * @param taskKey backend key of the task (e.g. "messages.people")
+ */
+export function useLegacyTaskByKey(taskKey: string): LegacyTask | undefined {
+  const sections = useLegacySections();
+  return useMemo(
+    () => sections.flatMap((s) => s.tasks).find((t) => t.taskKey === taskKey),
+    [sections, taskKey],
+  );
+}
+
+/**
  * Hook to get a legacy section by task key with current perspective translations.
  */
 export function useLegacySectionByTaskKey(

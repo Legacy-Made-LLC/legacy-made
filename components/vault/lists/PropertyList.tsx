@@ -11,7 +11,11 @@ import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { SkeletonList } from "@/components/ui/SkeletonCard";
 import { SortControl } from "@/components/ui/SortControl";
 import { spacing } from "@/constants/theme";
-import { getSectionByTaskKey, getTaskByKey } from "@/constants/vault";
+import {
+  useVaultSectionByTaskKey,
+  useVaultTaskByKey,
+} from "@/constants/vault";
+import { useTranslations } from "@/contexts/LocaleContext";
 import { useSortedEntries } from "@/hooks/useSortedEntries";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback } from "react";
@@ -37,8 +41,9 @@ export function PropertyList({
   onEmptySecondaryAction,
 }: EntryListProps) {
   const insets = useSafeAreaInsets();
-  const task = getTaskByKey(taskKey);
-  const section = getSectionByTaskKey(taskKey);
+  const task = useVaultTaskByKey(taskKey);
+  const section = useVaultSectionByTaskKey(taskKey);
+  const emptyState = useTranslations().common.emptyStates.property;
 
   const getDisplayTitle = useCallback(
     (entry: Entry) => entry.title || "",
@@ -93,8 +98,8 @@ export function PropertyList({
       >
         {renderGuidanceCard()}
         <EmptyState
-          title="Nothing added yet"
-          description="Add your property, vehicles, and other physical assets."
+          title={emptyState.title}
+          description={emptyState.description}
           buttonTitle={readOnly ? undefined : "Add Property or Vehicle"}
           onButtonPress={readOnly ? undefined : onAddPress}
           secondaryActionLabel={emptySecondaryLabel}

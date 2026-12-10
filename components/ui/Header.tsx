@@ -7,6 +7,7 @@ import { colors, spacing, typography } from "@/constants/theme";
 import { usePlanList } from "@/hooks/usePlanList";
 import { usePlanSwitching } from "@/hooks/usePlanSwitching";
 import {
+  getInitial,
   getOwnedPlanName,
   getSharedPlanName,
   getSharedPlanSubjectName,
@@ -59,9 +60,7 @@ export function Header({ onMenuPress }: HeaderProps) {
           <View style={styles.planInfo}>
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>
-                {getSharedPlanSubjectName(sharedPlanInfo)
-                  .charAt(0)
-                  .toUpperCase()}
+                {getInitial(getSharedPlanSubjectName(sharedPlanInfo))}
               </Text>
             </View>
             <Text style={styles.sharedPlanText} numberOfLines={1}>
@@ -72,7 +71,7 @@ export function Header({ onMenuPress }: HeaderProps) {
           <View style={styles.planInfo}>
             <View style={[styles.avatar, styles.avatarManaged]}>
               <Text style={styles.avatarText}>
-                {(managedPlan.forName ?? "").charAt(0).toUpperCase()}
+                {getInitial(managedPlan.forName)}
               </Text>
             </View>
             <Text style={styles.managedPlanText} numberOfLines={1}>

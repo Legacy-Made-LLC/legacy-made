@@ -351,6 +351,16 @@ describe("placementCopy", () => {
     }
   });
 
+  it("drops asterisks from the name so the accent still parses", () => {
+    const { headline } = placementCopy(PLAN_LIMIT_PLACEMENT, {
+      subjectName: "*Dad*",
+    });
+    expect(headline).toBe("Add *Dad\u2019s plan* too.");
+    expect(
+      placementCopy(PLAN_LIMIT_PLACEMENT, { subjectName: " ** " }).headline,
+    ).toBe("Room for *another plan.*");
+  });
+
   it("says how many plans upgrading includes, when known", () => {
     expect(
       placementCopy(PLAN_LIMIT_PLACEMENT, { plansIncluded: 3 }).subhead,

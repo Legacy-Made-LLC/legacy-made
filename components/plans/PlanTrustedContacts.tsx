@@ -108,8 +108,7 @@ function OpenPlanTrustedContacts() {
           </View>
           <Text style={styles.emptyTitle}>Trusted Contacts</Text>
           <Text style={styles.emptyDescription}>
-            Upgrade your plan to invite trusted contacts and share access to
-            your legacy information.
+            Upgrade to invite trusted contacts and share access to this plan.
           </Text>
           <Pressable
             onPress={() => setIsLearnMoreOpen(true)}
@@ -176,7 +175,7 @@ function OpenPlanTrustedContacts() {
           visible={isLearnMoreOpen}
           onClose={() => setIsLearnMoreOpen(false)}
           title="Unlock Trusted Contacts"
-          message="Upgrade your plan to invite trusted contacts and share access to your legacy information."
+          message="Upgrade to invite trusted contacts and share access to this plan."
           placement="pillar_locked_trusted"
         />
       )}

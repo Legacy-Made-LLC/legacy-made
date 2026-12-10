@@ -62,6 +62,8 @@ export default function NewPlanScreen() {
   const firstName = values.firstName.trim();
   // How the user refers to the person: "Mom" if given, else their first name.
   const subjectName = values.calledName.trim() || firstName;
+  // Shown beside the checkbox and read out as its label.
+  const acknowledgmentText = `I’m creating this plan to help ${firstName || "this person"}, with their knowledge or on their behalf.`;
   const isAcknowledgmentMissing = hasTriedToSubmit && !isAcknowledged;
 
   /** The account has every plan its subscription includes. */
@@ -147,6 +149,7 @@ export default function NewPlanScreen() {
           disabled={isBusy}
           style={styles.acknowledgment}
           accessibilityRole="checkbox"
+          accessibilityLabel={acknowledgmentText}
           accessibilityState={{ checked: isAcknowledged, disabled: isBusy }}
         >
           <View
@@ -160,10 +163,7 @@ export default function NewPlanScreen() {
               <Ionicons name="checkmark" size={16} color={colors.surface} />
             )}
           </View>
-          <Text style={styles.acknowledgmentText}>
-            I’m creating this plan to help {firstName || "this person"}, with
-            their knowledge or on their behalf.
-          </Text>
+          <Text style={styles.acknowledgmentText}>{acknowledgmentText}</Text>
         </Pressable>
         {isAcknowledgmentMissing && (
           <Text style={styles.fieldMessage} accessibilityLiveRegion="polite">

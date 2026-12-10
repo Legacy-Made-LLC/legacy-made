@@ -4,6 +4,8 @@
 
 import type { TrustedContactAccessLevel } from "@/api/types";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
+import type { Perspective } from "@/locales";
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -11,21 +13,41 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 interface AccessLevelOption {
   value: TrustedContactAccessLevel;
   label: string;
-  description: string;
   icon: keyof typeof Ionicons.glyphMap;
 }
+
+/**
+ * What each level allows, worded for whose plan is being shared. Keyed by
+ * access level; a level with no entry shows no description.
+ */
+const levelDescriptions: Record<
+  Perspective,
+  Partial<Record<TrustedContactAccessLevel, string>>
+> = {
+  owner: {
+    full_edit: "Can view and modify your plan entries, wishes, and messages.",
+    full_view: "Can view everything in your plan but cannot make changes.",
+  },
+  family: {
+    full_edit: "Can view and modify this plan's entries, wishes, and messages.",
+    full_view: "Can view everything in this plan but cannot make changes.",
+  },
+  caregiver: {
+    full_edit:
+      "Can view and modify the entries, wishes, and messages in {name's} plan.",
+    full_view: "Can view everything in {name's} plan but cannot make changes.",
+  },
+};
 
 const ACCESS_LEVELS: AccessLevelOption[] = [
   {
     value: "full_edit",
     label: "Can Edit",
-    description: "Can view and modify your plan entries, wishes, and messages.",
     icon: "create-outline",
   },
   {
     value: "full_view",
     label: "View Only",
-    description: "Can view everything in your plan but cannot make changes.",
     icon: "eye-outline",
   },
   // {
@@ -46,6 +68,8 @@ export function AccessLevelSelector({
   value,
   onChange,
 }: AccessLevelSelectorProps) {
+  const descriptions = usePerspectiveText(levelDescriptions);
+
   return (
     <View style={styles.container}>
       <Text style={styles.label}>ACCESS LEVEL</Text>
@@ -82,7 +106,9 @@ export function AccessLevelSelector({
                   {isSelected && <View style={styles.radioInner} />}
                 </View>
               </View>
-              <Text style={styles.optionDescription}>{option.description}</Text>
+              <Text style={styles.optionDescription}>
+                {descriptions[option.value]}
+              </Text>
             </Pressable>
           );
         })}

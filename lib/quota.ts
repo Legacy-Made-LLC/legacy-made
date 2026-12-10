@@ -25,7 +25,7 @@ export const DEFAULT_ENTITLEMENTS: EntitlementInfo = {
     quota("entries", "important information items", 5),
     quota("wishes", "wishes and guidance items", 3),
     quota("trusted_contacts", "trusted contacts", 1),
-    quota("family_profiles", "family profiles", 0),
+    quota("family_profiles", "additional plans", 0),
     quota("legacy_messages", "legacy messages", 2),
     quota("storage_mb", "storage (MB)", 500),
   ],

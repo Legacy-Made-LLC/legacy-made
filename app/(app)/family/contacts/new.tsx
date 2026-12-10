@@ -17,6 +17,7 @@ import { FormTextArea } from "@/components/forms/FormTextArea";
 import { Button } from "@/components/ui/Button";
 import { KeyboardDoneButton } from "@/components/ui/KeyboardDoneButton";
 import { colors, spacing, typography } from "@/constants/theme";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { useNotificationPrompt } from "@/contexts/NotificationPromptContext";
 import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import { useCreateTrustedContact } from "@/hooks/queries";
@@ -28,8 +29,37 @@ import { wrapDEKForRecipient } from "@/lib/crypto/wrapDEKForRecipient";
 import { isQuotaExceededFor } from "@/lib/entitlementHelpers";
 import { logger } from "@/lib/logger";
 
+/** Wording that depends on whose plan is being shared. */
+const screenText = {
+  owner: {
+    lockedDescription:
+      "Manage who can access your legacy information and when they can see it.",
+    intro:
+      "They'll receive an email invitation to view or help manage your plan.",
+    notesPlaceholder:
+      "Any context about why you're sharing your plan with this person...",
+  },
+  family: {
+    lockedDescription:
+      "Manage who can access this plan and when they can see it.",
+    intro:
+      "They'll receive an email invitation to view or help manage this plan.",
+    notesPlaceholder:
+      "Any context about why you're sharing this plan with this person...",
+  },
+  caregiver: {
+    lockedDescription:
+      "Manage who can access {name's} legacy information and when they can see it.",
+    intro:
+      "They'll receive an email invitation to view or help manage {name's} plan.",
+    notesPlaceholder:
+      "Any context about why you're sharing {name's} plan with this person...",
+  },
+};
+
 export default function NewTrustedContactScreen() {
   const insets = useSafeAreaInsets();
+  const text = usePerspectiveText(screenText);
   const router = useRouter();
   const createMutation = useCreateTrustedContact();
   const { showUpgradePrompt } = useUpgradePrompt();
@@ -44,8 +74,7 @@ export default function NewTrustedContactScreen() {
   const { guardOverlay } = usePillarGuard({
     pillar: "family_access",
     featureName: "Family Access",
-    lockedDescription:
-      "Manage who can access your legacy information and when they can see it.",
+    lockedDescription: text.lockedDescription,
     restrictedDescription:
       "Your access level doesn't include Family Access for this plan.",
   });
@@ -140,10 +169,7 @@ export default function NewTrustedContactScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.intro}>
-          They&apos;ll receive an email invitation to view or help manage your
-          plan.
-        </Text>
+        <Text style={styles.intro}>{text.intro}</Text>
 
         {/* Name fields */}
         <View style={styles.nameRow}>
@@ -267,7 +293,7 @@ export default function NewTrustedContactScreen() {
             <FormTextArea
               field={field}
               label="NOTES (OPTIONAL)"
-              placeholder="Any context about why you're sharing your plan with this person..."
+              placeholder={text.notesPlaceholder}
             />
           )}
         </form.Field>

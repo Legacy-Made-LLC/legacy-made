@@ -30,34 +30,66 @@ const formText = {
     registryLabel: "Are you on your state's donor registry?",
     registryInfo:
       "Being on the registry helps, but those closest to you will still be asked. Recording your wishes here ensures they know what you want.",
+    noDonationOption: "No, I don't want to donate",
+    undecidedOption: "I haven't decided",
+    registeredOption: "Yes, I'm registered",
+    unsureOption: "I'm not sure",
   },
   family: {
     decisionLabel: "What are their wishes on organ donation?",
     registryLabel: "Are they on their state's donor registry?",
     registryInfo:
       "Being on the registry helps, but families are still asked. Their wishes are recorded here so everyone knows what they want.",
+    noDonationOption: "No, they don't want to donate",
+    undecidedOption: "They haven't decided",
+    registeredOption: "Yes, they're registered",
+    unsureOption: "Not sure",
   },
   caregiver: {
     decisionLabel: "What are {name's} wishes on organ donation?",
     registryLabel: "Is {name} on their state's donor registry?",
     registryInfo:
       "Being on the registry helps, but those closest to {name} will still be asked. Recording these wishes here helps everyone know what {name} wants.",
+    noDonationOption: "No, {name} doesn't want to donate",
+    undecidedOption: "{name} hasn't decided",
+    registeredOption: "Yes, {name} is registered",
+    // The caregiver is the one who may not know.
+    unsureOption: "I'm not sure",
   },
 };
 
-const decisionOptions = [
-  { value: "yes-all", label: "Yes, donate anything that can help" },
-  { value: "yes-specific", label: "Yes, but only specific organs" },
-  { value: "research-only", label: "For medical research only" },
-  { value: "no", label: "No, I don't want to donate" },
-  { value: "undecided", label: "I haven't decided" },
-];
+type OptionText = Pick<
+  (typeof formText)["owner"],
+  "noDonationOption" | "undecidedOption" | "registeredOption" | "unsureOption"
+>;
 
-const registryOptions = [
-  { value: "yes", label: "Yes, I'm registered" },
-  { value: "no", label: "No, not yet" },
-  { value: "unsure", label: "I'm not sure" },
-];
+/**
+ * Choices for the donation decision.
+ *
+ * @param text option wording for the current perspective
+ */
+function decisionOptionsFor(text: OptionText) {
+  return [
+    { value: "yes-all", label: "Yes, donate anything that can help" },
+    { value: "yes-specific", label: "Yes, but only specific organs" },
+    { value: "research-only", label: "For medical research only" },
+    { value: "no", label: text.noDonationOption },
+    { value: "undecided", label: text.undecidedOption },
+  ];
+}
+
+/**
+ * Choices for the donor registry question.
+ *
+ * @param text option wording for the current perspective
+ */
+function registryOptionsFor(text: OptionText) {
+  return [
+    { value: "yes", label: text.registeredOption },
+    { value: "no", label: "No, not yet" },
+    { value: "unsure", label: text.unsureOption },
+  ];
+}
 
 interface OrganDonationFormValues {
   decision: string;
@@ -77,6 +109,8 @@ export function OrganDonationForm({
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const t = usePerspectiveText(formText);
+  const decisionOptions = useMemo(() => decisionOptionsFor(t), [t]);
+  const registryOptions = useMemo(() => registryOptionsFor(t), [t]);
 
   const initialMetadata = initialData?.metadata as
     OrganDonationMetadata | undefined;

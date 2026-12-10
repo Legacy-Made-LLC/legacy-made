@@ -23,6 +23,31 @@ describe("fillSubjectNameInText", () => {
     );
   });
 
+  it("capitalizes the fallback at the start of a later sentence", () => {
+    expect(
+      fillSubjectNameInText(
+        "Whatever they decide. {name's} words can help. Ask {name}? {name} knows.",
+        null,
+        "'",
+      ),
+    ).toBe(
+      "Whatever they decide. This person's words can help. Ask this person? This person knows.",
+    );
+    expect(
+      fillSubjectNameInText("A birthday (or two.) {name} can write.", null),
+    ).toBe("A birthday (or two.) This person can write.");
+  });
+
+  it("keeps a dollar sign in the name as typed", () => {
+    expect(fillSubjectNameInText("Ask {name} first.", "A$&B")).toBe(
+      "Ask A$&B first.",
+    );
+    expect(fillSubjectNameInText("{name's} plan", "$$", "'")).toBe("$$'s plan");
+    expect(fillSubjectNameInText("For {name}, always.", "Cash$'")).toBe(
+      "For Cash$', always.",
+    );
+  });
+
   it("leaves other tokens alone", () => {
     expect(fillSubjectNameInText("Continue {sectionTitle}", "Mom")).toBe(
       "Continue {sectionTitle}",

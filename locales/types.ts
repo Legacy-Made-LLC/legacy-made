@@ -159,14 +159,25 @@ export interface Translations {
       addAccount_digital: string;
     };
     emptyStates: {
+      /** First-contacts list ("contacts.primary") */
       contacts: { title: string; description: string };
+      /** Backup-contacts list ("contacts.backup") */
+      contactsBackup: { title: string; description: string };
       people: { title: string; description: string };
       financial: { title: string; description: string };
       insurance: { title: string; description: string };
       documents: { title: string; description: string };
       property: { title: string; description: string };
       pets: { title: string; description: string };
+      /** Digital lists with no wording of their own */
       digital: { title: string; description: string };
+      digitalEmail: { title: string; description: string };
+      digitalPasswords: { title: string; description: string };
+      digitalDevices: { title: string; description: string };
+      digitalSocial: { title: string; description: string };
+      /** Legacy lists also word the button that adds the first item */
+      messages: { title: string; description: string; button: string };
+      futureMoments: { title: string; description: string; button: string };
     };
     progress: {
       notStarted: string;

@@ -1,8 +1,13 @@
 /**
- * Copy for a paid subscriber who reaches one of their plan's limits.
+ * Copy for a paid subscriber who reaches one of their subscription's limits.
  *
  * The paywall only sells Individual, so sending someone who already pays
- * there would offer them the plan they have. They get an info sheet instead.
+ * there would offer them the subscription they have. They get an info sheet
+ * instead.
+ *
+ * Wording: "subscription" is what the user pays for; "plan" is one person's
+ * plan in the app. An account can hold several plans, so the two are never
+ * mixed.
  */
 
 import { formatStorageMB } from "./quota";
@@ -13,9 +18,9 @@ export interface PaidLimitCopy {
 }
 
 export interface PaidLimitContext {
-  /** The plan's trusted-contact limit; -1 or undefined when unknown or unlimited */
+  /** Trusted contacts each plan may have; -1 or undefined when unknown or unlimited */
   trustedContactsLimit?: number;
-  /** The plan's storage limit in MB; -1 or undefined when unknown or unlimited */
+  /** The account's storage limit in MB; -1 or undefined when unknown or unlimited */
   storageLimitMB?: number;
   /**
    * How many plans the subscription includes, counting the first; null or
@@ -45,7 +50,7 @@ export function planLimitNote(plansIncluded?: number | null): string {
 /**
  * Picks the info-sheet wording for the limit behind an upgrade placement.
  * @param placement - RC Targeting placement the caller would have opened, e.g. "trusted_limit_reached"
- * @param context - the plan's limits, used to name the number in the message
+ * @param context - the subscription's limits, used to name the number in the message
  * @returns a title and message that point to freeing space, not buying more
  */
 export function paidLimitCopy(
@@ -54,19 +59,20 @@ export function paidLimitCopy(
 ): PaidLimitCopy {
   if (placement === "trusted_limit_reached") {
     const limit = context.trustedContactsLimit;
+    // The limit is per plan, and the open plan may be someone else's.
     const includes =
       limit !== undefined && limit > 0
-        ? `Your plan includes ${limit} trusted ${limit === 1 ? "contact" : "contacts"}.`
-        : "Your plan's trusted contact spots are all in use.";
+        ? `Each plan includes ${limit} trusted ${limit === 1 ? "contact" : "contacts"}.`
+        : "This plan\u2019s trusted contact spots are all in use.";
     return {
       title: "All Trusted Contact Spots Are in Use",
-      message: `${includes} Remove a contact you no longer need to invite someone new.`,
+      message: `${includes} Remove one you no longer need on this plan to invite someone new.`,
     };
   }
 
   if (placement === "plan_limit_reached") {
     return {
-      title: "You\u2019ve Reached Your Plan Limit",
+      title: "All Your Plans Are in Use",
       message: planLimitNote(context.plansIncluded),
     };
   }
@@ -75,8 +81,8 @@ export function paidLimitCopy(
     const limit = context.storageLimitMB;
     const includes =
       limit !== undefined && limit > 0
-        ? `Your plan includes ${formatStorageMB(limit)} of secure storage.`
-        : "Your plan's secure storage is full.";
+        ? `Your subscription includes ${formatStorageMB(limit)} of secure storage.`
+        : "Your subscription\u2019s secure storage is full.";
     return {
       title: "Your Storage Is Full",
       message: `${includes} Delete files you no longer need to make room.`,
@@ -84,8 +90,8 @@ export function paidLimitCopy(
   }
 
   return {
-    title: "You've Reached Your Plan's Limit",
+    title: "You\u2019ve Reached Your Subscription\u2019s Limit",
     message:
-      "Your plan doesn't have room for more here. Remove something you no longer need to make space.",
+      "Your subscription doesn\u2019t have room for more here. Remove something you no longer need to make space.",
   };
 }

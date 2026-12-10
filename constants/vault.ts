@@ -200,6 +200,35 @@ export function useVaultTask(
   );
 }
 
+/**
+ * Hook to get a task by its taskKey with current perspective translations.
+ *
+ * @param taskKey backend key of the task (e.g. "contacts.primary", "pets")
+ */
+export function useVaultTaskByKey(taskKey: string): VaultTask | undefined {
+  const sections = useVaultSections();
+  return useMemo(
+    () => sections.flatMap((s) => s.tasks).find((t) => t.taskKey === taskKey),
+    [sections, taskKey],
+  );
+}
+
+/**
+ * Hook to get the section that contains a task key, with current
+ * perspective translations.
+ *
+ * @param taskKey backend key of a task in the section
+ */
+export function useVaultSectionByTaskKey(
+  taskKey: string,
+): VaultSection | undefined {
+  const sections = useVaultSections();
+  return useMemo(
+    () => sections.find((s) => s.tasks.some((t) => t.taskKey === taskKey)),
+    [sections, taskKey],
+  );
+}
+
 // Also export structural types for new code
 export type {
   VaultSection as StructuralVaultSection,

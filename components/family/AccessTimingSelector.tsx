@@ -4,6 +4,8 @@
 
 import type { TrustedContactAccessTiming } from "@/api/types";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
+import type { Perspective } from "@/locales";
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -11,16 +13,35 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 interface AccessTimingOption {
   value: TrustedContactAccessTiming;
   label: string;
-  description: string;
   icon: keyof typeof Ionicons.glyphMap;
 }
+
+/**
+ * What each timing means, worded for whose plan is being shared. Keyed by
+ * access timing; a timing with no entry shows no description.
+ */
+const timingDescriptions: Record<
+  Perspective,
+  Partial<Record<TrustedContactAccessTiming, string>>
+> = {
+  owner: {
+    immediate:
+      "They\u2019ll receive an invitation and can access your plan right away.",
+  },
+  family: {
+    immediate:
+      "They\u2019ll receive an invitation and can access this plan right away.",
+  },
+  caregiver: {
+    immediate:
+      "They\u2019ll receive an invitation and can access {name's} plan right away.",
+  },
+};
 
 const ACCESS_TIMINGS: AccessTimingOption[] = [
   {
     value: "immediate",
     label: "Immediately",
-    description:
-      "They\u2019ll receive an invitation and can access your plan right away.",
     icon: "flash-outline",
   },
   // {
@@ -41,6 +62,8 @@ export function AccessTimingSelector({
   value,
   onChange,
 }: AccessTimingSelectorProps) {
+  const descriptions = usePerspectiveText(timingDescriptions);
+
   return (
     <View style={styles.container}>
       <Text style={styles.label}>WHEN SHOULD THEY HAVE ACCESS?</Text>
@@ -77,7 +100,9 @@ export function AccessTimingSelector({
                   {isSelected && <View style={styles.radioInner} />}
                 </View>
               </View>
-              <Text style={styles.optionDescription}>{option.description}</Text>
+              <Text style={styles.optionDescription}>
+                {descriptions[option.value]}
+              </Text>
             </Pressable>
           );
         })}

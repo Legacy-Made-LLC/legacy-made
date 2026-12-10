@@ -24,8 +24,61 @@ import { generateWhatMattersMostSchema } from "../schemaGenerators";
 import {
   ReflectionChoices,
   ReflectionPrompt,
+  withCardText,
+  type CardTextOverrides,
 } from "../shared/ReflectionChoices";
 import { wishesFormStyles } from "./formStyles";
+
+/**
+ * Card wording for people other than the plan's subject. The cards are
+ * written in the first person (constants/wishes-structure.ts); these replace
+ * the parts that say "I" or "my". Keyed by card id.
+ */
+const familyCards: CardTextOverrides = {
+  comfort: { description: "Physical comfort is a top priority for them" },
+  alert: {
+    description: "They want to be present, even if it means some discomfort",
+  },
+  independent: {
+    description: "If they can't care for themselves, that changes things",
+  },
+  connected: { label: "Being with people they love" },
+  dignity: {
+    label: "Maintaining their dignity",
+    description: "How they're seen and treated matters deeply to them",
+  },
+  fighting: {
+    description: "They want every possible treatment, no matter what",
+  },
+  peaceful: { description: "When it's time, they want to go gently" },
+  noburden: {
+    description: "They don't want their care to overwhelm their family",
+  },
+};
+
+const caregiverCards: CardTextOverrides = {
+  comfort: { description: "Physical comfort is a top priority for {name}" },
+  alert: {
+    description: "{name} wants to be present, even if it means some discomfort",
+  },
+  independent: {
+    description: "If {name} can't care for themselves, that changes things",
+  },
+  connected: { label: "Being with people they love" },
+  dignity: {
+    label: "Maintaining their dignity",
+    description: "How {name} is seen and treated matters deeply to them",
+  },
+  fighting: {
+    description: "{name} wants every possible treatment, no matter what",
+  },
+  peaceful: { description: "When it's time, {name} wants to go gently" },
+  noburden: {
+    description: "{name} doesn't want their care to overwhelm the family",
+  },
+};
+
+const NO_CARD_OVERRIDES: CardTextOverrides = {};
 
 const formText = {
   owner: {
@@ -34,6 +87,7 @@ const formText = {
     notesLabel: "Anything else you'd want those closest to you to understand?",
     notesPlaceholder:
       "In your own words, what does a meaningful life look like to you?",
+    cards: NO_CARD_OVERRIDES,
   },
   family: {
     question: "Values that resonate with them:",
@@ -42,6 +96,7 @@ const formText = {
       "Anything else they wanted those closest to them to understand?",
     notesPlaceholder:
       "In their own words, what a meaningful life looks like to them.",
+    cards: familyCards,
   },
   caregiver: {
     question: "Select anything that matters to {name}:",
@@ -50,6 +105,7 @@ const formText = {
       "Anything else {name} would want those closest to them to understand?",
     notesPlaceholder:
       "In {name's} own words, what does a meaningful life look like?",
+    cards: caregiverCards,
   },
 };
 
@@ -69,6 +125,10 @@ export function WhatMattersMostForm({
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const t = usePerspectiveText(formText);
+  const choices = useMemo(
+    () => withCardText(whatMattersMostValues, t.cards),
+    [t.cards],
+  );
 
   // Extract initial values from initialData
   const initialMetadata = initialData?.metadata as
@@ -157,7 +217,7 @@ export function WhatMattersMostForm({
       <form.Field name="selectedValues">
         {(field) => (
           <ReflectionChoices
-            choices={whatMattersMostValues}
+            choices={choices}
             selected={field.state.value}
             onToggle={handleToggle}
             disabled={readOnly}

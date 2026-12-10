@@ -78,7 +78,7 @@ export const caregiverPages: Translations["pages"] = {
       },
       backupKey: {
         title: "Back Up Your Access",
-        body: "Set up a recovery method so you can restore access to your information if you lose your phone or switch devices.",
+        body: "Set up a recovery method so you can restore access to the plans in your account if you lose your phone or switch devices.",
         cta: "Set Up Recovery",
         secondaryCta: "Not now",
       },

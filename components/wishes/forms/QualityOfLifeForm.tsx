@@ -25,23 +25,62 @@ import { generateQualityOfLifeSchema } from "../schemaGenerators";
 import {
   ReflectionChoices,
   ReflectionPrompt,
+  withCardText,
+  type CardTextOverrides,
 } from "../shared/ReflectionChoices";
 import { wishesFormStyles } from "./formStyles";
+
+/**
+ * Card wording for people other than the plan's subject. Two condition
+ * cards are written in the first person (constants/wishes-structure.ts);
+ * these replace them. Keyed by card id.
+ */
+const familyCards: CardTextOverrides = {
+  noCommunicate: {
+    description: "When they can't express what they're feeling or thinking",
+  },
+  fullCare: {
+    description: "When they can no longer feed, bathe, or care for themselves",
+  },
+};
+
+const caregiverCards: CardTextOverrides = {
+  noCommunicate: {
+    description: "When {name} can't express what they're feeling or thinking",
+  },
+  fullCare: {
+    description:
+      "When {name} can no longer feed, bathe, or care for themselves",
+  },
+};
+
+const NO_CARD_OVERRIDES: CardTextOverrides = {};
 
 const formText = {
   owner: {
     question: "I would not want aggressive treatment if I were...",
     context:
       "Select any that feel true for you. Leave blank if you're not sure.",
+    cards: NO_CARD_OVERRIDES,
+    selectedCard: "This matters to me",
+    unselectedCard: "Tap if this resonates",
   },
   family: {
     question: "They would not want aggressive treatment if they were...",
     context: "These are the conditions they selected. Left blank if unsure.",
+    cards: familyCards,
+    selectedCard: "This matters to them",
+    unselectedCard: "Tap if this resonates",
   },
   caregiver: {
     question: "{name} would not want aggressive treatment if they were...",
     context:
       "Select any that feel true for {name}. If you're not sure, leave this blank and ask them.",
+    cards: caregiverCards,
+    // The cards here are conditions, so "this matters to {name}" would
+    // read wrong.
+    selectedCard: "{name} would not want aggressive treatment here",
+    unselectedCard: "Tap if this applies",
   },
 };
 
@@ -61,6 +100,10 @@ export function QualityOfLifeForm({
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const t = usePerspectiveText(formText);
+  const choices = useMemo(
+    () => withCardText(qualityOfLifeConditions, t.cards),
+    [t.cards],
+  );
 
   const initialMetadata = initialData?.metadata as
     QualityOfLifeMetadata | undefined;
@@ -148,7 +191,9 @@ export function QualityOfLifeForm({
       <form.Field name="selectedConditions">
         {(field) => (
           <ReflectionChoices
-            choices={qualityOfLifeConditions}
+            choices={choices}
+            selectedText={t.selectedCard}
+            unselectedText={t.unselectedCard}
             selected={field.state.value}
             onToggle={handleToggle}
             disabled={readOnly}

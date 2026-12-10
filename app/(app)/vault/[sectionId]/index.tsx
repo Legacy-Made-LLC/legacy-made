@@ -7,7 +7,7 @@
 
 import { TaskPicker } from '@/components/vault/TaskPicker';
 import { colors, spacing, typography } from '@/constants/theme';
-import { getSection } from '@/constants/vault';
+import { useVaultSection } from '@/constants/vault';
 import { useAllProgressQuery, usePrefetchEntriesByTaskKeys } from '@/hooks/queries';
 import { Redirect, useLocalSearchParams, useNavigation } from 'expo-router';
 import React, { useLayoutEffect, useMemo } from 'react';
@@ -18,7 +18,7 @@ export default function SectionScreen() {
   const navigation = useNavigation();
   const { data: progress = {} } = useAllProgressQuery();
 
-  const section = getSection(sectionId);
+  const section = useVaultSection(sectionId);
 
   // Prefetch entries for all tasks in this section
   const taskKeys = useMemo(

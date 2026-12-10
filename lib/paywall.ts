@@ -260,7 +260,8 @@ export function placementCopy(
 ): PaywallCopy {
   if (placement !== PLAN_LIMIT_PLACEMENT) return {};
 
-  const name = context.subjectName?.trim();
+  // "*" marks the accent in a headline, so a name can't carry one.
+  const name = context.subjectName?.replace(/\*/g, "").trim();
   const count = context.plansIncluded;
   return {
     headline: name

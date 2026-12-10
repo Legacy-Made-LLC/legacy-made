@@ -17,9 +17,22 @@ const CURLY_APOSTROPHE = "’";
 /** Used when a managed plan has no name for its subject (shouldn't happen). */
 const FALLBACK_SUBJECT_NAME = "this person";
 
-/** Uppercase the first letter, for a fallback that starts a string. */
+/** Text that ends a sentence, so the next word starts a new one. */
+const SENTENCE_END = /[.?!]["”’)]?\s+$/;
+
+/** Uppercase the first letter, for a fallback that starts a sentence. */
 function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * True when a token at this position opens a sentence.
+ *
+ * @param text the whole string
+ * @param offset index of the token in the string
+ */
+function startsSentence(text: string, offset: number): boolean {
+  return offset === 0 || SENTENCE_END.test(text.slice(0, offset));
 }
 
 /**
@@ -36,15 +49,18 @@ export function fillSubjectNameInText(
 ): string {
   const givenName = subjectName?.trim();
   if (givenName) {
+    // Replacer functions: a "$" in the name must not be read as a
+    // replacement pattern ("$&", "$'", "$$").
     return text
-      .replace(POSSESSIVE_TOKEN, `${givenName}${apostrophe}s`)
-      .replace(NAME_TOKEN, givenName);
+      .replace(POSSESSIVE_TOKEN, () => `${givenName}${apostrophe}s`)
+      .replace(NAME_TOKEN, () => givenName);
   }
 
-  // No name: "this person", capitalized where it opens the string.
+  // No name: "this person", capitalized where it opens a sentence.
   return text.replace(ANY_TOKEN, (token, offset: number) => {
-    const name =
-      offset === 0 ? capitalize(FALLBACK_SUBJECT_NAME) : FALLBACK_SUBJECT_NAME;
+    const name = startsSentence(text, offset)
+      ? capitalize(FALLBACK_SUBJECT_NAME)
+      : FALLBACK_SUBJECT_NAME;
     return token === "{name}" ? name : `${name}${apostrophe}s`;
   });
 }

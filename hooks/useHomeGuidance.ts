@@ -24,6 +24,7 @@ import {
   useTrustedContactsQuery,
 } from "@/hooks/queries";
 import { useContactGuidanceDismissed } from "@/hooks/useGuidanceDismissals";
+import { getSharedPlanSubjectName } from "@/lib/planDisplay";
 import type { Translations } from "@/locales/types";
 
 export type GuidanceType =
@@ -119,10 +120,15 @@ export function useHomeGuidance(
     const g: GuidanceStrings = translations.pages.home.guidance;
     // Shared plan: passive message, no action nudges
     if (isViewingSharedPlan) {
-      const name = sharedPlanInfo?.ownerFirstName ?? "";
+      // Name the person the plan is about, who may not be its owner. A
+      // replacer function keeps a "$" in the name from being read as a
+      // replacement pattern.
+      const name = sharedPlanInfo
+        ? getSharedPlanSubjectName(sharedPlanInfo)
+        : "";
       return {
         type: "shared_plan" as const,
-        title: g.sharedPlan.title.replace("{name}", name),
+        title: g.sharedPlan.title.replace("{name}", () => name),
         body: g.sharedPlan.body,
         tintColor: colors.surfaceSecondary,
         accentColor: colors.textSecondary,

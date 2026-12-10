@@ -11,7 +11,11 @@ import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { SkeletonList } from "@/components/ui/SkeletonCard";
 import { SortControl } from "@/components/ui/SortControl";
 import { spacing } from "@/constants/theme";
-import { getSectionByTaskKey, getTaskByKey } from "@/constants/vault";
+import {
+  useVaultSectionByTaskKey,
+  useVaultTaskByKey,
+} from "@/constants/vault";
+import { useTranslations } from "@/contexts/LocaleContext";
 import { useSortedEntries } from "@/hooks/useSortedEntries";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback } from "react";
@@ -39,8 +43,9 @@ export function FinancialList({
   onEmptySecondaryAction,
 }: EntryListProps) {
   const insets = useSafeAreaInsets();
-  const task = getTaskByKey(taskKey);
-  const section = getSectionByTaskKey(taskKey);
+  const task = useVaultTaskByKey(taskKey);
+  const section = useVaultSectionByTaskKey(taskKey);
+  const emptyState = useTranslations().common.emptyStates.financial;
 
   const getDisplayTitle = useCallback((entry: Entry) => {
     const metadata = entry.metadata as FinancialMetadata;
@@ -99,8 +104,8 @@ export function FinancialList({
       >
         {renderGuidanceCard()}
         <EmptyState
-          title="No accounts added yet"
-          description="Add your first financial account so your loved ones know where everything is."
+          title={emptyState.title}
+          description={emptyState.description}
           buttonTitle={readOnly ? undefined : "Add Account"}
           onButtonPress={readOnly ? undefined : onAddPress}
           secondaryActionLabel={emptySecondaryLabel}

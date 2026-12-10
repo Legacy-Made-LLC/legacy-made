@@ -16,10 +16,11 @@ import { RELATIONSHIP_OPTIONS } from "@/components/forms/ContactFormFields";
 import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { Select } from "@/components/ui/Select";
 import {
-  getLegacySectionByTaskKey,
-  getLegacyTaskByKey,
+  useLegacySectionByTaskKey,
+  useLegacyTaskByKey,
 } from "@/constants/legacy";
 import { colors, spacing } from "@/constants/theme";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { toast } from "@/hooks/useToast";
 import { setVideoRecordedCallback } from "@/lib/videoRecordingBridge";
 import { Ionicons } from "@expo/vector-icons";
@@ -33,12 +34,45 @@ import type { LegacyEntryFormProps, LegacyEntrySaveData } from "../registry";
 import { legacyFormStyles } from "./formStyles";
 import { RecordedVideoPreview } from "./RecordedVideoPreview";
 
-const DELIVERY_TIMING_OPTIONS = [
-  { value: "anytime", label: "Anytime after I'm gone" },
-  { value: "specific_date", label: "On a specific date" },
-  { value: "specific_event", label: "At a specific event" },
-  { value: "when_needed", label: "When they need it most" },
-];
+/** Wording that depends on whose message this is. */
+const formText = {
+  owner: {
+    relationshipLabel: "Your relationship",
+    encouragement: "You don't need to be perfect. Just be yourself.",
+    messageLabel: "Your Message",
+    descriptionPlaceholder: "e.g., 'For when you miss me'",
+    deliveryAnytime: "Anytime after I'm gone",
+  },
+  family: {
+    relationshipLabel: "Their relationship",
+    encouragement: "It doesn't need to be perfect. A real voice is enough.",
+    messageLabel: "Their Message",
+    descriptionPlaceholder: "e.g., 'For a hard day'",
+    deliveryAnytime: "Anytime after they're gone",
+  },
+  caregiver: {
+    relationshipLabel: "Their relationship to {name}",
+    encouragement:
+      "It doesn't need to be perfect. {name} can just be themselves.",
+    messageLabel: "{name's} Message",
+    descriptionPlaceholder: "e.g., 'For a hard day'",
+    deliveryAnytime: "Anytime after {name} is gone",
+  },
+};
+
+/**
+ * Delivery choices for the timing picker.
+ *
+ * @param anytimeLabel wording of the "anytime" choice for the current perspective
+ */
+function deliveryTimingOptions(anytimeLabel: string) {
+  return [
+    { value: "anytime", label: anytimeLabel },
+    { value: "specific_date", label: "On a specific date" },
+    { value: "specific_event", label: "At a specific event" },
+    { value: "when_needed", label: "When they need it most" },
+  ];
+}
 
 const MESSAGE_TO_PERSON_SCHEMA: MetadataSchema = {
   version: 1,
@@ -89,8 +123,13 @@ export function MessageToPersonForm({
   }>();
   const insets = useSafeAreaInsets();
   const isNew = !entryId;
-  const task = getLegacyTaskByKey(taskKey);
-  const section = getLegacySectionByTaskKey(taskKey);
+  const task = useLegacyTaskByKey(taskKey);
+  const section = useLegacySectionByTaskKey(taskKey);
+  const t = usePerspectiveText(formText);
+  const deliveryOptions = useMemo(
+    () => deliveryTimingOptions(t.deliveryAnytime),
+    [t.deliveryAnytime],
+  );
 
   const initialMetadata = initialData?.metadata as
     | MessageToPersonMetadata
@@ -258,7 +297,7 @@ export function MessageToPersonForm({
         {(field) => (
           <View style={legacyFormStyles.fieldContainer}>
             <Select
-              label="Your relationship"
+              label={t.relationshipLabel}
               value={field.state.value}
               onValueChange={(val) => {
                 if (readOnly) return;
@@ -390,7 +429,7 @@ export function MessageToPersonForm({
                   ) : (
                     <>
                       <Text style={legacyFormStyles.encouragingText}>
-                        {"You don't need to be perfect. Just be yourself."}
+                        {t.encouragement}
                       </Text>
                       <Pressable
                         style={({ pressed }) => [
@@ -421,7 +460,7 @@ export function MessageToPersonForm({
                   <View style={legacyFormStyles.fieldContainer}>
                     <FormTextArea
                       field={field}
-                      label="Your Message"
+                      label={t.messageLabel}
                       placeholder="Write from the heart — there's no wrong way to say it..."
                       maxLength={5000}
                       disabled={readOnly}
@@ -440,7 +479,7 @@ export function MessageToPersonForm({
             <FormInput
               field={field}
               label="Short description (optional)"
-              placeholder={"e.g., 'For when you miss me'"}
+              placeholder={t.descriptionPlaceholder}
               disabled={readOnly}
             />
           </View>
@@ -461,7 +500,7 @@ export function MessageToPersonForm({
                 }
                 onDiscreteChange?.();
               }}
-              options={DELIVERY_TIMING_OPTIONS}
+              options={deliveryOptions}
               disabled={readOnly}
               onBlur={field.handleBlur}
             />
