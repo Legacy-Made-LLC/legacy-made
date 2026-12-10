@@ -45,9 +45,6 @@ export const onboardingStyles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: colors.border,
   },
-  progressDotActive: {
-    backgroundColor: colors.primary,
-  },
   progressDotCompleted: {
     backgroundColor: colors.primary,
   },
@@ -94,6 +91,9 @@ export const onboardingStyles = StyleSheet.create({
     textAlign: "center",
     marginTop: spacing.md,
   },
+  introTrustLine: {
+    marginTop: spacing.lg,
+  },
 
   // General Screen Layout
   screenContainer: {
@@ -109,6 +109,20 @@ export const onboardingStyles = StyleSheet.create({
   },
   bottomButtonContainer: {
     paddingTop: spacing.lg,
+  },
+  // The same layout inside a ScrollView (as its contentContainerStyle), for
+  // screens whose text can outgrow a small phone or a large text size.
+  // Fills the screen when the content fits and scrolls when it doesn't.
+  screenScrollContent: {
+    flexGrow: 1,
+    justifyContent: "space-between",
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xl,
+  },
+  centerContentGrow: {
+    flexGrow: 1,
+    justifyContent: "center",
   },
 
   // Typography
@@ -135,6 +149,15 @@ export const onboardingStyles = StyleSheet.create({
     lineHeight: typography.sizes.body * typography.lineHeights.relaxed,
   },
 
+  // One short encouraging line under a heading or above a button
+  encouragementText: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.bodySmall,
+    color: colors.textSecondary,
+    textAlign: "center",
+    lineHeight: typography.sizes.bodySmall * typography.lineHeights.normal,
+  },
+
   // Buttons
   primaryButton: {
     backgroundColor: colors.primary,
@@ -158,6 +181,26 @@ export const onboardingStyles = StyleSheet.create({
   },
   primaryButtonTextDisabled: {
     color: colors.textTertiary,
+  },
+  // Secondary button: one of two answers of equal weight
+  secondaryButton: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    height: 52,
+    borderRadius: 26,
+    justifyContent: "center",
+    alignItems: "center",
+    width: "100%",
+  },
+  secondaryButtonPressed: {
+    backgroundColor: colors.surfaceSecondary,
+    transform: [{ scale: 0.98 }],
+  },
+  secondaryButtonText: {
+    fontFamily: typography.fontFamily.semibold,
+    fontSize: typography.sizes.body,
+    color: colors.primary,
   },
 
   // Form
@@ -442,13 +485,6 @@ export const onboardingStyles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
 });
-
-// Intro messages for the animated intro screen
-export const INTRO_MESSAGES = [
-  "If something happened to you, would the people you love know what to do next?",
-  "Most of us mean to get organized, but life gets busy.",
-  "Legacy Made helps you put the important pieces in one calm place.",
-];
 
 // Animation timing constants
 export const INTRO_ANIMATION = {

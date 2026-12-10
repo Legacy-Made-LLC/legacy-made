@@ -42,6 +42,7 @@ export function DevMenu() {
     hasCompletedInitialOnboarding,
     setHasCompletedInitialOnboarding,
     resetOnboardingState,
+    clearPendingPlanIntent,
   } = useOnboardingContext();
   const queryClient = useQueryClient();
   const isFetching = useIsFetching();
@@ -79,6 +80,7 @@ export function DevMenu() {
   const handleRestartOnboarding = () => {
     setHasCompletedInitialOnboarding(false);
     resetOnboardingState();
+    clearPendingPlanIntent();
     setIsOpen(false);
     router.replace("/(onboarding)");
   };

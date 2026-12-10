@@ -4,18 +4,21 @@ import { useRouter } from "expo-router";
 import { Image, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import type { OnboardingProgress } from "./onboardingPath";
 import { onboardingStyles as styles } from "./onboardingStyles";
 
 interface OnboardingHeaderProps {
   showBackButton?: boolean;
-  currentStep?: number;
-  totalSteps?: number;
+  /**
+   * Progress dots for this screen (see useOnboardingProgress). Leave out for
+   * a screen without dots, such as the intro.
+   */
+  progress?: OnboardingProgress;
 }
 
 export function OnboardingHeader({
   showBackButton = false,
-  currentStep,
-  totalSteps = 7,
+  progress,
 }: OnboardingHeaderProps) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -52,15 +55,24 @@ export function OnboardingHeader({
         />
         <View style={styles.headerRight} />
       </View>
-      {currentStep !== undefined && (
-        <View style={styles.progressContainer}>
-          {Array.from({ length: totalSteps }, (_, index) => (
+      {progress !== undefined && (
+        <View
+          style={styles.progressContainer}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={`Step ${progress.currentStep} of ${progress.totalSteps}`}
+          accessibilityValue={{
+            min: 0,
+            max: progress.totalSteps,
+            now: progress.currentStep,
+          }}
+        >
+          {Array.from({ length: progress.totalSteps }, (_, index) => (
             <View
               key={index}
               style={[
                 styles.progressDot,
-                index < currentStep && styles.progressDotCompleted,
-                index === currentStep - 1 && styles.progressDotActive,
+                index < progress.currentStep && styles.progressDotCompleted,
               ]}
             />
           ))}

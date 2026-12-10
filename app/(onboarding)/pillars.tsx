@@ -1,5 +1,7 @@
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
+import { PLANS_PILLAR_COPY } from "@/components/onboarding/onboardingCopy";
 import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
+import { useOnboardingProgress } from "@/components/onboarding/useOnboardingPath";
 import { colors, spacing, typography } from "@/constants/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -30,8 +32,7 @@ const PILLARS = [
     tint: colors.featureLegacyTint,
   },
   {
-    title: "Family",
-    description: "Share access with loved ones",
+    ...PLANS_PILLAR_COPY,
     icon: "people-outline" as const,
     color: colors.featureFamily,
     tint: colors.featureFamilyTint,
@@ -41,6 +42,7 @@ const PILLARS = [
 export default function PillarsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const progress = useOnboardingProgress("pillars");
 
   const handleContinue = () => {
     router.push("/(onboarding)/security");
@@ -48,7 +50,7 @@ export default function PillarsScreen() {
 
   return (
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
-      <OnboardingHeader showBackButton currentStep={1} />
+      <OnboardingHeader showBackButton progress={progress} />
 
       <View style={styles.screenContainer}>
         <View style={styles.centerContent}>

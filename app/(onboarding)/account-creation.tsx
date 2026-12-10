@@ -2,19 +2,27 @@ import { AppleSignInButton } from "@/components/auth/AppleSignInButton";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 import { FormInput, signUpSchema } from "@/components/forms";
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
+import { getAccountCreationCopy } from "@/components/onboarding/onboardingCopy";
+import { buildPlanIntent } from "@/components/onboarding/onboardingPath";
 import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
+import { TrustLine } from "@/components/onboarding/TrustLine";
+import {
+  useOnboardingAudience,
+  useOnboardingProgress,
+} from "@/components/onboarding/useOnboardingPath";
 import { EXTERNAL_LINKS } from "@/constants/links";
-import { colors } from "@/constants/theme";
+import { colors, spacing } from "@/constants/theme";
 import { useOnboardingContext } from "@/data/OnboardingContext";
 import { logger } from "@/lib/logger";
 import { useSignUp } from "@clerk/expo";
 import { revalidateLogic, useForm } from "@tanstack/react-form";
-import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
   Pressable,
+  StyleSheet,
   Text,
   View,
 } from "react-native";
@@ -32,7 +40,34 @@ export default function AccountCreationScreen() {
     setLastName,
     userEmail,
     setUserEmail,
+    planningFor,
+    subjectFirstName,
+    subjectRelationship,
+    setPendingPlanIntent,
+    clearPendingPlanIntent,
   } = useOnboardingContext();
+  const progress = useOnboardingProgress("account-creation");
+  const copy = getAccountCreationCopy(useOnboardingAudience());
+
+  // Hand the "What brought you here?" answer to the code that runs after
+  // sign-in. It is set while this screen is showing, so it is in place
+  // whichever way the account gets created (email code, Apple or Google),
+  // and again when the user comes back here from the sign-in screen.
+  useFocusEffect(
+    useCallback(() => {
+      const planIntent = buildPlanIntent({
+        planningFor,
+        subjectFirstName,
+        subjectRelationship,
+      });
+      if (planIntent) setPendingPlanIntent(planIntent);
+    }, [
+      planningFor,
+      subjectFirstName,
+      subjectRelationship,
+      setPendingPlanIntent,
+    ]),
+  );
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
@@ -66,12 +101,13 @@ export default function AccountCreationScreen() {
         });
 
         if (createError) {
-          setError(createError.message || "An error occurred. Please try again.");
+          setError(
+            createError.message || "An error occurred. Please try again.",
+          );
           return;
         }
 
-        const { error: sendError } =
-          await signUp.verifications.sendEmailCode();
+        const { error: sendError } = await signUp.verifications.sendEmailCode();
 
         if (sendError) {
           setError(sendError.message || "Could not send verification code.");
@@ -88,13 +124,16 @@ export default function AccountCreationScreen() {
     },
   });
 
+  // Someone with an account signs in to what they already have: no plan is
+  // asked for on their behalf.
   const handleSignIn = () => {
+    clearPendingPlanIntent();
     router.push("/(auth)/sign-in");
   };
 
   return (
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
-      <OnboardingHeader showBackButton currentStep={6} />
+      <OnboardingHeader showBackButton progress={progress} />
 
       <KeyboardAwareScrollView
         style={styles.formScrollView}
@@ -103,11 +142,11 @@ export default function AccountCreationScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.formTitle}>Tell us about you</Text>
-        <Text style={styles.formSubtitle}>
-          This helps us personalize your experience and keep your information
-          secure.
+        <Text style={[styles.encouragementText, localStyles.encouragement]}>
+          {copy.encouragement}
         </Text>
+        <Text style={styles.formTitle}>{copy.title}</Text>
+        <Text style={styles.formSubtitle}>{copy.subtitle}</Text>
 
         {error ? (
           <View style={styles.errorContainer}>
@@ -174,6 +213,8 @@ export default function AccountCreationScreen() {
             />
           )}
         </form.Field>
+
+        <TrustLine text={copy.trustLine} style={localStyles.trustLine} />
 
         <View style={styles.formButtonContainer}>
           <Text style={styles.verificationExplanation}>
@@ -249,3 +290,12 @@ export default function AccountCreationScreen() {
     </View>
   );
 }
+
+const localStyles = StyleSheet.create({
+  encouragement: {
+    marginBottom: spacing.sm,
+  },
+  trustLine: {
+    marginBottom: spacing.md,
+  },
+});

@@ -1,4 +1,6 @@
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
+import { getContactRole } from "@/components/onboarding/onboardingPath";
+import { useOnboardingProgress } from "@/components/onboarding/useOnboardingPath";
 import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
 import { colors } from "@/constants/theme";
 import { useOnboardingContext } from "@/data/OnboardingContext";
@@ -31,10 +33,17 @@ export default function VerifyOtpScreen() {
     contactPhone,
     contactRelationship,
     contactEmail,
+    planningFor,
+    leadChoice,
     setPendingContact,
     setHasCompletedInitialOnboarding,
     resetOnboardingState,
   } = useOnboardingContext();
+
+  // The dots keep their first value: the path choice is cleared just before
+  // leaving this screen, and they shouldn't jump while it is still showing.
+  const currentProgress = useOnboardingProgress("verify-otp");
+  const [progress] = useState(currentProgress);
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
@@ -46,10 +55,11 @@ export default function VerifyOtpScreen() {
     setError("");
 
     try {
-      const { error: verifyError } =
-        await signUp.verifications.verifyEmailCode({
+      const { error: verifyError } = await signUp.verifications.verifyEmailCode(
+        {
           code: otpCode,
-        });
+        },
+      );
 
       if (verifyError) {
         setError(verifyError.message || "Invalid code. Please try again.");
@@ -57,9 +67,15 @@ export default function VerifyOtpScreen() {
       }
 
       if (signUp.status === "complete") {
-        // Save the pending contact for later (only if user entered contact info)
-        if (contactFirstName.trim() && contactLastName.trim()) {
+        // Save the pending contact for later (only if user entered contact
+        // info). An invited person has no plan to put a contact in.
+        if (
+          planningFor !== "invited" &&
+          contactFirstName.trim() &&
+          contactLastName.trim()
+        ) {
           setPendingContact({
+            role: getContactRole(planningFor, leadChoice),
             firstName: contactFirstName.trim(),
             lastName: contactLastName.trim(),
             relationship: contactRelationship.trim(),
@@ -107,7 +123,7 @@ export default function VerifyOtpScreen() {
 
   return (
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
-      <OnboardingHeader showBackButton currentStep={6} />
+      <OnboardingHeader showBackButton progress={progress} />
 
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : "height"}

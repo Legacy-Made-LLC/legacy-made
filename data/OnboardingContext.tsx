@@ -1,5 +1,12 @@
-import React, { createContext, ReactNode, useContext, useState } from "react";
+import React, {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useState,
+} from "react";
 
+import type { PlanRelationship } from "@/api/types";
 import { useGlobalStorageValue, useKeyValue } from "@/contexts/KeyValueContext";
 import { logger } from "@/lib/logger";
 
@@ -11,7 +18,34 @@ export interface PendingContact {
   relationship: string;
   phone?: string;
   email?: string;
+  /**
+   * "backup" when a caregiver said they take the lead themselves and named
+   * the person who steps in if they can't. Left out for the lead contact.
+   */
+  role?: "lead" | "backup";
 }
+
+/**
+ * The answer to "What brought you here?", kept until the user has signed in.
+ * - "self": the user wants their own plan.
+ * - "other": the user is helping someone; `forName` is that person's first
+ *   name.
+ * - "invited": the user came to accept an invitation and wants no plan.
+ */
+export type PlanIntent =
+  | { planningFor: "self" }
+  | {
+      planningFor: "other";
+      forName: string;
+      forRelationship: PlanRelationship;
+    }
+  | { planningFor: "invited" };
+
+/** Which way through onboarding the user chose on "What brought you here?". */
+export type PlanningFor = PlanIntent["planningFor"];
+
+/** A caregiver's answer to "Who takes the lead?". */
+export type LeadChoice = "me" | "someone_else";
 
 interface OnboardingContextType {
   // Onboarding completion state
@@ -23,6 +57,25 @@ interface OnboardingContextType {
   pendingContact: PendingContact | null;
   setPendingContact: (contact: PendingContact | null) => void;
   clearPendingContact: () => void;
+
+  // Who the first plan is for, for the code that runs after authentication.
+  // Set while the account creation screen is showing; null for someone who
+  // signs in to an existing account.
+  pendingPlanIntent: PlanIntent | null;
+  setPendingPlanIntent: (intent: PlanIntent | null) => void;
+  clearPendingPlanIntent: () => void;
+
+  // "What brought you here?" and "About them" state
+  planningFor: PlanningFor | null;
+  setPlanningFor: (value: PlanningFor | null) => void;
+  subjectFirstName: string;
+  setSubjectFirstName: (value: string) => void;
+  subjectRelationship: PlanRelationship | "";
+  setSubjectRelationship: (value: PlanRelationship | "") => void;
+
+  // A caregiver's answer to "Who takes the lead?"
+  leadChoice: LeadChoice | null;
+  setLeadChoice: (value: LeadChoice | null) => void;
 
   // Contact form state
   contactFirstName: string;
@@ -64,6 +117,9 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   const [pendingContact, setPendingContact] = useState<PendingContact | null>(
     null,
   );
+  const [pendingPlanIntent, setPendingPlanIntent] = useState<PlanIntent | null>(
+    null,
+  );
   const { globalStorage } = useKeyValue();
 
   // Read from globalStorage — this is a device-level flag, not per-user.
@@ -72,7 +128,9 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   // after auth completes, pointing to a different storage instance.
   const hasCompletedInitialOnboarding = useGlobalStorageValue({
     key: ONBOARDING_COMPLETE_KEY,
-    get: (s) => s.getBoolean(ONBOARDING_COMPLETE_KEY) || s.getString(ONBOARDING_COMPLETE_KEY) === "true",
+    get: (s) =>
+      s.getBoolean(ONBOARDING_COMPLETE_KEY) ||
+      s.getString(ONBOARDING_COMPLETE_KEY) === "true",
   });
 
   const setHasCompletedInitialOnboarding = (value: boolean) => {
@@ -82,6 +140,14 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
       logger.error("Failed to save onboarding state", error);
     }
   };
+
+  // "What brought you here?" and "About them" state
+  const [planningFor, setPlanningFor] = useState<PlanningFor | null>(null);
+  const [subjectFirstName, setSubjectFirstName] = useState("");
+  const [subjectRelationship, setSubjectRelationship] = useState<
+    PlanRelationship | ""
+  >("");
+  const [leadChoice, setLeadChoice] = useState<LeadChoice | null>(null);
 
   // Contact form state
   const [contactFirstName, setContactFirstName] = useState("");
@@ -102,7 +168,17 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
     setPendingContact(null);
   };
 
+  const clearPendingPlanIntent = useCallback(() => {
+    setPendingPlanIntent(null);
+  }, []);
+
+  // Clears what the screens hold. The pending contact and pending plan intent
+  // are left alone: they are read after authentication.
   const resetOnboardingState = () => {
+    setPlanningFor(null);
+    setSubjectFirstName("");
+    setSubjectRelationship("");
+    setLeadChoice(null);
     setContactFirstName("");
     setContactLastName("");
     setContactPhone("");
@@ -123,6 +199,17 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         pendingContact,
         setPendingContact,
         clearPendingContact,
+        pendingPlanIntent,
+        setPendingPlanIntent,
+        clearPendingPlanIntent,
+        planningFor,
+        setPlanningFor,
+        subjectFirstName,
+        setSubjectFirstName,
+        subjectRelationship,
+        setSubjectRelationship,
+        leadChoice,
+        setLeadChoice,
         contactFirstName,
         setContactFirstName,
         contactLastName,

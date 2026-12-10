@@ -1,24 +1,41 @@
-import { Select } from '@/components/ui/Select';
-import { RELATIONSHIP_OPTIONS } from '@/components/forms/ContactFormFields';
-import { OnboardingHeader } from '@/components/onboarding/OnboardingHeader';
-import { onboardingStyles as styles } from '@/components/onboarding/onboardingStyles';
-import { colors, spacing, typography } from '@/constants/theme';
-import { useOnboardingContext } from '@/data/OnboardingContext';
-import { FormInput } from '@/components/forms/FormInput';
-import { getErrorMessage } from '@/components/forms/form-utils';
-import { onboardingContactSchema } from '@/components/forms';
-import { Ionicons } from '@expo/vector-icons';
-import { revalidateLogic, useForm, useStore } from '@tanstack/react-form';
-import { useRouter } from 'expo-router';
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Select } from "@/components/ui/Select";
+import { RELATIONSHIP_OPTIONS } from "@/components/forms/ContactFormFields";
+import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
+import { getContactFormCopy } from "@/components/onboarding/onboardingCopy";
+import { getContactRole } from "@/components/onboarding/onboardingPath";
+import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
+import { TrustLine } from "@/components/onboarding/TrustLine";
+import {
+  useOnboardingAudience,
+  useOnboardingProgress,
+} from "@/components/onboarding/useOnboardingPath";
+import { colors, spacing, typography } from "@/constants/theme";
+import { useOnboardingContext } from "@/data/OnboardingContext";
+import { FormInput } from "@/components/forms/FormInput";
+import { getErrorMessage } from "@/components/forms/form-utils";
+import { onboardingContactSchema } from "@/components/forms";
+import { Ionicons } from "@expo/vector-icons";
+import { revalidateLogic, useForm, useStore } from "@tanstack/react-form";
+import { useRouter } from "expo-router";
+import React from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+/**
+ * Screen 7, the first contact: a name and relationship.
+ * - Usually the person who takes the lead.
+ * - For a caregiver who said "That's me": the backup who steps in if the
+ *   caregiver can't.
+ */
 export default function ContactFormScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const progress = useOnboardingProgress("contact-form");
+  const audience = useOnboardingAudience();
   const {
+    planningFor,
+    leadChoice,
     contactFirstName,
     setContactFirstName,
     contactLastName,
@@ -26,6 +43,10 @@ export default function ContactFormScreen() {
     contactRelationship,
     setContactRelationship,
   } = useOnboardingContext();
+  const copy = getContactFormCopy(
+    audience,
+    getContactRole(planningFor, leadChoice),
+  );
 
   const form = useForm({
     defaultValues: {
@@ -41,7 +62,7 @@ export default function ContactFormScreen() {
       setContactFirstName(value.firstName);
       setContactLastName(value.lastName);
       setContactRelationship(value.relationship);
-      router.push('/(onboarding)/success');
+      router.push("/(onboarding)/success");
     },
   });
 
@@ -49,18 +70,29 @@ export default function ContactFormScreen() {
   const formValues = useStore(form.store, (state) => state.values);
 
   React.useEffect(() => {
-    if (formValues.firstName !== contactFirstName) setContactFirstName(formValues.firstName);
-    if (formValues.lastName !== contactLastName) setContactLastName(formValues.lastName);
-    if (formValues.relationship !== contactRelationship) setContactRelationship(formValues.relationship);
-  }, [formValues, contactFirstName, contactLastName, contactRelationship, setContactFirstName, setContactLastName, setContactRelationship]);
+    if (formValues.firstName !== contactFirstName)
+      setContactFirstName(formValues.firstName);
+    if (formValues.lastName !== contactLastName)
+      setContactLastName(formValues.lastName);
+    if (formValues.relationship !== contactRelationship)
+      setContactRelationship(formValues.relationship);
+  }, [
+    formValues,
+    contactFirstName,
+    contactLastName,
+    contactRelationship,
+    setContactFirstName,
+    setContactLastName,
+    setContactRelationship,
+  ]);
 
   const handleSkip = () => {
-    router.push('/(onboarding)/account-creation');
+    router.push("/(onboarding)/account-creation");
   };
 
   return (
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
-      <OnboardingHeader showBackButton currentStep={4} />
+      <OnboardingHeader showBackButton progress={progress} />
 
       <KeyboardAwareScrollView
         style={styles.formScrollView}
@@ -72,20 +104,15 @@ export default function ContactFormScreen() {
         <View style={styles.iconContainer}>
           <Ionicons name="call-outline" size={26} color={colors.primary} />
         </View>
-        <Text style={styles.formTitle}>Who should be called first?</Text>
-        <Text style={styles.formSubtitle}>
-          The primary point of contact. Someone you trust to help coordinate and
-          guide others when it matters most.
-        </Text>
-        <Text style={localStyles.laterHint}>
-          You can add their contact details later.
-        </Text>
+        <Text style={styles.formTitle}>{copy.title}</Text>
+        <Text style={styles.formSubtitle}>{copy.subtitle}</Text>
+        <Text style={localStyles.laterHint}>{copy.laterHint}</Text>
 
         {/* First Name & Last Name */}
         <View style={localStyles.nameRow}>
           <View style={localStyles.nameField}>
             <form.Field name="firstName">
-              {(field: Parameters<typeof FormInput>[0]['field']) => (
+              {(field: Parameters<typeof FormInput>[0]["field"]) => (
                 <FormInput
                   field={field}
                   label="First name"
@@ -100,7 +127,7 @@ export default function ContactFormScreen() {
 
           <View style={localStyles.nameField}>
             <form.Field name="lastName">
-              {(field: Parameters<typeof FormInput>[0]['field']) => (
+              {(field: Parameters<typeof FormInput>[0]["field"]) => (
                 <FormInput
                   field={field}
                   label="Last name"
@@ -116,16 +143,22 @@ export default function ContactFormScreen() {
 
         {/* Relationship */}
         <form.Field name="relationship">
-          {(field: Parameters<typeof FormInput>[0]['field']) => {
-            const hasError = field.state.meta.isTouched && field.state.meta.errors.length > 0;
-            const errorMsg = hasError ? getErrorMessage(field.state.meta.errors[0]) : null;
+          {(field: Parameters<typeof FormInput>[0]["field"]) => {
+            const hasError =
+              field.state.meta.isTouched && field.state.meta.errors.length > 0;
+            const errorMsg = hasError
+              ? getErrorMessage(field.state.meta.errors[0])
+              : null;
             return (
               <Select
-                label="Relationship"
+                label={copy.relationshipLabel}
                 value={field.state.value}
                 onValueChange={field.handleChange}
                 onBlur={field.handleBlur}
-                options={RELATIONSHIP_OPTIONS.map((opt) => ({ value: opt, label: opt }))}
+                options={RELATIONSHIP_OPTIONS.map((opt) => ({
+                  value: opt,
+                  label: opt,
+                }))}
                 placeholder="Select..."
                 errorMessage={errorMsg}
               />
@@ -133,12 +166,15 @@ export default function ContactFormScreen() {
           }}
         </form.Field>
 
-        <Text style={localStyles.helperText}>
-          This person should be someone who&apos;s organized and easy to reach.
-        </Text>
+        {copy.helper !== null && (
+          <Text style={localStyles.helperText}>{copy.helper}</Text>
+        )}
+        <TrustLine text={copy.trustLine} style={localStyles.trustLine} />
 
         <View style={styles.formButtonContainer}>
-          <form.Subscribe selector={(state) => [state.canSubmit, state.isSubmitting]}>
+          <form.Subscribe
+            selector={(state) => [state.canSubmit, state.isSubmitting]}
+          >
             {([canSubmit, isSubmitting]) => (
               <Pressable
                 style={({ pressed }) => [
@@ -155,13 +191,13 @@ export default function ContactFormScreen() {
                     !canSubmit && styles.primaryButtonTextDisabled,
                   ]}
                 >
-                  Continue
+                  {copy.button}
                 </Text>
               </Pressable>
             )}
           </form.Subscribe>
           <Pressable onPress={handleSkip} hitSlop={12}>
-            <Text style={styles.skipText}>I&apos;ll do this later</Text>
+            <Text style={styles.skipText}>{copy.skip}</Text>
           </Pressable>
         </View>
       </KeyboardAwareScrollView>
@@ -171,7 +207,7 @@ export default function ContactFormScreen() {
 
 const localStyles = StyleSheet.create({
   nameRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: spacing.md,
     marginBottom: spacing.md,
   },
@@ -185,13 +221,18 @@ const localStyles = StyleSheet.create({
     fontFamily: typography.fontFamily.regular,
     fontSize: typography.sizes.bodySmall,
     color: colors.textTertiary,
-    textAlign: 'center',
+    textAlign: "center",
     marginBottom: spacing.xl,
   },
   helperText: {
     fontFamily: typography.fontFamily.regular,
     fontSize: typography.sizes.bodySmall,
-    color: colors.textTertiary,
+    color: colors.textSecondary,
+    textAlign: "center",
     marginTop: spacing.sm,
+  },
+  trustLine: {
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
   },
 });
