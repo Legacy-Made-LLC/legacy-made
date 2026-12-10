@@ -41,7 +41,7 @@ export default function DevicesScreen() {
     refetch,
   } = useQuery({
     queryKey: queryKeys.crypto.deviceKeys(userId!),
-    queryFn: () => keys.getMyKeys(true),
+    queryFn: () => keys.getMyKeys(),
     enabled: !!userId,
   });
 

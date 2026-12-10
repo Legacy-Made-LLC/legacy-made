@@ -16,6 +16,7 @@ import { useApi } from "@/api";
 import { usePlan } from "@/data/PlanProvider";
 import {
   useBackupStatusQuery,
+  useDeviceCopySyncMutation,
   useEscrowRecoveryMutation,
   useHasEncryptionKeysQuery,
   useKeySyncMutation,
@@ -37,6 +38,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   type ReactNode,
 } from "react";
 import { AppState, type AppStateStatus } from "react-native";
@@ -199,6 +201,7 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
   const keySyncMutation = useKeySyncMutation();
   const keySyncMutate = keySyncMutation.mutate;
   const isKeySyncPending = keySyncMutation.isPending;
+  const deviceCopySyncMutate = useDeviceCopySyncMutation().mutate;
   const escrowRecoveryMutation = useEscrowRecoveryMutation();
   const escrowRecoveryMutateAsync = escrowRecoveryMutation.mutateAsync;
 
@@ -326,6 +329,51 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
     isKeySyncPending,
     keySyncMutate,
     isRetrySetupPending,
+  ]);
+
+  // ── Device copy sync (the server holds a copy for each device) ──────
+  //
+  // Once per plan and session: if the server lists this device's key as
+  // active but lacks a device copy of the plan's DEK, upload it. Older app
+  // versions removed those copies when they saved a recovery document.
+
+  const deviceCopySyncedPlans = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (
+      !isReady ||
+      !dekCryptoKey ||
+      !activeOwnedPlanId ||
+      !userId ||
+      keyVersionQuery.data == null ||
+      !serverKeysQuery.data
+    ) {
+      return;
+    }
+    const localVersion = keyVersionQuery.data;
+    const serverListsKeyAsActive = serverKeysQuery.data.some(
+      (key) => key.keyVersion === localVersion && key.isActive,
+    );
+    if (!serverListsKeyAsActive) return;
+
+    const syncKey = `${userId}:${activeOwnedPlanId}`;
+    if (deviceCopySyncedPlans.current.has(syncKey)) return;
+    deviceCopySyncedPlans.current.add(syncKey);
+
+    const synced = deviceCopySyncedPlans.current;
+    deviceCopySyncMutate(
+      { dek: dekCryptoKey, planId: activeOwnedPlanId, userId },
+      // Try again the next time the plan is opened.
+      { onError: () => synced.delete(syncKey) },
+    );
+  }, [
+    isReady,
+    dekCryptoKey,
+    activeOwnedPlanId,
+    userId,
+    keyVersionQuery.data,
+    serverKeysQuery.data,
+    deviceCopySyncMutate,
   ]);
 
   // ── Background security: clear DEK from memory ──────────────────────

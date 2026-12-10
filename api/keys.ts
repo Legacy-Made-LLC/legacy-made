@@ -219,8 +219,7 @@ export interface PublicKeyByEmailNotFoundResponse {
 
 /** Union result for email-based public key lookup */
 export type PublicKeyByEmailResult =
-  | PublicKeyByEmailResponse
-  | PublicKeyByEmailNotFoundResponse;
+  PublicKeyByEmailResponse | PublicKeyByEmailNotFoundResponse;
 
 // ============================================================================
 // Service
@@ -245,12 +244,11 @@ export function createKeysService(client: ApiClient) {
     // --- Keys ---
 
     /**
-     * Get all key records for the current user (multiple devices/recovery).
-     * @param includeInactive - If true, include deactivated keys (for device management UI)
+     * Get every key record of the current user (devices and recovery),
+     * deactivated ones included. Check `isActive` before using a key.
      */
-    getMyKeys: async (includeInactive?: boolean): Promise<UserKeyRecord[]> => {
-      const query = includeInactive ? "?includeInactive=true" : "";
-      return client.get<UserKeyRecord[]>(`/encryption/keys/me${query}`);
+    getMyKeys: async (): Promise<UserKeyRecord[]> => {
+      return client.get<UserKeyRecord[]>("/encryption/keys/me");
     },
 
     /**
@@ -433,7 +431,9 @@ export function createKeysService(client: ApiClient) {
      * Revoke KMS escrow for a plan. Server deletes the escrowed DEK.
      */
     revokeEscrow: async (planId: string): Promise<void> => {
-      await client.delete<void>(`/encryption/escrow?planId=${encodeURIComponent(planId)}`);
+      await client.delete<void>(
+        `/encryption/escrow?planId=${encodeURIComponent(planId)}`,
+      );
     },
 
     /**

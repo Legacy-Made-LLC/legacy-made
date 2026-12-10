@@ -24,9 +24,11 @@ import {
 } from "@/lib/crypto/keys";
 import {
   adoptRecoveredPlanDEK,
+  PlanKeyHeldElsewhereError,
   prepareDeviceKeyForRecovery,
   resolveOwnedPlanDEK,
   setUpPlanEncryption,
+  uploadMissingDeviceCopies,
 } from "@/lib/crypto/planKeys";
 import type {
   KeyBackupMethodStatus,
@@ -260,6 +262,25 @@ function invalidateKeyQueries(
 }
 
 /**
+ * After setup found that another device holds the plan's DEK: this device's
+ * own DEK for the plan is gone, so show the plan as one that needs recovery.
+ *
+ * The cached DEK is cleared at once (not just invalidated), so nothing can
+ * use it, or try to upload it again, while the queries refetch.
+ */
+function showPlanAsNeedingRecovery(
+  queryClient: ReturnType<typeof useQueryClient>,
+  userId: string,
+  planId: string,
+) {
+  queryClient.setQueryData(queryKeys.crypto.planDek(userId, planId), null);
+  queryClient.invalidateQueries({
+    queryKey: queryKeys.crypto.e2eeStatus(planId),
+  });
+  invalidateKeyQueries(queryClient, userId);
+}
+
+/**
  * Mutation: re-register a locally-stored key with the server.
  * Used when keys exist locally and work for encrypt/decrypt, but the
  * server has no matching key record (e.g., network failure during initial
@@ -287,6 +308,45 @@ export function useKeySyncMutation() {
     },
     onSuccess: (_data, { userId }) => {
       invalidateKeyQueries(queryClient, userId);
+    },
+    onError: (error, { userId, planId }) => {
+      logger.error("E2EE: Key sync failed", error);
+      if (error instanceof PlanKeyHeldElsewhereError) {
+        showPlanAsNeedingRecovery(queryClient, userId, planId);
+      }
+    },
+  });
+}
+
+/**
+ * Mutation: upload the device copies of a plan's DEK that the server lacks
+ * (see uploadMissingDeviceCopies).
+ */
+export function useDeviceCopySyncMutation() {
+  const { keys } = useApi();
+
+  return useMutation({
+    mutationFn: async ({
+      dek,
+      planId,
+      userId,
+    }: {
+      dek: CryptoKey;
+      planId: string;
+      userId: string;
+    }) => {
+      const uploaded = await uploadMissingDeviceCopies({
+        userId,
+        planId,
+        dek,
+        keys,
+      });
+      if (uploaded > 0) {
+        logger.info(`E2EE: Uploaded ${uploaded} missing device key copies`);
+      }
+    },
+    onError: (error) => {
+      logger.error("E2EE: Couldn't upload missing device key copies", error);
     },
   });
 }
@@ -316,6 +376,12 @@ export function useSetupKeysMutation() {
         await setUpPlanEncryption({ userId, planId, keys });
         logger.info("E2EE: Setup complete");
       } catch (uploadError) {
+        if (uploadError instanceof PlanKeyHeldElsewhereError) {
+          // Another device set the plan up first. This device made no key;
+          // onSuccess refetches, and the plan shows as needing recovery.
+          logger.info("E2EE: Another device holds this plan's key");
+          return;
+        }
         // Setup failed — the DEK is still usable locally.
         // retrySetupMutation will catch this on next cycle via keyVersion === null.
         logger.error("E2EE: Failed to complete setup", uploadError);
@@ -352,7 +418,12 @@ export function useRetrySetupMutation() {
       await setUpPlanEncryption({ userId, planId, keys, existingDEK: dek });
       logger.info("E2EE: Setup retry succeeded");
     },
-    onSuccess: (_data, { userId }) => {
+    onSuccess: (_data, { userId, planId }) => {
+      // Setup may have replaced this device's DEK with the copy the server
+      // already held for it, so the plan's DEK is read again too.
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.crypto.planDek(userId, planId),
+      });
       queryClient.invalidateQueries({
         queryKey: queryKeys.crypto.keyVersion(userId),
       });
@@ -360,6 +431,12 @@ export function useRetrySetupMutation() {
         queryKey: queryKeys.crypto.deviceKeys(userId),
       });
       queryClient.invalidateQueries({ queryKey: queryKeys.plan.owned() });
+    },
+    onError: (error, { userId, planId }) => {
+      logger.error("E2EE: Setup retry failed", error);
+      if (error instanceof PlanKeyHeldElsewhereError) {
+        showPlanAsNeedingRecovery(queryClient, userId, planId);
+      }
     },
   });
 }

@@ -6,16 +6,18 @@
  * caches it in SecureStore under the plan's id.
  *
  * App versions before multi-plan stored a single DEK per account. That copy
- * is only ever adopted for the account's oldest plan, and only on a device
- * the server has no usable key record for (see resolveOwnedPlanDEK step 3).
+ * is only ever adopted for the account's oldest plan, and only when the
+ * server has nothing better for this device (see resolveOwnedPlanDEK step 3).
  */
 
+import { ApiClientError } from "@/api/errors";
 import type { DekRecord, KeysService, UserKeyRecord } from "@/api/keys";
 import type { PlanDekCopy } from "@/api/types";
 import { logger } from "@/lib/logger";
 
 import { getDeviceLabel } from "./deviceLabel";
 import {
+  deletePlanDEK,
   exportPublicKey,
   generateDEK,
   generateKeyPair,
@@ -64,6 +66,33 @@ function findDeviceCopy(
 }
 
 /**
+ * The plan already has a DEK, and this device doesn't hold it. The device
+ * needs recovery or linking; it must not make a key of its own.
+ */
+export class PlanKeyHeldElsewhereError extends Error {
+  constructor() {
+    super("This plan's key is held by another device");
+    this.name = "PlanKeyHeldElsewhereError";
+  }
+}
+
+/**
+ * The server has deactivated this device's key (the device was removed or
+ * reported lost). The device must not register a new key by itself.
+ */
+export class DeviceKeyRevokedError extends Error {
+  constructor() {
+    super("This device's key has been deactivated");
+    this.name = "DeviceKeyRevokedError";
+  }
+}
+
+/** True for an active device key record. */
+function isActiveDeviceKey(key: UserKeyRecord): boolean {
+  return key.isActive && key.keyType === "device";
+}
+
+/**
  * Get the DEK of a plan the current user owns, for use on this device.
  *
  * @returns the DEK, or null when this device can't unlock the plan yet (it
@@ -86,9 +115,10 @@ export async function resolveOwnedPlanDEK({
     getPrivateKey(userId),
     getKeyVersion(userId),
   ]);
+  let serverCopies: DekRecord[] = [];
   if (privateKey && keyVersion != null) {
-    const copies = await keys.getMyDeks(planId, userId);
-    const deviceCopy = findDeviceCopy(copies, keyVersion);
+    serverCopies = await keys.getMyDeks(planId, userId);
+    const deviceCopy = findDeviceCopy(serverCopies, keyVersion);
     if (deviceCopy) {
       try {
         const dek = await unwrapDEK(deviceCopy.encryptedDek, privateKey);
@@ -109,8 +139,13 @@ export async function resolveOwnedPlanDEK({
   // - Only the account's oldest plan: older app versions only knew that one.
   // - Never a second plan: once the DEK has been matched to a plan, it stays
   //   that plan's (the oldest plan can change if the first one is deleted).
-  // - Not when the server knows this device's key: then a missing copy means
-  //   the plan really isn't unlocked here.
+  // - Not on a device whose key the server has deactivated.
+  // - On a device the server lists as active, only when the plan has no
+  //   device copy for any of the account's keys. Older app versions left a
+  //   plan that way when they saved a recovery document (the save replaced
+  //   every copy), while each of the account's devices kept the DEK. If
+  //   another device has a copy and this one doesn't, the plan really isn't
+  //   unlocked here.
   if (!isOldestOwnedPlan) return null;
   const legacyDEK = await getLegacyDEK(userId);
   if (!legacyDEK) return null;
@@ -120,10 +155,16 @@ export async function resolveOwnedPlanDEK({
 
   if (keyVersion != null) {
     const serverKeys = await keys.getMyKeys();
-    const serverKnowsThisDevice = serverKeys.some(
+    const thisDeviceKey = serverKeys.find(
       (key) => key.keyVersion === keyVersion,
     );
-    if (serverKnowsThisDevice) return null;
+    if (thisDeviceKey) {
+      if (!thisDeviceKey.isActive) return null;
+      const planHasDeviceCopy = serverCopies.some(
+        (copy) => copy.dekType === "device",
+      );
+      if (planHasDeviceCopy) return null;
+    }
   }
 
   logger.info("E2EE: Adopting the pre-multi-plan key for the oldest plan");
@@ -187,9 +228,7 @@ export async function wrapDEKForOwnDevices(
   dek: CryptoKey,
   myKeys: UserKeyRecord[],
 ): Promise<PlanDekCopy[]> {
-  const deviceKeys = myKeys.filter(
-    (key) => key.isActive && key.keyType === "device",
-  );
+  const deviceKeys = myKeys.filter(isActiveDeviceKey);
 
   const copies: PlanDekCopy[] = [];
   for (const key of deviceKeys) {
@@ -232,7 +271,12 @@ interface SetUpPlanEncryptionParams {
   planId: string;
   keys: Pick<
     KeysService,
-    "getMyKeys" | "setup" | "registerKey" | "storeDek" | "enablePlanE2EE"
+    | "getMyKeys"
+    | "getMyDeks"
+    | "setup"
+    | "registerKey"
+    | "storeDek"
+    | "enablePlanE2EE"
   >;
   /**
    * A DEK this device already holds for the plan, when only the server side
@@ -247,10 +291,19 @@ interface SetUpPlanEncryptionParams {
  * Used for a plan that has no DEK yet (an account's first plan), and to
  * finish setup when the device holds the DEK but the server has no copy.
  *
- * The DEK is stored on this device first, so the plan is usable even if the
- * upload fails; the caller retries the upload later with `existingDEK`.
+ * - A plan gets its DEK from exactly one device. The server decides which
+ *   (POST /encryption/setup refuses a plan that already has one), and this
+ *   device never uploads a key over one another device established.
+ * - A copy the server already holds for this device's key wins over the DEK
+ *   on the device: that copy is the plan's DEK.
+ * - The DEK is stored on this device first, so the plan is usable even if
+ *   the upload fails; the caller retries later with `existingDEK`.
  *
  * @returns the plan's DEK
+ * @throws PlanKeyHeldElsewhereError when another device holds the plan's
+ *   DEK. Any DEK this device made for the plan has been removed.
+ * @throws DeviceKeyRevokedError when the server has deactivated this
+ *   device's key
  * @throws when the server calls fail (the DEK is already stored locally)
  */
 export async function setUpPlanEncryption({
@@ -263,60 +316,180 @@ export async function setUpPlanEncryption({
   const dek = existingDEK ?? (await generateDEK());
   await storePlanDEK(dek, userId, planId);
 
-  // Step 2: what the server knows about this account's keys.
-  const [privateKey, storedPublicKey, keyVersion, allKeys] = await Promise.all([
-    getPrivateKey(userId),
-    getPublicKey(userId),
-    getKeyVersion(userId),
-    keys.getMyKeys(true),
-  ]);
-  const serverKnowsThisDevice =
-    privateKey !== null &&
-    keyVersion != null &&
-    allKeys.some((key) => key.keyVersion === keyVersion && key.isActive);
+  // Step 2: what this device holds and what the server knows.
+  const [privateKey, storedPublicKey, keyVersionAtStart, allKeys, copies] =
+    await Promise.all([
+      getPrivateKey(userId),
+      getPublicKey(userId),
+      getKeyVersion(userId),
+      keys.getMyKeys(),
+      keys.getMyDeks(planId, userId),
+    ]);
 
-  // Step 3: this device's key pair, registered with the server.
-  // - Known to the server already: nothing to do.
-  // - The account's very first key: registered together with the plan's
-  //   first DEK copy by POST /encryption/setup, which only accepts an account
-  //   with no keys.
-  // - Otherwise (the server lost this device's key, or never got it):
-  //   registered as one more device key.
-  let registeredKeys = allKeys;
-  if (!serverKnowsThisDevice) {
-    let publicKey = storedPublicKey;
-    if (!privateKey || !publicKey) {
-      const keyPair = await generateKeyPair();
-      await storePrivateKey(keyPair.privateKey, userId);
-      await storePublicKey(keyPair.publicKey, userId);
-      publicKey = keyPair.publicKey;
-    }
-    const publicKeyB64 = await exportPublicKey(publicKey);
-
-    if (allKeys.length === 0) {
-      const { keyVersion: firstKeyVersion } = await keys.setup({
-        publicKey: publicKeyB64,
-        planId,
-        encryptedDek: await wrapDEK(dek, publicKey),
-        deviceLabel: getDeviceLabel(),
-      });
-      await storeKeyVersion(firstKeyVersion, userId);
+  /** Leave the plan to the device that holds its DEK. */
+  const giveUp = async (): Promise<never> => {
+    await deletePlanDEK(userId, planId);
+    try {
+      // So the plan reads as one that needs recovery, not setup.
       await keys.enablePlanE2EE(planId);
-      return dek;
+    } catch (error) {
+      logger.error("E2EE: Couldn't mark the plan as encrypted", error);
     }
+    throw new PlanKeyHeldElsewhereError();
+  };
 
-    const keyRecord = await keys.registerKey({
-      publicKey: publicKeyB64,
-      deviceLabel: getDeviceLabel(),
-      keyType: "device",
-    });
-    await storeKeyVersion(keyRecord.keyVersion, userId);
-    registeredKeys = [...allKeys, keyRecord];
+  // Step 3: the server's record of this device's key, by key version.
+  // A deactivated key means the device was removed: it doesn't re-register
+  // itself, and needs recovery or linking instead.
+  const recordAtStart =
+    keyVersionAtStart != null
+      ? allKeys.find((key) => key.keyVersion === keyVersionAtStart)
+      : undefined;
+  if (recordAtStart && !recordAtStart.isActive) {
+    if (!existingDEK) await deletePlanDEK(userId, planId);
+    throw new DeviceKeyRevokedError();
   }
 
-  // Step 4: a copy of the DEK for each of the account's devices.
-  const copies = await wrapDEKForOwnDevices(dek, registeredKeys);
-  for (const copy of copies) {
+  // Step 4: this device's key pair.
+  // - Both halves stored: use them.
+  // - Only the private half (a device linked by an older app version): the
+  //   public half comes from the server's record, if the two really pair.
+  // - Otherwise a new pair, which the server has never seen.
+  let keyPair: { privateKey: CryptoKey; publicKey: CryptoKey } | null = null;
+  if (privateKey && storedPublicKey) {
+    keyPair = { privateKey, publicKey: storedPublicKey };
+  } else if (privateKey && recordAtStart) {
+    const active = await findActiveDeviceKey(userId, keys);
+    if (active) keyPair = { privateKey, publicKey: active.publicKey };
+  }
+  let keyRecord: UserKeyRecord | undefined;
+  let publicKeyB64: string;
+  if (keyPair) {
+    publicKeyB64 = await exportPublicKey(keyPair.publicKey);
+    // No key version on the device: an earlier setup may have reached the
+    // server without its answer reaching this device. Find it by public key.
+    keyRecord =
+      recordAtStart ??
+      (keyVersionAtStart == null
+        ? allKeys
+            .filter(
+              (key) => isActiveDeviceKey(key) && key.publicKey === publicKeyB64,
+            )
+            .sort((a, b) => b.keyVersion - a.keyVersion)[0]
+        : undefined);
+    if (keyRecord && keyVersionAtStart == null) {
+      await storeKeyVersion(keyRecord.keyVersion, userId);
+    }
+  } else {
+    keyPair = await generateKeyPair();
+    await storePrivateKey(keyPair.privateKey, userId);
+    await storePublicKey(keyPair.publicKey, userId);
+    publicKeyB64 = await exportPublicKey(keyPair.publicKey);
+  }
+
+  /** Upload the copies the account's other devices lack, then finish. */
+  const finish = async (
+    planDEK: CryptoKey,
+    knownKeys: UserKeyRecord[],
+    knownCopies: Pick<DekRecord, "dekType" | "keyVersion">[],
+  ): Promise<CryptoKey> => {
+    await storeMissingDeviceCopies({
+      userId,
+      planId,
+      dek: planDEK,
+      myKeys: knownKeys,
+      copies: knownCopies,
+      keys,
+    });
+    await keys.enablePlanE2EE(planId);
+    return planDEK;
+  };
+
+  // Step 5: the server already has a copy for this device. That copy is the
+  // plan's DEK, whatever this device made in the meantime.
+  const ownCopy = keyRecord
+    ? findDeviceCopy(copies, keyRecord.keyVersion)
+    : undefined;
+  if (ownCopy) {
+    try {
+      const planDEK = await unwrapDEK(ownCopy.encryptedDek, keyPair.privateKey);
+      await storePlanDEK(planDEK, userId, planId);
+      return await finish(planDEK, allKeys, copies);
+    } catch (error) {
+      logger.error("E2EE: Couldn't unwrap this device's plan key copy", error);
+    }
+  }
+
+  // Step 6: a device that had finished setup before, holding the plan's DEK
+  // (the server lost its key record or its copy). It uploads its copy.
+  if (existingDEK && keyVersionAtStart != null) {
+    let registeredKeys = allKeys;
+    if (!keyRecord) {
+      keyRecord = await keys.registerKey({
+        publicKey: publicKeyB64,
+        deviceLabel: getDeviceLabel(),
+        keyType: "device",
+      });
+      await storeKeyVersion(keyRecord.keyVersion, userId);
+      registeredKeys = [...allKeys, keyRecord];
+    }
+    return finish(dek, registeredKeys, copies);
+  }
+
+  // Step 7: a device that has never finished setup for this plan.
+  // - The plan has a DEK already: another device holds it.
+  // - Otherwise ask the server to make this DEK the plan's. It refuses if
+  //   another device got there first.
+  if (copies.length > 0) return giveUp();
+  let keyVersion: number;
+  try {
+    const result = await keys.setup({
+      publicKey: publicKeyB64,
+      planId,
+      encryptedDek: await wrapDEK(dek, keyPair.publicKey),
+      deviceLabel: getDeviceLabel(),
+    });
+    keyVersion = result.keyVersion;
+  } catch (error) {
+    const alreadySetUp =
+      error instanceof ApiClientError && error.statusCode === 409;
+    if (alreadySetUp) return giveUp();
+    throw error;
+  }
+  await storeKeyVersion(keyVersion, userId);
+
+  // This device's copy went up with the setup call; the rest are for the
+  // account's other devices.
+  return finish(dek, allKeys, [...copies, { dekType: "device", keyVersion }]);
+}
+
+/**
+ * Upload a copy of a plan's DEK for each of the account's active device
+ * keys that the server has no copy for. Never replaces a copy.
+ *
+ * @param myKeys the account's key records, from keys.getMyKeys()
+ * @param copies the plan's copies the server holds, from keys.getMyDeks()
+ * @returns how many copies were uploaded
+ */
+async function storeMissingDeviceCopies(params: {
+  userId: string;
+  planId: string;
+  dek: CryptoKey;
+  myKeys: UserKeyRecord[];
+  copies: Pick<DekRecord, "dekType" | "keyVersion">[];
+  keys: Pick<KeysService, "storeDek">;
+}): Promise<number> {
+  const { userId, planId, dek, myKeys, copies, keys } = params;
+  const coveredKeyVersions = new Set(
+    copies
+      .filter((copy) => copy.dekType === "device")
+      .map((copy) => copy.keyVersion),
+  );
+  const uncoveredKeys = myKeys.filter(
+    (key) => !coveredKeyVersions.has(key.keyVersion),
+  );
+  const newCopies = await wrapDEKForOwnDevices(dek, uncoveredKeys);
+  for (const copy of newCopies) {
     await keys.storeDek({
       planId,
       recipientId: userId,
@@ -325,10 +498,51 @@ export async function setUpPlanEncryption({
       keyVersion: copy.keyVersion,
     });
   }
+  return newCopies.length;
+}
 
-  // Step 5: mark the plan as encrypted.
-  await keys.enablePlanE2EE(planId);
-  return dek;
+/**
+ * Make sure the server holds a copy of a plan's DEK for this device and for
+ * the account's other active devices.
+ *
+ * Heals a plan whose device copies were removed on the server while its
+ * devices kept the DEK (older app versions did that when they saved a
+ * recovery document), and a plan created while a device's key was missing.
+ *
+ * - Does nothing unless the server lists this device's key as active.
+ * - Never replaces a copy the server already has.
+ *
+ * @param dek the plan's DEK, as this device resolved it
+ * @returns how many copies were uploaded
+ * @throws when the server can't be reached; safe to call again
+ */
+export async function uploadMissingDeviceCopies(params: {
+  userId: string;
+  planId: string;
+  dek: CryptoKey;
+  keys: Pick<KeysService, "getMyKeys" | "getMyDeks" | "storeDek">;
+}): Promise<number> {
+  const { userId, planId, dek, keys } = params;
+  const keyVersion = await getKeyVersion(userId);
+  if (keyVersion == null) return 0;
+
+  const [myKeys, copies] = await Promise.all([
+    keys.getMyKeys(),
+    keys.getMyDeks(planId, userId),
+  ]);
+  const thisDeviceIsActive = myKeys.some(
+    (key) => key.keyVersion === keyVersion && isActiveDeviceKey(key),
+  );
+  if (!thisDeviceIsActive) return 0;
+
+  return storeMissingDeviceCopies({
+    userId,
+    planId,
+    dek,
+    myKeys,
+    copies,
+    keys,
+  });
 }
 
 /** This device's registered key pair, as recovery flows need it. */
@@ -439,15 +653,26 @@ export async function prepareDeviceKeyForRecovery(
  * share that plan's DEK with them.
  *
  * - Reuses this device's key when the server still lists it as active.
- * - Otherwise registers a new key pair.
+ * - Otherwise registers a new key pair, unless the server deactivated this
+ *   device's key: a removed device doesn't re-register itself. (Recovery and
+ *   linking still can, since there the person proves who they are.)
  *
  * @returns this device's public key and its server key version
+ * @throws DeviceKeyRevokedError when the server has deactivated this
+ *   device's key
  * @throws when the server can't be reached; safe to call again
  */
 export async function ensureDeviceKey(
   userId: string,
   keys: Pick<KeysService, "getMyKeys" | "registerKey">,
 ): Promise<DeviceKey> {
+  const keyVersion = await getKeyVersion(userId);
+  if (keyVersion != null) {
+    const myKeys = await keys.getMyKeys();
+    const record = myKeys.find((key) => key.keyVersion === keyVersion);
+    if (record && !record.isActive) throw new DeviceKeyRevokedError();
+  }
+
   // An empty suffix leaves the device label as the plain device name.
   const prepared = await prepareDeviceKeyForRecovery(userId, keys, "");
   return prepared.register();

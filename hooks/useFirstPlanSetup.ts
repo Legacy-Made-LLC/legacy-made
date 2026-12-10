@@ -24,7 +24,7 @@ import { useApi } from "@/api";
 import { useOnboardingContext } from "@/data/OnboardingContext";
 import { usePlan } from "@/data/PlanProvider";
 import { useCreatePlanMutation } from "@/hooks/queries/usePlanMutations";
-import { ensureDeviceKey } from "@/lib/crypto/planKeys";
+import { DeviceKeyRevokedError, ensureDeviceKey } from "@/lib/crypto/planKeys";
 import { logger } from "@/lib/logger";
 import { planDetailsForIntent } from "@/lib/planIntent";
 import { queryKeys } from "@/lib/queryKeys";
@@ -154,6 +154,12 @@ export function useFirstPlanSetup(): FirstPlanSetup {
         });
       })
       .catch((error) => {
+        if (error instanceof DeviceKeyRevokedError) {
+          // This device was removed from the account. It gets a key again
+          // through recovery or linking, not by itself.
+          logger.info("E2EE: This device's key has been deactivated");
+          return;
+        }
         // Not fatal: creating a plan sets up the key too. Try again on the
         // next launch.
         deviceKeyEnsuredFor.current = null;
