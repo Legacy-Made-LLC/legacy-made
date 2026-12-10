@@ -168,6 +168,10 @@ export function useCreatePlanMutation({
       // renders with the new plan and an onboarding answer that could claim
       // it.
       if (!isOnboardingPlan) dropUnusedPlanAnswers();
+      // A new plan is what the Plans list has to say now. The welcome list
+      // goes away without a "blur" when the account gets a plan again, so
+      // the word about an earlier delete is dropped here.
+      clearJustDeletedPlan();
       queryClient.setQueryData<Plan[]>(
         queryKeys.plan.ownedBy(userId),
         (owned) => {
@@ -255,6 +259,29 @@ function invalidateAfterPlanCountChange(
 }
 
 /**
+ * How long a delete waits for the next plan's entitlements, in
+ * milliseconds, before it goes on without them.
+ */
+const NEXT_PLAN_WAIT_MS = 3000;
+
+/**
+ * Wait for a promise, but only so long.
+ * @param work a promise that never rejects
+ * @param limitMs the longest to wait, in milliseconds
+ * @returns a promise that resolves when the work ends or the time is up,
+ *   whichever comes first; the work itself is not canceled
+ */
+function settledWithin(work: Promise<void>, limitMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, limitMs);
+    void work.then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+/**
  * Delete a plan the user owns. The API keeps it for 30 days, during which
  * useRestorePlanMutation brings it back.
  *
@@ -283,12 +310,20 @@ export function useDeletePlanMutation() {
           ownedPlans.filter((plan) => plan.id !== planId),
           undefined,
         );
-        // Never rejects. If the load fails, the loader shows for a moment
-        // after the switch, as it does for any plan opened for the first
-        // time.
+        // Never rejects, and never holds the delete up for long: the plan
+        // is already deleted on the server.
+        // - One try, without the query's usual retries.
+        // - A load that is slow, or paused because the device went offline,
+        //   is left to finish by itself after NEXT_PLAN_WAIT_MS.
+        // - Without the entitlements the loader shows for a moment after
+        //   the switch, as it does for any plan opened for the first time.
         if (nextPlan) {
-          await queryClient.prefetchQuery(
-            planEntitlementsQueryOptions(nextPlan.id, entitlements),
+          await settledWithin(
+            queryClient.prefetchQuery({
+              ...planEntitlementsQueryOptions(nextPlan.id, entitlements),
+              retry: false,
+            }),
+            NEXT_PLAN_WAIT_MS,
           );
         }
       }
@@ -350,7 +385,9 @@ export function useRestorePlanMutation() {
         forgetOwnedPlan(restoredPlan.id);
         if (activeOwnedPlanId) keepOwnedPlanInUse(activeOwnedPlanId);
       }
-      clearJustDeletedPlan(restoredPlan.id);
+      // The list now says a plan was restored; an earlier "was deleted",
+      // about this plan or another, would sit beside it.
+      clearJustDeletedPlan();
       queryClient.setQueryData<DeletedPlan[]>(
         queryKeys.plan.deletedBy(userId),
         (deleted) => withoutPlan(deleted, restoredPlan.id),

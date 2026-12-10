@@ -6,7 +6,8 @@
  * The list reads this to say what happened and where the way back is.
  *
  * - Set when a delete succeeds (useDeletePlanMutation).
- * - Cleared when the person leaves the Plans list, or restores the plan.
+ * - Cleared when the person leaves the Plans list, restores or adds a
+ *   plan, or opens a plan shared with them.
  * - Kept per account, so it can't be shown to the next person to sign in
  *   on this device.
  */

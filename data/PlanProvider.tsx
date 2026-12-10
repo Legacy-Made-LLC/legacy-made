@@ -19,6 +19,7 @@ import type {
 } from "@/api";
 import { useKeyValue, useUserStorageValue } from "@/contexts/KeyValueContext";
 import { usePlansQuery } from "@/hooks/queries/usePlanQuery";
+import { clearJustDeletedPlan } from "@/hooks/useJustDeletedPlan";
 import { findOriginalPlanId } from "@/lib/planDeletion";
 import { queryKeys } from "@/lib/queryKeys";
 import { useAuth } from "@clerk/expo";
@@ -198,6 +199,10 @@ export function PlanProvider({ children }: PlanProviderProps) {
   );
 
   const viewSharedPlan = useCallback((sharedPlan: SharedPlan) => {
+    // From the welcome list (no plan of the account's own) this takes the
+    // list off screen without a "blur", so its word about a plan just
+    // deleted is dropped here.
+    clearJustDeletedPlan();
     setActiveSharedPlan(sharedPlan);
   }, []);
 

@@ -51,6 +51,8 @@ interface RestoreNotice {
   message: string;
   /** False for good news and for the plan limit, which isn't a failure */
   isError: boolean;
+  /** True when it only says to make room, which stops being true */
+  isAboutRoom?: boolean;
 }
 
 export function DeletedPlans() {
@@ -108,6 +110,7 @@ export function DeletedPlans() {
                 ? RESTORE_NEEDS_ROOM_NOTE
                 : `${note} ${RESTORE_NEEDS_ROOM_NOTE}`,
             isError: false,
+            isAboutRoom: true,
           }),
         { subjectName: getStewardSubjectName(plan) ?? undefined, refusedWith },
       );
@@ -157,8 +160,13 @@ export function DeletedPlans() {
   // The list never loaded. Someone who has just deleted a plan would be
   // left with no way back, so say so and offer another try.
   const couldNotLoad = didListFail && deletedPlans === undefined;
+  // "Delete another plan first" goes once the account has room again (a
+  // plan deleted, or a purchase), as the limit sentence above it does.
+  const shownNotice = notice?.isAboutRoom && canAdd ? null : notice;
   const sectionNotice =
-    notice && !plans.some((plan) => plan.id === notice.planId) ? notice : null;
+    shownNotice && !plans.some((plan) => plan.id === shownNotice.planId)
+      ? shownNotice
+      : null;
 
   if (plans.length === 0 && !sectionNotice && !couldNotLoad) return null;
 
@@ -232,7 +240,7 @@ export function DeletedPlans() {
                 style={styles.restoreButton}
               />
             </Card>
-            {notice?.planId === plan.id && renderNotice(notice)}
+            {shownNotice?.planId === plan.id && renderNotice(shownNotice)}
           </View>
         );
       })}
