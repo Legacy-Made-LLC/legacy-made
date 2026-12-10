@@ -159,6 +159,13 @@ const FLAG_OR_FORBIDDEN = new RegExp(
 /** A name needs something to look at: a letter, number, symbol or punctuation. */
 const VISIBLE_CHARACTER = /[\p{L}\p{N}\p{S}\p{P}]/u;
 
+/**
+ * Allowed characters that show nothing by themselves: the joiners and the
+ * variation selectors. With spaces, they are all that can be left of a name
+ * nobody can see (see isBlankName).
+ */
+const SHOWS_NOTHING = /[\s\u200C\u200D\uFE00-\uFE0F]/gu;
+
 /** Invisible characters allowed in names. Removed before looking for a link. */
 const INVISIBLE_ALLOWED = /[\u200C\u200D\u{E0020}-\u{E007F}]/gu;
 
@@ -265,58 +272,129 @@ export function validateDisplayName(
     return "This needs at least one letter, number or symbol.";
   }
   if (looksLikeLink(stored)) {
-    return "This can’t include a web address.";
+    return "This looks like a web or email address. If it’s a name, add a space after the period.";
   }
   return undefined;
+}
+
+/**
+ * True when a typed name has nothing to see: empty, only spaces, or only
+ * characters that show nothing (a pasted zero-width space, a lone joiner).
+ * A field like this looks empty, so it is treated as empty.
+ *
+ * @param value the text as typed or pasted
+ */
+export function isBlankName(value: string): boolean {
+  return tidyDisplayName(value).replace(SHOWS_NOTHING, "") === "";
+}
+
+/**
+ * Check a name the user may leave out. Like validateDisplayName, but a field
+ * that only holds invisible characters counts as blank instead of failing.
+ *
+ * @param value the typed text
+ * @param maxLength longest length allowed, counted the way the name is
+ *   stored
+ * @returns a message to show under the field, or undefined when fine
+ */
+export function validateOptionalName(
+  value: string,
+  maxLength: number,
+): string | undefined {
+  return isBlankName(value) ? undefined : validateDisplayName(value, maxLength);
+}
+
+/**
+ * Tidy an optional name into what is saved.
+ *
+ * @param value the text as typed or pasted
+ * @returns the name to send, or null when there is nothing to see (null
+ *   also clears a saved value)
+ */
+export function tidyOptionalName(value: string): string | null {
+  return isBlankName(value) ? null : tidyDisplayName(value);
 }
 
 /**
  * Validate the whole form.
  * - First name is required; everything else may be left blank.
  * - Names follow validateDisplayName; the email must look like one.
+ * - The email can't be the signed-in user's own: people type theirs when
+ *   the person they help has none, and the API refuses it.
  *
+ * @param values what the form holds
+ * @param ownEmail the signed-in user's email, compared without regard to
+ *   letter case or surrounding spaces; leave out when not known
  * @returns an entry for each field that needs attention; empty when valid
  */
 export function validatePlanSubject(
   values: PlanSubjectValues,
+  ownEmail?: string | null,
 ): PlanSubjectErrors {
   const errors: PlanSubjectErrors = {};
 
-  const firstNameError = values.firstName.trim()
-    ? validateDisplayName(values.firstName, PLAN_FIELD_MAX_LENGTHS.firstName)
-    : "Please add their first name.";
+  const firstNameError = isBlankName(values.firstName)
+    ? "Please add their first name."
+    : validateDisplayName(values.firstName, PLAN_FIELD_MAX_LENGTHS.firstName);
   if (firstNameError) errors.firstName = firstNameError;
 
-  const lastNameError = validateDisplayName(
+  const lastNameError = validateOptionalName(
     values.lastName,
     PLAN_FIELD_MAX_LENGTHS.lastName,
   );
   if (lastNameError) errors.lastName = lastNameError;
 
-  const calledNameError = validateDisplayName(
+  const calledNameError = validateOptionalName(
     values.calledName,
     PLAN_FIELD_MAX_LENGTHS.calledName,
   );
   if (calledNameError) errors.calledName = calledNameError;
 
   const email = values.email.trim();
+  const ownEmailTidied = ownEmail?.trim().toLowerCase();
   if (
     email &&
     (!EMAIL_PATTERN.test(email) || email.length > PLAN_FIELD_MAX_LENGTHS.email)
   ) {
     errors.email =
       "That email doesn’t look right. You can also leave it blank.";
+  } else if (
+    email &&
+    ownEmailTidied &&
+    email.toLowerCase() === ownEmailTidied
+  ) {
+    errors.email =
+      "That’s your own email. You can leave this blank if they don’t have one.";
   }
 
   return errors;
 }
 
 /**
+ * What to say when a device that was removed from the account tries to add
+ * a plan. Signing out and back in doesn't bring the device back; linking it
+ * from another device does.
+ */
+export const DEVICE_REMOVED_MESSAGE =
+  "This device was removed from your account, so it can’t add a plan. To use it again, link it from another device in Settings.";
+
+/**
+ * True when a save failed because this device was removed from the account.
+ * @param error what the save threw
+ */
+export function isDeviceRemovedError(error: unknown): boolean {
+  // Matched by name: importing the class would pull the native crypto
+  // modules into this file.
+  return error instanceof Error && error.name === "DeviceKeyRevokedError";
+}
+
+/**
  * What to say when saving a plan's details fails.
  *
- * - A removed device can't add a plan until it is restored.
+ * - A removed device can't add a plan until it is linked again.
  * - A 400 means the API refused something in the form that the checks here
- *   let through, so trying again unchanged won't help.
+ *   let through, so trying again unchanged won't help. The wording names no
+ *   field: the form may hold only a plan name.
  * - Anything else is treated as a passing problem.
  *
  * @param error what the save threw
@@ -326,15 +404,11 @@ export function planDetailsErrorMessage(
   error: unknown,
   fallback: string,
 ): string {
-  // Matched by name: importing the class would pull the native crypto
-  // modules into this file.
-  if (error instanceof Error && error.name === "DeviceKeyRevokedError") {
-    return "This device was removed from your account, so it can’t add a plan. Sign out, sign back in, and restore your plans on this device first.";
-  }
+  if (isDeviceRemovedError(error)) return DEVICE_REMOVED_MESSAGE;
   const wasRefused =
     error instanceof ApiClientError && error.statusCode === 400;
   return wasRefused
-    ? "Something in these details wasn’t accepted. Please check the names and email, then try again."
+    ? "Something in these details wasn’t accepted. Please check them, then try again."
     : fallback;
 }
 
@@ -366,16 +440,16 @@ export function tidyDisplayName(value: string): string {
 
 /**
  * Turn valid form values into the API's shape.
- * Text is tidied; a blank optional field is sent as null, which also clears
- * it when editing.
+ * Text is tidied; an optional field with nothing to see is sent as null,
+ * which also clears it when editing.
  */
 export function toPlanSubjectInput(
   values: PlanSubjectValues,
 ): PlanSubjectInput {
   return {
     forName: tidyDisplayName(values.firstName),
-    forLastName: tidyDisplayName(values.lastName) || null,
-    forCalledName: tidyDisplayName(values.calledName) || null,
+    forLastName: tidyOptionalName(values.lastName),
+    forCalledName: tidyOptionalName(values.calledName),
     forRelationship: values.relationship || null,
     forEmail: values.email.trim() || null,
   };

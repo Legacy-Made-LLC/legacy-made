@@ -2,7 +2,12 @@ import {
   paidLimitCopy,
   PLAN_LIMIT_NOTE_TIER_UNKNOWN,
   planLimitNote,
+  planLimitNoteFor,
+  planLimitRefusalFrom,
+  planLimitRefusalNote,
   planLimitResponse,
+  plansOnSaleReachedNote,
+  type PlanLimitAccount,
 } from "./paidLimit";
 
 describe("paidLimitCopy", () => {
@@ -84,21 +89,186 @@ describe("planLimitNote", () => {
   });
 });
 
+/** A Free account with one plan, where Individual includes three. */
+const account = (
+  overrides: Partial<PlanLimitAccount> = {},
+): PlanLimitAccount => ({
+  isKnown: true,
+  isFree: true,
+  ownedPlanCount: 1,
+  plansIncluded: 1,
+  plansOnSale: 3,
+  ...overrides,
+});
+
 describe("planLimitResponse", () => {
   it("opens the paywall for a Free account", () => {
-    expect(planLimitResponse({ isKnown: true, isFree: true })).toBe("paywall");
+    expect(planLimitResponse(account())).toBe("paywall");
+    expect(planLimitResponse(account({ ownedPlanCount: 2 }))).toBe("paywall");
   });
 
   it("shows a subscriber a note", () => {
-    expect(planLimitResponse({ isKnown: true, isFree: false })).toBe("note");
+    expect(
+      planLimitResponse(
+        account({ isFree: false, ownedPlanCount: 3, plansIncluded: 3 }),
+      ),
+    ).toBe("note");
   });
 
   it("shows a note while the subscription is unknown, whatever the defaults say", () => {
-    expect(planLimitResponse({ isKnown: false, isFree: true })).toBe("note");
-    expect(planLimitResponse({ isKnown: false, isFree: false })).toBe("note");
+    expect(planLimitResponse(account({ isKnown: false }))).toBe("note");
+    expect(planLimitResponse(account({ isKnown: false, isFree: false }))).toBe(
+      "note",
+    );
+  });
+
+  it("shows a note to a Free account that owns every plan the subscription on sale includes", () => {
+    // Plans kept after a subscription ended: buying again makes no room.
+    expect(planLimitResponse(account({ ownedPlanCount: 3 }))).toBe("note");
+    expect(planLimitResponse(account({ ownedPlanCount: 5 }))).toBe("note");
+    expect(
+      planLimitResponse(account({ ownedPlanCount: 5, plansOnSale: 5 })),
+    ).toBe("note");
+  });
+
+  it("follows the subscription on sale, not a fixed number", () => {
+    expect(
+      planLimitResponse(account({ ownedPlanCount: 3, plansOnSale: 5 })),
+    ).toBe("paywall");
+    // Unlimited or unknown: upgrading always makes room.
+    expect(
+      planLimitResponse(account({ ownedPlanCount: 9, plansOnSale: null })),
+    ).toBe("paywall");
+  });
+
+  it("counts the plans a refusal reports when the app's list is behind", () => {
+    const refusal = { plansIncluded: 1, ownedPlanCount: 3 };
+    expect(planLimitResponse(account(), refusal)).toBe("note");
+    expect(
+      planLimitResponse(account(), { plansIncluded: 1, ownedPlanCount: null }),
+    ).toBe("paywall");
   });
 
   it("has a note for an unknown subscription that doesn't mention one", () => {
     expect(PLAN_LIMIT_NOTE_TIER_UNKNOWN).not.toMatch(/subscri|upgrade/i);
+  });
+});
+
+describe("planLimitRefusalFrom", () => {
+  it("counts the first plan on top of the server's numbers", () => {
+    expect(planLimitRefusalFrom({ limit: 2, current: 2 })).toEqual({
+      plansIncluded: 3,
+      ownedPlanCount: 3,
+    });
+    expect(planLimitRefusalFrom({ limit: 0, current: 0 })).toEqual({
+      plansIncluded: 1,
+      ownedPlanCount: 1,
+    });
+  });
+
+  it("leaves out a number the server didn't send or that isn't a count", () => {
+    const none = { plansIncluded: null, ownedPlanCount: null };
+    expect(planLimitRefusalFrom(undefined)).toEqual(none);
+    expect(planLimitRefusalFrom({})).toEqual(none);
+    expect(planLimitRefusalFrom({ limit: -1, current: 1.5 })).toEqual(none);
+  });
+});
+
+describe("plansOnSaleReachedNote", () => {
+  it("says the account has as many plans as a subscription includes", () => {
+    expect(plansOnSaleReachedNote(3, 3)).toBe(
+      "You have 3 plans, which is as many as a subscription includes.",
+    );
+  });
+
+  it("says so when the account has more", () => {
+    expect(plansOnSaleReachedNote(5, 3)).toBe(
+      "You have 5 plans, which is more than a subscription includes.",
+    );
+  });
+
+  it("uses the singular for one plan", () => {
+    expect(plansOnSaleReachedNote(1, 1)).toContain("You have 1 plan,");
+  });
+});
+
+describe("planLimitRefusalNote", () => {
+  it("names the server's number without naming a subscription", () => {
+    expect(planLimitRefusalNote(3)).toBe(
+      "Your account includes 3 plans, and you\u2019ve reached that number.",
+    );
+    expect(planLimitRefusalNote(1)).toContain("includes 1 plan,");
+    expect(planLimitRefusalNote(3)).not.toMatch(/subscri|upgrade/i);
+  });
+
+  it("falls back to the wording without a number", () => {
+    expect(planLimitRefusalNote(null)).toBe(PLAN_LIMIT_NOTE_TIER_UNKNOWN);
+    expect(planLimitRefusalNote(0)).toBe(PLAN_LIMIT_NOTE_TIER_UNKNOWN);
+  });
+});
+
+describe("planLimitNoteFor", () => {
+  const subscriber = account({
+    isFree: false,
+    ownedPlanCount: 3,
+    plansIncluded: 3,
+  });
+
+  it("tells a subscriber how many plans the subscription includes", () => {
+    expect(planLimitNoteFor(subscriber)).toBe(planLimitNote(3));
+  });
+
+  it("names no subscription while it is unknown", () => {
+    expect(planLimitNoteFor(account({ isKnown: false }))).toBe(
+      PLAN_LIMIT_NOTE_TIER_UNKNOWN,
+    );
+  });
+
+  it("uses the real plan count for a Free account that owns every plan on sale", () => {
+    expect(planLimitNoteFor(account({ ownedPlanCount: 3 }))).toBe(
+      "You have 3 plans, which is as many as a subscription includes.",
+    );
+    expect(
+      planLimitNoteFor(account({ ownedPlanCount: 5, plansOnSale: 5 })),
+    ).toBe("You have 5 plans, which is as many as a subscription includes.");
+    expect(planLimitNoteFor(account({ ownedPlanCount: 4 }))).toBe(
+      "You have 4 plans, which is more than a subscription includes.",
+    );
+  });
+
+  it("never tells a subscriber what a subscription on sale includes", () => {
+    const family = account({
+      isFree: false,
+      ownedPlanCount: 5,
+      plansIncluded: 5,
+    });
+    expect(planLimitNoteFor(family)).toBe(planLimitNote(5));
+  });
+
+  it("uses the server's numbers after a refusal, not the ones loaded before", () => {
+    // The app had loaded a subscription with three plans; the server now
+    // says the account includes one.
+    expect(
+      planLimitNoteFor(subscriber, { plansIncluded: 1, ownedPlanCount: 1 }),
+    ).toBe(
+      "Your account includes 1 plan, and you\u2019ve reached that number.",
+    );
+    expect(
+      planLimitNoteFor(account({ isKnown: false }), {
+        plansIncluded: 3,
+        ownedPlanCount: 3,
+      }),
+    ).toBe(
+      "Your account includes 3 plans, and you\u2019ve reached that number.",
+    );
+  });
+
+  it("falls back to wording without a number when a refusal carries none", () => {
+    expect(
+      planLimitNoteFor(subscriber, {
+        plansIncluded: null,
+        ownedPlanCount: null,
+      }),
+    ).toBe(PLAN_LIMIT_NOTE_TIER_UNKNOWN);
   });
 });

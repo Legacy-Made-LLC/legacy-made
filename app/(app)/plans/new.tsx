@@ -11,6 +11,7 @@
  * for a subscriber.
  */
 
+import { useUser } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -45,6 +46,9 @@ interface SubmitNotice {
 
 export default function NewPlanScreen() {
   const insets = useSafeAreaInsets();
+  const { user } = useUser();
+  // "Their email" can't be the user's own address.
+  const ownEmail = user?.primaryEmailAddress?.emailAddress ?? null;
   const { canAdd, showLimit } = usePlanLimit();
   const { switchToOwnedPlan } = usePlanSwitching();
   const { requestInvitePrompt } = useInviteFamilyPrompt();
@@ -67,12 +71,16 @@ export default function NewPlanScreen() {
   const acknowledgmentText = `I’m creating this plan to help ${firstName || "this person"}, with their knowledge or on their behalf.`;
   const isAcknowledgmentMissing = hasTriedToSubmit && !isAcknowledged;
 
-  /** The account has every plan it includes: the paywall or a plain note. */
-  const showPlanLimit = () => {
-    showLimit(
-      (note) => setSubmitNotice({ message: note, isError: false }),
-      subjectName || undefined,
-    );
+  /**
+   * The account has every plan it includes: the paywall or a plain note.
+   * @param refusedWith what the create request threw, when the server
+   *   refused it; the note then uses the server's numbers
+   */
+  const showPlanLimit = (refusedWith?: unknown) => {
+    showLimit((note) => setSubmitNotice({ message: note, isError: false }), {
+      subjectName: subjectName || undefined,
+      refusedWith,
+    });
   };
 
   const handleSubmit = async () => {
@@ -80,7 +88,7 @@ export default function NewPlanScreen() {
     setSubmitNotice(null);
 
     // 1. Everything typed has to be valid, and the box ticked.
-    if (!isPlanSubjectValid(validatePlanSubject(values))) {
+    if (!isPlanSubjectValid(validatePlanSubject(values, ownEmail))) {
       setSubmitNotice({
         message: "Please take another look at the details above.",
         isError: true,
@@ -107,7 +115,7 @@ export default function NewPlanScreen() {
     } catch (error) {
       if (isQuotaExceededFor(error, "family_profiles")) {
         logger.info("Plan limit reached while adding a plan for someone");
-        showPlanLimit();
+        showPlanLimit(error);
         return;
       }
       logger.error("Couldn't add a plan for someone", error);
@@ -143,6 +151,7 @@ export default function NewPlanScreen() {
           onChange={setValues}
           showAllErrors={hasTriedToSubmit}
           disabled={isBusy}
+          ownEmail={ownEmail}
         />
 
         {/* Acknowledgment: has to be ticked before the plan is created */}

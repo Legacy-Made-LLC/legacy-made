@@ -60,9 +60,7 @@ export function PaywallComparison(props: PaywallVariantProps) {
           ))}
         </View>
 
-        <Text style={styles.tagline}>
-          Keep your free plan · Upgrade any time
-        </Text>
+        <Text style={styles.tagline}>Stay on Free · Upgrade any time</Text>
       </PaywallScroll>
 
       <PaywallFooter

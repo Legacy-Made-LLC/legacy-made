@@ -8,12 +8,14 @@
  * Saving goes back to plan detail. Nothing here opens or switches plans.
  */
 
+import { useUser } from "@clerk/expo";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ApiClientError } from "@/api/errors";
 import type { Plan, UpdatePlanRequest } from "@/api/types";
 import { PlanSubjectForm } from "@/components/plans/PlanSubjectForm";
 import { Button } from "@/components/ui/Button";
@@ -30,9 +32,9 @@ import {
   isPlanSubjectValid,
   planDetailsErrorMessage,
   planSubjectValuesFrom,
-  tidyDisplayName,
+  tidyOptionalName,
   toPlanSubjectInput,
-  validateDisplayName,
+  validateOptionalName,
   validatePlanSubject,
   type PlanSubjectValues,
 } from "@/lib/planSubject";
@@ -62,6 +64,9 @@ export default function EditPlanScreen() {
 function EditPlanForm({ plan }: { plan: Plan }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { user } = useUser();
+  // "Their email" can't be the user's own address.
+  const ownEmail = user?.primaryEmailAddress?.emailAddress ?? null;
   const updatePlanMutation = useUpdatePlanMutation();
   const updatePlan = updatePlanMutation.mutateAsync;
   const isSaving = updatePlanMutation.isPending;
@@ -82,12 +87,12 @@ function EditPlanForm({ plan }: { plan: Plan }) {
       ? `${possessive(typedFirstName)} plan`
       : OWN_PLAN_NAME;
 
-  const nicknameError = validateDisplayName(
+  const nicknameError = validateOptionalName(
     nickname,
     PLAN_FIELD_MAX_LENGTHS.nickname,
   );
   const isSubjectValid =
-    !isManaged || isPlanSubjectValid(validatePlanSubject(subject));
+    !isManaged || isPlanSubjectValid(validatePlanSubject(subject, ownEmail));
 
   const handleSave = async () => {
     setHasTriedToSave(true);
@@ -100,7 +105,7 @@ function EditPlanForm({ plan }: { plan: Plan }) {
 
     // A blank name is sent as null, which restores the default name.
     const data: UpdatePlanRequest = {
-      nickname: tidyDisplayName(nickname) || null,
+      nickname: tidyOptionalName(nickname),
       ...(isManaged ? toPlanSubjectInput(subject) : {}),
     };
 
@@ -111,11 +116,17 @@ function EditPlanForm({ plan }: { plan: Plan }) {
       logger.error("Couldn't save changes to a plan", error, {
         planId: plan.id,
       });
+      // A 404 means the plan is gone (removed on another device), so
+      // trying again won't help.
+      const isPlanGone =
+        error instanceof ApiClientError && error.statusCode === 404;
       setSaveError(
-        planDetailsErrorMessage(
-          error,
-          "We couldn’t save your changes just now. Please try again in a moment.",
-        ),
+        isPlanGone
+          ? "This plan isn’t available anymore, so these changes couldn’t be saved."
+          : planDetailsErrorMessage(
+              error,
+              "We couldn’t save your changes just now. Please try again in a moment.",
+            ),
       );
     }
   };
@@ -160,6 +171,7 @@ function EditPlanForm({ plan }: { plan: Plan }) {
               onChange={setSubject}
               showAllErrors={hasTriedToSave}
               disabled={isSaving}
+              ownEmail={ownEmail}
             />
           </>
         )}

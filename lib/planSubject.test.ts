@@ -5,8 +5,11 @@ import {
   calledNameExample,
   calledNamePlaceholder,
   describePlanSubject,
+  DEVICE_REMOVED_MESSAGE,
   EMPTY_PLAN_SUBJECT,
   getRelationshipLabel,
+  isBlankName,
+  isDeviceRemovedError,
   isPlanRelationship,
   isPlanSubjectValid,
   PLAN_RELATIONSHIP_OPTIONS,
@@ -14,7 +17,9 @@ import {
   planDetailsErrorMessage,
   toPlanSubjectInput,
   tidyDisplayName,
+  tidyOptionalName,
   validateDisplayName,
+  validateOptionalName,
   validatePlanSubject,
   type PlanSubjectValues,
 } from "./planSubject";
@@ -57,7 +62,7 @@ describe("validatePlanSubject", () => {
   it("flags names the API would reject", () => {
     expect(
       validatePlanSubject(values({ firstName: "www.example.com" })).firstName,
-    ).toMatch(/web address/);
+    ).toMatch(/web or email address/);
     expect(
       validatePlanSubject(values({ lastName: "a".repeat(61) })).lastName,
     ).toMatch(/60 characters/);
@@ -88,6 +93,95 @@ describe("validatePlanSubject", () => {
     expect(
       validatePlanSubject(values({ calledName: "Mo\u200Bm" })).calledName,
     ).toBeUndefined();
+  });
+
+  it("treats an optional field that only holds invisible characters as empty", () => {
+    // A pasted zero-width space, a blank filler, a lone joiner: the field
+    // looks empty, so nothing blocks the save.
+    for (const invisible of ["\u200B", "\u3164", " \u200B\u2800 ", "\u200D"]) {
+      const errors = validatePlanSubject(
+        values({ lastName: invisible, calledName: invisible }),
+      );
+      expect(errors).toEqual({});
+    }
+  });
+
+  it("asks for the first name when it only holds invisible characters", () => {
+    for (const invisible of ["\u200B", "\u3164", "\u200D", "\uFE0F"]) {
+      expect(
+        validatePlanSubject(values({ firstName: invisible })).firstName,
+      ).toBe("Please add their first name.");
+    }
+  });
+
+  it("refuses the user's own email, in any letter case", () => {
+    const ownEmail = "sam@example.com";
+    const message =
+      "That’s your own email. You can leave this blank if they don’t have one.";
+    for (const email of ["sam@example.com", " Sam@Example.COM "]) {
+      expect(validatePlanSubject(values({ email }), ownEmail).email).toBe(
+        message,
+      );
+    }
+    expect(
+      validatePlanSubject(
+        values({ email: "sam@example.com" }),
+        " SAM@example.com ",
+      ).email,
+    ).toBe(message);
+  });
+
+  it("accepts another email, or any email when the user's own isn't known", () => {
+    expect(
+      validatePlanSubject(
+        values({ email: "linda@example.com" }),
+        "sam@example.com",
+      ).email,
+    ).toBeUndefined();
+    for (const ownEmail of [undefined, null, "", "  "]) {
+      expect(
+        validatePlanSubject(values({ email: "sam@example.com" }), ownEmail)
+          .email,
+      ).toBeUndefined();
+    }
+    // A blank field is never the user's own email
+    expect(
+      validatePlanSubject(values({ email: "" }), "").email,
+    ).toBeUndefined();
+  });
+});
+
+describe("names with nothing to see in an optional field", () => {
+  it("counts spaces and invisible characters as blank", () => {
+    for (const blank of [
+      "",
+      "   ",
+      "\u200B",
+      "\u3164",
+      "\u200D",
+      "\u200C \uFE0F",
+    ]) {
+      expect(isBlankName(blank)).toBe(true);
+    }
+    for (const name of ["Mom", "♥", "Mo\u200Bm", "\u{1F468}\u200D\u{1F469}"]) {
+      expect(isBlankName(name)).toBe(false);
+    }
+  });
+
+  it("passes a blank optional name and checks any other", () => {
+    expect(validateOptionalName("\u200B", 60)).toBeUndefined();
+    expect(validateOptionalName("\u200D", 60)).toBeUndefined();
+    expect(validateOptionalName("www.example.com", 60)).toMatch(
+      /web or email address/,
+    );
+    // A lone accent can be seen, so it is still checked
+    expect(validateOptionalName("\u0301", 60)).toMatch(/at least one letter/);
+  });
+
+  it("saves a blank optional name as null", () => {
+    expect(tidyOptionalName("\u200D")).toBeNull();
+    expect(tidyOptionalName(" \u200B ")).toBeNull();
+    expect(tidyOptionalName(" Mo\u200Bm ")).toBe("Mom");
   });
 });
 
@@ -131,14 +225,19 @@ describe("validateDisplayName", () => {
     expect(validateDisplayName("Mom\u202E", 60)).toBeUndefined();
     // 40 visible characters with a hidden one still fit in 40
     expect(validateDisplayName(`${"a".repeat(40)}\u200B`, 40)).toBeUndefined();
-    // Nothing left to see
+    // Nothing left to see. An optional field treats this as blank instead
+    // (validateOptionalName); a caller that requires the name gets a message.
     expect(validateDisplayName("\u3164", 60)).toMatch(/at least one letter/);
     expect(validateDisplayName("\u200B\u2800", 60)).toMatch(
       /at least one letter/,
     );
     // A link split by a hidden character is still a link
-    expect(validateDisplayName("exam\u200Bple.com", 60)).toMatch(/web address/);
-    expect(validateDisplayName("www\u2060.example", 60)).toMatch(/web address/);
+    expect(validateDisplayName("exam\u200Bple.com", 60)).toMatch(
+      /web or email address/,
+    );
+    expect(validateDisplayName("www\u2060.example", 60)).toMatch(
+      /web or email address/,
+    );
   });
 
   it("rejects a link in any letter case", () => {
@@ -175,7 +274,7 @@ describe("validateDisplayName", () => {
       "1.2.3.4/x",
     ];
     for (const name of links) {
-      expect(validateDisplayName(name, 60)).toMatch(/web address/);
+      expect(validateDisplayName(name, 60)).toMatch(/web or email address/);
     }
   });
 
@@ -225,9 +324,16 @@ describe("planDetailsErrorMessage", () => {
   it("explains a removed device instead of asking to try again", () => {
     const removed = new Error("This device's key has been deactivated");
     removed.name = "DeviceKeyRevokedError";
-    expect(planDetailsErrorMessage(removed, "Try again.")).toContain(
-      "removed from your account",
+    expect(isDeviceRemovedError(removed)).toBe(true);
+    expect(isDeviceRemovedError(new Error("offline"))).toBe(false);
+    expect(planDetailsErrorMessage(removed, "Try again.")).toBe(
+      DEVICE_REMOVED_MESSAGE,
     );
+    expect(DEVICE_REMOVED_MESSAGE).toBe(
+      "This device was removed from your account, so it can’t add a plan. To use it again, link it from another device in Settings.",
+    );
+    // Signing out and back in doesn't bring a removed device back
+    expect(DEVICE_REMOVED_MESSAGE).not.toMatch(/sign out|sign back in/i);
   });
 
   const fallback = "Please try again in a moment.";
@@ -235,7 +341,9 @@ describe("planDetailsErrorMessage", () => {
   it("asks for a second look when the API refused the details", () => {
     expect(
       planDetailsErrorMessage(new ApiClientError("Bad Request", 400), fallback),
-    ).toMatch(/wasn’t accepted/);
+    ).toBe(
+      "Something in these details wasn’t accepted. Please check them, then try again.",
+    );
   });
 
   it("keeps the screen's own message for anything else", () => {
@@ -298,6 +406,12 @@ describe("toPlanSubjectInput", () => {
       forRelationship: null,
       forEmail: null,
     });
+  });
+
+  it("sends an optional field that only holds invisible characters as null", () => {
+    expect(
+      toPlanSubjectInput(values({ lastName: "\u200D", calledName: "\u200B" })),
+    ).toMatchObject({ forLastName: null, forCalledName: null });
   });
 
   it("round-trips a plan's details through the form", () => {

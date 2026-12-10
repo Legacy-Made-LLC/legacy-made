@@ -38,6 +38,11 @@ interface PlanSubjectFormProps {
   showAllErrors?: boolean;
   /** Make every field read-only, e.g. while saving */
   disabled?: boolean;
+  /**
+   * The signed-in user's email. "Their email" can't be the same address;
+   * the field says so when it is.
+   */
+  ownEmail?: string | null;
 }
 
 /** Relationship choices in the shape Select takes. */
@@ -54,6 +59,7 @@ export function PlanSubjectForm({
   onChange,
   showAllErrors = false,
   disabled = false,
+  ownEmail,
 }: PlanSubjectFormProps) {
   // Fields the user has left, so a message doesn't appear while they type.
   const [visitedFields, setVisitedFields] = useState<
@@ -61,7 +67,7 @@ export function PlanSubjectForm({
   >({});
   const [isEmailNoteOpen, setIsEmailNoteOpen] = useState(false);
 
-  const errors = validatePlanSubject(values);
+  const errors = validatePlanSubject(values, ownEmail);
 
   const errorFor = (field: PlanSubjectField): string | undefined =>
     showAllErrors || visitedFields[field] ? errors[field] : undefined;

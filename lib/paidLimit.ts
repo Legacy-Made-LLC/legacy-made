@@ -5,6 +5,9 @@
  * there would offer them the subscription they have. They get an info sheet
  * instead.
  *
+ * Also here: what an account sees when it can't add another plan, which for
+ * some Free accounts is a note too (see planLimitResponse).
+ *
  * Wording: "subscription" is what the user pays for; "plan" is one person's
  * plan in the app. An account can hold several plans, so the two are never
  * mixed.
@@ -39,21 +42,163 @@ export const PLAN_LIMIT_NOTE_TIER_UNKNOWN =
 /** What a screen does when the account can't add another plan. */
 export type PlanLimitResponse = "paywall" | "note";
 
+/** What the app knows about an account that can't add another plan. */
+export interface PlanLimitAccount {
+  /** Whether the account's own subscription has loaded */
+  isKnown: boolean;
+  /** Whether that subscription is the Free tier */
+  isFree: boolean;
+  /** Plans the account owns now */
+  ownedPlanCount: number;
+  /**
+   * Plans the account's subscription includes, counting the first; null
+   * when unknown or unlimited
+   */
+  plansIncluded: number | null;
+  /**
+   * Plans the subscription on sale (Individual) includes, counting the
+   * first; null when unknown or unlimited
+   */
+  plansOnSale: number | null;
+}
+
+/**
+ * The server's numbers from a refused "create plan" request. They are newer
+ * than what the app had loaded when it sent the request.
+ */
+export interface PlanLimitRefusal {
+  /** Plans the account includes, counting the first; null when not sent */
+  plansIncluded: number | null;
+  /** Plans the account owns; null when not sent */
+  ownedPlanCount: number | null;
+}
+
+/** A whole number of zero or more, as the server sends a count or a limit. */
+const isCount = (value: number | undefined): value is number =>
+  value !== undefined && Number.isInteger(value) && value >= 0;
+
+/**
+ * Read the plan numbers out of the server's refusal of a new plan.
+ * @param details the refusal's `details` for the `family_profiles` quota,
+ *   which counts plans beyond the first; undefined when the server sent none
+ * @returns the numbers counting the first plan; null for each one missing
+ */
+export function planLimitRefusalFrom(
+  details: { limit?: number; current?: number } | undefined,
+): PlanLimitRefusal {
+  return {
+    plansIncluded: isCount(details?.limit) ? details.limit + 1 : null,
+    ownedPlanCount: isCount(details?.current) ? details.current + 1 : null,
+  };
+}
+
+/**
+ * How many plans the account owns: the larger of what the app has loaded
+ * and what a refusal reported.
+ */
+function ownedPlanCountOf(
+  account: PlanLimitAccount,
+  refusal: PlanLimitRefusal | null,
+): number {
+  return Math.max(account.ownedPlanCount, refusal?.ownedPlanCount ?? 0);
+}
+
+/**
+ * True when the account already owns as many plans as the subscription on
+ * sale includes, so buying it would make no room.
+ */
+function ownsAllPlansOnSale(
+  account: PlanLimitAccount,
+  refusal: PlanLimitRefusal | null,
+): boolean {
+  return (
+    account.plansOnSale !== null &&
+    ownedPlanCountOf(account, refusal) >= account.plansOnSale
+  );
+}
+
 /**
  * Whether the plan limit opens the paywall or shows a plain note.
  * - Free: the paywall, since upgrading makes room.
+ * - Free, but already owning as many plans as the subscription on sale
+ *   includes (plans kept after a subscription ended): a note. The paywall
+ *   would promise room it can't give.
  * - A subscriber: a note; there is nothing more to buy.
  * - Subscription not loaded: a note too. The Free defaults stand in until
  *   it loads, and selling an upgrade to someone who may already subscribe
  *   would be wrong.
- * @param tier.isKnown whether the account's own subscription has loaded
- * @param tier.isFree whether that subscription is the Free tier
+ * @param account the account's subscription and plan counts
+ * @param refusal the server's numbers, when it refused a create
  */
-export function planLimitResponse(tier: {
-  isKnown: boolean;
-  isFree: boolean;
-}): PlanLimitResponse {
-  return tier.isKnown && tier.isFree ? "paywall" : "note";
+export function planLimitResponse(
+  account: PlanLimitAccount,
+  refusal: PlanLimitRefusal | null = null,
+): PlanLimitResponse {
+  if (!account.isKnown || !account.isFree) return "note";
+  return ownsAllPlansOnSale(account, refusal) ? "note" : "paywall";
+}
+
+/** "1 plan", "3 plans". */
+const countPlans = (count: number) =>
+  `${count} ${count === 1 ? "plan" : "plans"}`;
+
+/**
+ * The note for a Free account that owns as many plans as the subscription
+ * on sale includes, or more.
+ * @param ownedPlanCount plans the account owns
+ * @param plansOnSale plans the subscription on sale includes
+ */
+export function plansOnSaleReachedNote(
+  ownedPlanCount: number,
+  plansOnSale: number,
+): string {
+  return ownedPlanCount > plansOnSale
+    ? `You have ${countPlans(ownedPlanCount)}, which is more than a subscription includes.`
+    : `You have ${countPlans(ownedPlanCount)}, which is as many as a subscription includes.`;
+}
+
+/**
+ * The note after the server refuses a new plan, built from its numbers.
+ * It doesn't say "subscription": what the app had loaded was out of date,
+ * so the account may be on Free.
+ * @param plansIncluded plans the server says the account includes, counting
+ *   the first; null when it sent no number
+ */
+export function planLimitRefusalNote(plansIncluded: number | null): string {
+  if (plansIncluded === null || plansIncluded < 1) {
+    return PLAN_LIMIT_NOTE_TIER_UNKNOWN;
+  }
+  return `Your account includes ${countPlans(plansIncluded)}, and you\u2019ve reached that number.`;
+}
+
+/**
+ * The plain note for an account that can't add a plan and isn't shown the
+ * paywall (see planLimitResponse).
+ * 1. Owns as many plans as the subscription on sale includes: say so.
+ * 2. The server refused a create: its numbers, or wording without a number.
+ * 3. Subscription not loaded, or Free: wording that names no subscription.
+ * 4. A subscriber: how many plans the subscription includes.
+ * @param account the account's subscription and plan counts
+ * @param refusal the server's numbers, when it refused a create
+ */
+export function planLimitNoteFor(
+  account: PlanLimitAccount,
+  refusal: PlanLimitRefusal | null = null,
+): string {
+  if (
+    account.isKnown &&
+    account.isFree &&
+    account.plansOnSale !== null &&
+    ownsAllPlansOnSale(account, refusal)
+  ) {
+    return plansOnSaleReachedNote(
+      ownedPlanCountOf(account, refusal),
+      account.plansOnSale,
+    );
+  }
+  if (refusal) return planLimitRefusalNote(refusal.plansIncluded);
+  if (!account.isKnown || account.isFree) return PLAN_LIMIT_NOTE_TIER_UNKNOWN;
+  return planLimitNote(account.plansIncluded);
 }
 
 /**

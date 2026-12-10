@@ -50,6 +50,10 @@ import { toast } from "@/hooks/useToast";
 import { isQuotaExceededFor } from "@/lib/entitlementHelpers";
 import { logger } from "@/lib/logger";
 import { possessive } from "@/lib/planDisplay";
+import {
+  DEVICE_REMOVED_MESSAGE,
+  isDeviceRemovedError,
+} from "@/lib/planSubject";
 
 /** A message under the "Start my plan" card. */
 interface StartPlanNotice {
@@ -115,6 +119,22 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
   const [invitationNotice, setInvitationNotice] =
     useState<InvitationNotice | null>(null);
 
+  // Drop a plan-limit note under "Start my plan" when the limit it describes
+  // changes: after the numbers refresh (the subscription loaded, a plan was
+  // added or removed elsewhere) the sentence may no longer be true. A failure
+  // message stays until the next try.
+  const limitState = [canAdd, isAtIncludedLimit, limitNote].join("|");
+  const [noticeLimitState, setNoticeLimitState] = useState(limitState);
+  if (noticeLimitState !== limitState) {
+    setNoticeLimitState(limitState);
+    if (startPlanNotice && !startPlanNotice.isError) setStartPlanNotice(null);
+  }
+  // The same sentence is never on screen twice: while it sits under "Start
+  // my plan", the copy at the bottom steps aside.
+  const isStartCardShown = !ownPlan && !isLoadingPlans;
+  const isLimitNoteUnderStartCard =
+    isStartCardShown && startPlanNotice?.message === limitNote;
+
   // Clear the app's notification badge each time this tab is shown.
   useFocusEffect(
     useCallback(() => {
@@ -134,10 +154,12 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
       return;
     }
 
-    // The paywall for a Free account, otherwise a plain note under the card.
-    const showPlanLimit = () =>
-      showLimit((note) =>
-        setStartPlanNotice({ message: note, isError: false }),
+    // The paywall when upgrading would make room, otherwise a plain note
+    // under the card. A refusal from the server brings its own numbers.
+    const showPlanLimit = (refusedWith?: unknown) =>
+      showLimit(
+        (note) => setStartPlanNotice({ message: note, isError: false }),
+        { refusedWith },
       );
     if (!canAdd) {
       showPlanLimit();
@@ -153,13 +175,15 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
       // on another device).
       if (isQuotaExceededFor(error, "family_profiles")) {
         logger.info("Plan limit reached while starting the user's own plan");
-        showPlanLimit();
+        showPlanLimit(error);
         return;
       }
       logger.error("Couldn't start the user's own plan", error);
       setStartPlanNotice({
-        message:
-          "We couldn’t start your plan just now. Please try again in a moment.",
+        // A removed device can't add a plan; trying again won't help.
+        message: isDeviceRemovedError(error)
+          ? DEVICE_REMOVED_MESSAGE
+          : "We couldn’t start your plan just now. Please try again in a moment.",
         isError: true,
       });
     }
@@ -383,7 +407,9 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
 
       {/* Add a person: the button, or a plain note once every plan is used */}
       {isAtIncludedLimit ? (
-        <Text style={[styles.quietNote, styles.limitNote]}>{limitNote}</Text>
+        !isLimitNoteUnderStartCard && (
+          <Text style={[styles.quietNote, styles.limitNote]}>{limitNote}</Text>
+        )
       ) : (
         <Pressable
           onPress={handleAddPerson}

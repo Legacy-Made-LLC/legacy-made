@@ -314,18 +314,18 @@ describe("formatLimit", () => {
 });
 
 describe("welcomePlanLine", () => {
-  it("names the plan and its renewal date", () => {
+  it("names the subscription and its renewal date", () => {
     expect(welcomePlanLine("year", "2027-12-04T18:00:00Z", true)).toBe(
-      "Your annual plan renews December 4, 2027.",
+      "Your annual subscription renews December 4, 2027.",
     );
     expect(welcomePlanLine("month", "2027-01-04T18:00:00Z", true)).toBe(
-      "Your monthly plan renews January 4, 2027.",
+      "Your monthly subscription renews January 4, 2027.",
     );
   });
 
   it("says 'active until' when it won't renew", () => {
     expect(welcomePlanLine("year", "2027-12-04T18:00:00Z", false)).toBe(
-      "Your annual plan is active until December 4, 2027.",
+      "Your annual subscription is active until December 4, 2027.",
     );
   });
 

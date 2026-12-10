@@ -120,6 +120,9 @@ export interface WelcomeCopy {
  * offering's metadata. Anything missing keeps the variant's built-in copy,
  * so a change here ships instantly with no app release.
  *
+ * One exception: on the plan-limit paywall the headline and subhead are the
+ * app's own and win over the offering's (see paywallCopyFor).
+ *
  * Metadata keys (all optional):
  * - `plan_name`: what customers see the paid plan called, e.g. "Individual".
  * - `eyebrow`, `headline`, `subhead`: the hero. `headline` marks its accent
@@ -407,9 +410,11 @@ export function formatLimit(feature: QuotaFeature, limit: number): string {
 }
 
 /**
- * The plan line on the post-purchase welcome, e.g. "Your annual plan renews
- * December 4, 2027." Built from RevenueCat's verified entitlement.
- * @param period the plan just bought, when known
+ * The subscription line on the post-purchase welcome, e.g. "Your annual
+ * subscription renews December 4, 2027." Built from RevenueCat's verified
+ * entitlement. It says "subscription": on screens that also list plans,
+ * "plan" means one person's plan.
+ * @param period the billing period just bought, when known
  * @param expirationDate the entitlement's ISO expiration, or null if lifetime
  * @param willRenew whether the store will renew it
  * @returns null when there's nothing reliable to say
@@ -419,12 +424,12 @@ export function welcomePlanLine(
   expirationDate: string | null | undefined,
   willRenew: boolean,
 ): string | null {
-  const plan =
+  const subscription =
     period === "year"
-      ? "annual plan"
+      ? "annual subscription"
       : period === "month"
-        ? "monthly plan"
-        : "plan";
+        ? "monthly subscription"
+        : "subscription";
   if (!expirationDate) return null;
   const date = new Date(expirationDate);
   if (Number.isNaN(date.getTime())) return null;
@@ -434,8 +439,8 @@ export function welcomePlanLine(
     year: "numeric",
   });
   return willRenew
-    ? `Your ${plan} renews ${day}.`
-    : `Your ${plan} is active until ${day}.`;
+    ? `Your ${subscription} renews ${day}.`
+    : `Your ${subscription} is active until ${day}.`;
 }
 
 /**

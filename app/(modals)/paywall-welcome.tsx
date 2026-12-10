@@ -42,7 +42,8 @@ const BADGE_ENTERING = ZoomIn.springify(600).dampingRatio(0.6).delay(100);
 /** How long the screen waits for the offering's wording before using its own. */
 const COPY_FALLBACK_MS = 1500;
 
-const MANAGE_NOTE = "You can manage your plan anytime from your account.";
+const MANAGE_NOTE =
+  "You can manage your subscription anytime from your account.";
 
 /** Built-in wording; each line can be replaced by the offering's `welcome`. */
 const DEFAULT_WELCOME: Required<WelcomeCopy> = {
