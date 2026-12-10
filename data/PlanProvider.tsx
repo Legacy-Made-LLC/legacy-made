@@ -19,6 +19,7 @@ import type {
 } from "@/api";
 import { useKeyValue, useUserStorageValue } from "@/contexts/KeyValueContext";
 import { usePlansQuery } from "@/hooks/queries/usePlanQuery";
+import { findOriginalPlanId } from "@/lib/planDeletion";
 import { queryKeys } from "@/lib/queryKeys";
 import { useAuth } from "@clerk/expo";
 import { useQueryClient } from "@tanstack/react-query";
@@ -88,10 +89,20 @@ interface PlanContextType {
   activeOwnedPlan: Plan | null;
   /** ID of the owned plan in use */
   activeOwnedPlanId: string | null;
-  /** ID of the oldest plan the user owns (the only plan on older app versions) */
+  /**
+   * ID of the account's original plan (the only plan on app versions before
+   * 1.5.0), or null when the user no longer has it: see findOriginalPlanId.
+   * Named for the time before plans could be deleted, when it was always
+   * the oldest plan.
+   */
   oldestOwnedPlanId: string | null;
   /** Make one of the user's owned plans the active plan */
   switchToOwnedPlan: (planId: string) => void;
+  /**
+   * Stop remembering a plan as the one in use. For a plan that was just
+   * deleted: without this, restoring it later would open it by itself.
+   */
+  forgetOwnedPlan: (planId: string) => void;
   /** True when the active plan is one the user manages for someone else */
   isSteward: boolean;
 
@@ -133,15 +144,6 @@ function pickActiveOwnedPlan(
   );
 }
 
-/** ID of the plan with the earliest `createdAt`. */
-function findOldestPlanId(ownedPlans: Plan[]): string | null {
-  let oldest: Plan | null = null;
-  for (const plan of ownedPlans) {
-    if (!oldest || plan.createdAt < oldest.createdAt) oldest = plan;
-  }
-  return oldest?.id ?? null;
-}
-
 export function PlanProvider({ children }: PlanProviderProps) {
   const { data, isLoading, error } = usePlansQuery();
   const queryClient = useQueryClient();
@@ -165,6 +167,15 @@ export function PlanProvider({ children }: PlanProviderProps) {
     (planId: string) => {
       userStorage.set(ACTIVE_OWNED_PLAN_KEY, planId);
       setActiveSharedPlan(null);
+    },
+    [userStorage],
+  );
+
+  const forgetOwnedPlan = useCallback(
+    (planId: string) => {
+      if (userStorage.getString(ACTIVE_OWNED_PLAN_KEY) === planId) {
+        userStorage.remove(ACTIVE_OWNED_PLAN_KEY);
+      }
     },
     [userStorage],
   );
@@ -222,8 +233,9 @@ export function PlanProvider({ children }: PlanProviderProps) {
       selfPlan: ownedPlans.find((plan) => plan.planType === "self") ?? null,
       activeOwnedPlan,
       activeOwnedPlanId: activeOwnedPlan?.id ?? null,
-      oldestOwnedPlanId: findOldestPlanId(ownedPlans),
+      oldestOwnedPlanId: findOriginalPlanId(ownedPlans),
       switchToOwnedPlan,
+      forgetOwnedPlan,
       isSteward:
         activeSharedPlan === null && activeOwnedPlan?.planType === "dependent",
 
@@ -259,6 +271,7 @@ export function PlanProvider({ children }: PlanProviderProps) {
     error,
     refetch,
     switchToOwnedPlan,
+    forgetOwnedPlan,
     viewSharedPlan,
     returnToOwnedPlan,
   ]);

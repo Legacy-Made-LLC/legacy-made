@@ -53,9 +53,11 @@ export {
 } from './useMessagesMutations';
 
 // Plan
-export { usePlansQuery } from './usePlanQuery';
+export { useDeletedPlansQuery, usePlansQuery } from './usePlanQuery';
 export {
   useCreatePlanMutation,
+  useDeletePlanMutation,
+  useRestorePlanMutation,
   useUpdatePlanMutation,
   type CreatePlanInput,
 } from './usePlanMutations';

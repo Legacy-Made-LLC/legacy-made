@@ -2,8 +2,8 @@
  * PlansOverview - Every plan the account can open
  *
  * In order: the user's own plan (or a card to start it), the plans they
- * manage for other people, the plans shared with them, then "Add a plan for
- * someone".
+ * manage for other people, the plans shared with them, "Add a plan for
+ * someone", then the plans they deleted that can still be restored.
  *
  * Tapping a plan shows its detail screen. Opening a plan is a separate,
  * deliberate button there.
@@ -30,6 +30,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SharedPlanCard } from "@/components/family/SharedPlanCard";
+import { DeletedPlans } from "@/components/plans/DeletedPlans";
 import { PlanCard } from "@/components/plans/PlanCard";
 import { AnimatedListItem } from "@/components/ui/AnimatedListItem";
 import { Button } from "@/components/ui/Button";
@@ -459,6 +460,9 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
           <Text style={styles.addButtonText}>Add a plan for someone</Text>
         </Pressable>
       )}
+
+      {/* Plans deleted in the last 30 days, with a way back */}
+      <DeletedPlans />
     </ScrollView>
   );
 }

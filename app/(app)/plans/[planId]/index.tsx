@@ -7,6 +7,7 @@
  * - a way to edit its name and details
  * - who can see it (see PlanTrustedContacts)
  * - its Legacy Made recovery switch (see PlanRecoverySwitch)
+ * - "Delete this plan", which asks first and can be undone for 30 days
  *
  * For a plan shared with the user: its name, who shared it, the access they
  * were given, and "Open this plan". Recovery belongs to the plan's owner, so
@@ -18,8 +19,16 @@
 
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { describeSharedPlanAccess } from "@/components/family/SharedPlanCard";
@@ -32,13 +41,19 @@ import { Card } from "@/components/ui/Card";
 import { SkeletonCard } from "@/components/ui/SkeletonCard";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
+import { useDeletePlanMutation } from "@/hooks/queries";
 import {
   usePlanList,
   type OwnedPlanListItem,
   type PlanListItem,
   type SharedPlanListItem,
 } from "@/hooks/usePlanList";
-import { usePlanSwitching } from "@/hooks/usePlanSwitching";
+import { usePlanSwitching, useShowTab } from "@/hooks/usePlanSwitching";
+import { logger } from "@/lib/logger";
+import {
+  describeDeleteConfirmation,
+  describeDeleteError,
+} from "@/lib/planDeletion";
 import { getRelationshipLabel } from "@/lib/planSubject";
 
 /** Chip size at the top of the screen. */
@@ -58,11 +73,56 @@ export default function PlanDetailScreen() {
   ];
   const item = everyPlan.find((candidate) => candidate.id === planId) ?? null;
 
+  const showTab = useShowTab();
+  const deleteMutation = useDeletePlanMutation();
+  const deletePlan = deleteMutation.mutateAsync;
+  // True from the moment the person confirms until this screen closes. The
+  // plan leaves the list before the screen does, and must not be reported
+  // as "isn't available anymore" in between.
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  /** Deletes the plan once the person has confirmed, then shows Plans. */
+  const handleDelete = async (plan: OwnedPlanListItem["plan"]) => {
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      await deletePlan(plan.id);
+      // The Plans list now shows it under "Recently deleted", with Restore.
+      showTab("/(app)/(tabs)/plans");
+    } catch (error) {
+      logger.error("Couldn't delete a plan", error, { planId: plan.id });
+      setDeleteError(describeDeleteError(error));
+      setIsDeleting(false);
+    }
+  };
+
+  /** Asks before deleting: what goes, who is told, and how long it keeps. */
+  const confirmDelete = (plan: OwnedPlanListItem["plan"]) => {
+    const confirmation = describeDeleteConfirmation(plan);
+    Alert.alert(confirmation.title, confirmation.message, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: confirmation.confirmLabel,
+        style: "destructive",
+        onPress: () => {
+          handleDelete(plan);
+        },
+      },
+    ]);
+  };
+
   if (!item) {
     const isStillLoading = isLoadingPlans || isLoadingShared;
     return (
       <View style={[styles.container, styles.content]}>
-        {isStillLoading ? (
+        {isDeleting ? (
+          <ActivityIndicator
+            style={styles.deleting}
+            color={colors.primary}
+            accessibilityLabel="Deleting this plan"
+          />
+        ) : isStillLoading ? (
           <SkeletonCard />
         ) : (
           <View style={styles.missing}>
@@ -112,14 +172,34 @@ export default function PlanDetailScreen() {
       {item.kind === "shared" ? (
         <SharedPlanDetail item={item} />
       ) : (
-        <OwnedPlanDetail item={item} />
+        <OwnedPlanDetail
+          item={item}
+          onDelete={() => confirmDelete(item.plan)}
+          isDeleting={isDeleting}
+          deleteError={deleteError}
+        />
       )}
     </ScrollView>
   );
 }
 
+interface OwnedPlanDetailProps {
+  item: OwnedPlanListItem;
+  /** Asks the person to confirm, then deletes the plan */
+  onDelete: () => void;
+  /** True while the delete is running */
+  isDeleting: boolean;
+  /** Why the last delete failed, shown under the button; null for none */
+  deleteError: string | null;
+}
+
 /** Detail for the user's own plan or a plan they manage. */
-function OwnedPlanDetail({ item }: { item: OwnedPlanListItem }) {
+function OwnedPlanDetail({
+  item,
+  onDelete,
+  isDeleting,
+  deleteError,
+}: OwnedPlanDetailProps) {
   const router = useRouter();
   const { switchToOwnedPlan } = usePlanSwitching();
   const { plan } = item;
@@ -202,6 +282,22 @@ function OwnedPlanDetail({ item }: { item: OwnedPlanListItem }) {
               description="Legacy Made can store a protected recovery backup for this plan, used only if you request help restoring access."
             />
           </Card>
+        </View>
+      </AnimatedListItem>
+
+      <AnimatedListItem index={4}>
+        <View style={styles.section}>
+          <Button
+            title="Delete this plan"
+            variant="destructive"
+            onPress={onDelete}
+            loading={isDeleting}
+          />
+          {deleteError && (
+            <Text style={styles.deleteError} accessibilityLiveRegion="polite">
+              {deleteError}
+            </Text>
+          )}
         </View>
       </AnimatedListItem>
     </>
@@ -338,6 +434,18 @@ const styles = StyleSheet.create({
     fontFamily: typography.fontFamily.medium,
     fontSize: typography.sizes.body,
     color: colors.primaryStrong,
+  },
+  // Delete
+  deleting: {
+    paddingTop: spacing.xl,
+  },
+  deleteError: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.bodySmall,
+    color: colors.error,
+    textAlign: "center",
+    lineHeight: typography.sizes.bodySmall * typography.lineHeights.relaxed,
+    marginTop: spacing.xs,
   },
   // Plan not found
   missing: {

@@ -1,7 +1,7 @@
 /**
  * Plan Mutations
  *
- * Create and edit the plans the user owns.
+ * Create, edit, delete and restore the plans the user owns.
  */
 
 import { useAuth } from "@clerk/expo";
@@ -10,13 +10,24 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/api";
 import { ApiClientError } from "@/api/errors";
 import type { PlansService } from "@/api/plans";
-import type { NewPlanDetails, Plan, UpdatePlanRequest } from "@/api/types";
+import type {
+  DeletedPlan,
+  NewPlanDetails,
+  Plan,
+  UpdatePlanRequest,
+} from "@/api/types";
 import { useOnboardingContext } from "@/data/OnboardingContext";
+import { usePlan } from "@/data/PlanProvider";
 import { storePlanDEK } from "@/lib/crypto/keys";
 import { startNewPlanEscrow } from "@/lib/crypto/planEscrow";
 import { prepareNewPlanDEK } from "@/lib/crypto/planKeys";
 import { logger } from "@/lib/logger";
 import { findCreatedPlan, mayHaveCreatedPlan } from "@/lib/planCreation";
+import {
+  withDeletedPlan,
+  withoutPlan,
+  withRestoredPlan,
+} from "@/lib/planDeletion";
 import { queryKeys } from "@/lib/queryKeys";
 
 /** What the caller supplies for a new plan; the key copies are added here. */
@@ -204,6 +215,105 @@ export function useUpdatePlanMutation() {
     onError: (error) => {
       if (error instanceof ApiClientError && error.statusCode === 404) {
         queryClient.invalidateQueries({ queryKey: queryKeys.plan.owned() });
+      }
+    },
+  });
+}
+
+/**
+ * What changes when a plan is deleted or restored, besides the two plan
+ * lists: the account's plan count (part of its entitlements) and which
+ * plans its backups cover.
+ */
+function invalidateAfterPlanCountChange(
+  queryClient: ReturnType<typeof useQueryClient>,
+) {
+  queryClient.invalidateQueries({ queryKey: queryKeys.entitlements.all() });
+  queryClient.invalidateQueries({
+    queryKey: queryKeys.crypto.backupStatusAll(),
+  });
+  // Both lists, as the API has them now.
+  queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
+}
+
+/**
+ * Delete a plan the user owns. The API keeps it for 30 days, during which
+ * useRestorePlanMutation brings it back.
+ *
+ * - The plan leaves the owned plans at once and joins the deleted ones.
+ * - Its key stays on this device: a restored plan needs it.
+ * - When it was the plan in use, the app goes on with another of the user's
+ *   plans (their own first), and the deleted one is forgotten as the plan
+ *   in use, so restoring it later doesn't open it by itself.
+ * - Not retried: each call can email the plan's trusted contacts.
+ */
+export function useDeletePlanMutation() {
+  const queryClient = useQueryClient();
+  const { plans } = useApi();
+  const { userId } = useAuth();
+  const { forgetOwnedPlan } = usePlan();
+
+  return useMutation({
+    retry: false,
+    mutationFn: (planId: string): Promise<DeletedPlan> => plans.remove(planId),
+    onSuccess: (deletedPlan) => {
+      forgetOwnedPlan(deletedPlan.id);
+      queryClient.setQueryData<Plan[]>(
+        queryKeys.plan.ownedBy(userId),
+        (owned) => withoutPlan(owned, deletedPlan.id),
+      );
+      queryClient.setQueryData<DeletedPlan[]>(
+        queryKeys.plan.deletedBy(userId),
+        (deleted) => withDeletedPlan(deleted, deletedPlan),
+      );
+      invalidateAfterPlanCountChange(queryClient);
+    },
+    // Most refusals mean this device's lists are out of date (the plan was
+    // deleted on another device, or the account is at its limit of deleted
+    // plans). Read them again.
+    onError: (error) => {
+      if (error instanceof ApiClientError && error.statusCode !== 0) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
+      }
+    },
+  });
+}
+
+/**
+ * Restore a plan the user deleted, as it was.
+ *
+ * - The plan leaves the deleted plans at once and rejoins the owned ones.
+ *   It isn't opened: the person opens it from its page.
+ * - Rejects with an entitlement error (QUOTA_EXCEEDED) when the account has
+ *   no room for it; see describeRestoreError for the other refusals.
+ * - Not retried: each call can email the plan's trusted contacts.
+ */
+export function useRestorePlanMutation() {
+  const queryClient = useQueryClient();
+  const { plans } = useApi();
+  const { userId } = useAuth();
+
+  return useMutation({
+    retry: false,
+    mutationFn: (planId: string): Promise<Plan> => plans.restore(planId),
+    onSuccess: (restoredPlan) => {
+      queryClient.setQueryData<DeletedPlan[]>(
+        queryKeys.plan.deletedBy(userId),
+        (deleted) => withoutPlan(deleted, restoredPlan.id),
+      );
+      queryClient.setQueryData<Plan[]>(
+        queryKeys.plan.ownedBy(userId),
+        (owned) => withRestoredPlan(owned, restoredPlan),
+      );
+      invalidateAfterPlanCountChange(queryClient);
+    },
+    // A refusal means this device's lists or plan count are out of date.
+    onError: (error) => {
+      if (error instanceof ApiClientError && error.statusCode !== 0) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.entitlements.all(),
+        });
       }
     },
   });

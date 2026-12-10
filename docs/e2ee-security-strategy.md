@@ -222,7 +222,7 @@ An account can own several plans (the user's own and plans they manage for other
 2. Otherwise the device has up to two candidates:
    - the server's `device` copy wrapped for this device's key version
    - the single DEK an app version before 1.5.0 stored (`e2ee_dek`), which is a candidate:
-     - only for the account's oldest plan (the only plan older versions knew; `GET /plans/me` is pinned to it)
+     - only for the account's original plan: the only plan older versions knew, which `GET /plans/me` is pinned to. The API marks it (`isOriginalPlan`); `findOriginalPlanId` in `lib/planDeletion.ts` reads the mark, and falls back to the oldest plan for an API that predates plan deletion. When the original plan is deleted or gone for good, no plan is marked and the DEK is a candidate for none. The code still calls this plan "the oldest plan" (`oldestOwnedPlanId`, `isOldestOwnedPlan`), from the time before a plan could be deleted.
      - never for a second plan: the first match is recorded in `e2ee_legacy_dek_plan`
      - not on a device whose key the server has deactivated
 3. A candidate is checked against the plan's encrypted items (entries, wishes, messages). AES-GCM only decrypts with the key an item was encrypted with, so an item that opens was encrypted with that key. Every item is tried before a key is ruled out, and an item that isn't in the app's encrypted format is skipped. The check shows a key is in use on the plan; it doesn't show who put the item there (see "What the check doesn't cover").
@@ -275,6 +275,13 @@ After the pre-1.5.0 DEK is adopted, the device uploads its own `device` copy (`u
     - Plans are kept one by one. A plan whose key isn't on the device afterward (its items couldn't be read to check a key the device already held, or the key couldn't be stored) is reported as not restored; the others still come back. A plan whose key is on the device counts as restored even if the upload of the device's copy failed: the plan opens, and when the server has no copy for this device's key, the copy is uploaded the next time the plan is opened (`uploadOwnDeviceCopy`). A copy the server already holds for this device's key is not replaced by that later upload.
   - The recovery screen waits for the plan list. When the list failed to load it can't tell which copies are for the person's plans, so it offers every option and runs its check if the list loads. The Legacy Made recovery and recovery document screens read the list again when a restore is started without it, through the query client (`PlanProvider`'s `refetch`), which doesn't wait for a connection: offline the person gets the "couldn't load your plans" notice at once, and when the list did load they are asked to try again. Device linking starts the same read without waiting for it, and shows the notice either way.
 - Device linking: the existing device wraps every owned plan's DEK for the new device's key.
+
+**A deleted plan** (the owner deleted it; the API keeps it for 30 days and then removes it for good):
+
+- The app keeps the plan's DEK on the device. A plan restored within its 30 days opens with it, and nothing prunes the keys of plans that were removed for good (a follow-up; the DEK of a plan whose data no longer exists opens nothing).
+- The deleted plan leaves the owned plans, so nothing in the app reads its data, wraps its DEK for another device, or covers it with a new recovery document while it is deleted. The copies the server already holds stay as they were, so a device or backup that could open the plan before can open it again once it is restored. Known gap: a recovery document made while a plan is deleted doesn't cover that plan, and the plan's copy for the older document stays on the server.
+- When the deleted plan was the one in use, the app goes on with another owned plan and forgets the deleted one as the plan in use (`forgetOwnedPlan`), so restoring it later puts it back in the list without opening it.
+- Delete and restore are in `useDeletePlanMutation` and `useRestorePlanMutation`; what the screens say is in `lib/planDeletion.ts`.
 
 **A device whose key the server deactivated** (reported lost from another device in My Devices):
 

@@ -1,7 +1,8 @@
 /**
  * Plans Query Hook
  *
- * TanStack Query hook for fetching the plans the user owns.
+ * TanStack Query hooks for fetching the plans the user owns, and the ones
+ * they deleted that can still be restored.
  */
 
 import { useAuth } from "@clerk/expo";
@@ -25,6 +26,28 @@ export function usePlansQuery() {
   return useQuery({
     queryKey: queryKeys.plan.ownedBy(userId),
     queryFn: () => plans.list(),
+    enabled: isLoaded && isSignedIn && !!userId,
+    staleTime: 5 * 60 * 1000, // 5 minutes
+    refetchOnWindowFocus: true,
+  });
+}
+
+/**
+ * Hook to fetch the plans the current user deleted that can still be
+ * restored, most recently deleted first.
+ *
+ * - Cached per user, like the owned plans.
+ * - Deleting or restoring a plan on this device updates the list directly
+ *   (see usePlanMutations); a change made on another device shows after the
+ *   stale time or the next app focus.
+ */
+export function useDeletedPlansQuery() {
+  const { plans, isSignedIn, isLoaded } = useApi();
+  const { userId } = useAuth();
+
+  return useQuery({
+    queryKey: queryKeys.plan.deletedBy(userId),
+    queryFn: () => plans.listDeleted(),
     enabled: isLoaded && isSignedIn && !!userId,
     staleTime: 5 * 60 * 1000, // 5 minutes
     refetchOnWindowFocus: true,
