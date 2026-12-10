@@ -1,4 +1,4 @@
-import { hasScreenOverTabs, type NavigationStateLike } from "./navigationState";
+import { isShowingTabs, type NavigationStateLike } from "./navigationState";
 
 /** Wrap the app stack's state the way Expo Router nests it. */
 const rootWithAppStack = (
@@ -18,26 +18,34 @@ const tabs = {
   state: { index: 1, routes: [{ name: "home" }, { name: "plans" }] },
 };
 
-describe("hasScreenOverTabs", () => {
-  it("is false on a tab", () => {
-    expect(
-      hasScreenOverTabs(rootWithAppStack({ index: 0, routes: [tabs] })),
-    ).toBe(false);
+describe("isShowingTabs", () => {
+  it("is true on a tab", () => {
+    expect(isShowingTabs(rootWithAppStack({ index: 0, routes: [tabs] }))).toBe(
+      true,
+    );
   });
 
-  it("is true with a screen open over the tabs", () => {
+  it("is false with a screen open over the tabs", () => {
     expect(
-      hasScreenOverTabs(
+      isShowingTabs(
         rootWithAppStack({
           index: 1,
           routes: [tabs, { name: "plans/[planId]/index" }],
         }),
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("is false before the app stack has a state of its own", () => {
-    expect(hasScreenOverTabs(rootWithAppStack(undefined))).toBe(false);
+  it("is false while the app stack is unmounted behind a loader", () => {
+    expect(isShowingTabs(rootWithAppStack(undefined))).toBe(false);
+  });
+
+  it("is false while the welcome list stands in for the tab navigator", () => {
+    expect(
+      isShowingTabs(
+        rootWithAppStack({ index: 0, routes: [{ name: "(tabs)" }] }),
+      ),
+    ).toBe(false);
   });
 
   it("is false when something other than the signed-in app is in front", () => {
@@ -49,21 +57,18 @@ describe("hasScreenOverTabs", () => {
           state: {
             index: 1,
             routes: [
-              {
-                name: "(app)",
-                state: { index: 1, routes: [tabs, { name: "plans/new" }] },
-              },
+              { name: "(app)", state: { index: 0, routes: [tabs] } },
               { name: "(modals)" },
             ],
           },
         },
       ],
     };
-    expect(hasScreenOverTabs(modalInFront)).toBe(false);
+    expect(isShowingTabs(modalInFront)).toBe(false);
   });
 
   it("is false without a state", () => {
-    expect(hasScreenOverTabs(undefined)).toBe(false);
-    expect(hasScreenOverTabs({ routes: [] })).toBe(false);
+    expect(isShowingTabs(undefined)).toBe(false);
+    expect(isShowingTabs({ routes: [] })).toBe(false);
   });
 });

@@ -16,6 +16,7 @@ import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect } from "react";
 
+import { useShowTab } from "@/hooks/usePlanSwitching";
 import { toast } from "@/hooks/useToast";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
@@ -55,6 +56,7 @@ type NotificationData =
 
 export function useNotificationListeners() {
   const router = useRouter();
+  const showTab = useShowTab();
   const queryClient = useQueryClient();
 
   // ── Invalidate query caches based on notification type ──────────────────
@@ -130,23 +132,27 @@ export function useNotificationListeners() {
 
         // Route based on notification type
         const notifData = data as NotificationData | undefined;
+        // A tap can arrive while the tabs aren't mounted (an account with
+        // no plan sees the welcome list, a loader covers the app at launch),
+        // so tabs are shown with showTab and the plan screen with navigate.
+        // A plain push there adds a second copy of the tabs or of the app.
         if (notifData?.type === "reminder") {
-          router.push("/(app)/(tabs)/home");
+          showTab("/(app)/(tabs)/home");
         } else if (
           notifData?.type === "invitation_accepted" ||
           notifData?.type === "invitation_declined"
         ) {
           // A trusted contact answered: show that plan and who can see it.
-          router.push({
+          router.navigate({
             pathname: "/plans/[planId]",
             params: { planId: notifData.planId },
           });
         } else {
-          router.push("/(app)/(tabs)/plans");
+          showTab("/(app)/(tabs)/plans");
         }
       },
     );
 
     return () => subscription.remove();
-  }, [router, invalidateCachesForNotification]);
+  }, [router, showTab, invalidateCachesForNotification]);
 }

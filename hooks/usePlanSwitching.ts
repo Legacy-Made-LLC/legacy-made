@@ -15,7 +15,7 @@ import { useCallback } from "react";
 import type { Plan, SharedPlan } from "@/api/types";
 import { usePlanTransition } from "@/contexts/PlanTransitionContext";
 import { usePlan } from "@/data/PlanProvider";
-import { hasScreenOverTabs } from "@/lib/navigationState";
+import { isShowingTabs } from "@/lib/navigationState";
 import { getOwnedPlanName, getSharedPlanName } from "@/lib/planDisplay";
 import { router, useNavigationContainerRef, type Href } from "expo-router";
 
@@ -29,7 +29,13 @@ const HOME_TAB: Href = "/(app)/(tabs)/home";
  *
  * It reads the navigation state when called, because it can be asked for
  * from a tab, from a screen over the tabs (plan detail, the header's plan
- * list) or from a screen that has already closed.
+ * list), from a screen that has already closed, or while the tabs aren't
+ * mounted (behind a loader, or with the welcome list in their place).
+ *
+ * - On the tabs: push, which the tab navigator turns into a tab switch.
+ * - Anywhere else: pop to the tabs. A push there would stop at a navigator
+ *   higher up and add a second copy of the tabs, or of the whole signed-in
+ *   app, that Back would then reveal.
  */
 export function useShowTab() {
   const navigationRef = useNavigationContainerRef();
@@ -39,11 +45,10 @@ export function useShowTab() {
       const rootState = navigationRef.isReady()
         ? navigationRef.getRootState()
         : undefined;
-      if (hasScreenOverTabs(rootState)) {
-        // Pop back to the tabs instead of stacking a second copy on top.
-        router.dismissTo(tabHref);
-      } else {
+      if (isShowingTabs(rootState)) {
         router.push(tabHref);
+      } else {
+        router.dismissTo(tabHref);
       }
     },
     [navigationRef],

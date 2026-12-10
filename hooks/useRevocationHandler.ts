@@ -15,7 +15,6 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { router } from "expo-router";
 import { useCallback } from "react";
 
 import { usePlanTransition } from "@/contexts/PlanTransitionContext";
@@ -23,6 +22,7 @@ import { usePlan } from "@/data/PlanProvider";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { queryKeys } from "@/lib/queryKeys";
 
+import { useShowTab } from "./usePlanSwitching";
 import { toast } from "./useToast";
 
 /**
@@ -37,6 +37,7 @@ export function useRevocationHandler() {
   const { transition } = usePlanTransition();
   const queryClient = useQueryClient();
   const { clearSharedDEKCache } = useCrypto();
+  const showTab = useShowTab();
 
   const handleRevocation = useCallback(() => {
     // Prevent concurrent calls — shared across all hook instances
@@ -48,7 +49,8 @@ export function useRevocationHandler() {
 
     transition("Returning", () => {
       returnToOwnedPlan();
-      router.push("/(app)/(tabs)/home");
+      // Closes an entry screen of the revoked plan if one is open
+      showTab("/(app)/(tabs)/home");
 
       // Clear the shared plan's decryption key from memory
       if (revokedPlanId) {
@@ -92,6 +94,7 @@ export function useRevocationHandler() {
     returnToOwnedPlan,
     queryClient,
     clearSharedDEKCache,
+    showTab,
   ]);
 
   return { handleRevocation };

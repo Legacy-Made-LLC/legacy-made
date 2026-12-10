@@ -21,17 +21,24 @@ export interface NavigationStateLike {
 /** Name of the route group that holds the signed-in app. */
 const APP_GROUP = "(app)";
 
+/** Name of the route group that holds the tabs, first in the app stack. */
+const TABS_GROUP = "(tabs)";
+
 /**
- * Whether a screen is open over the tabs (plan detail, an entry form).
+ * Whether the tabs are what is on screen: the signed-in app is in front,
+ * nothing is open over the tabs, and the tab navigator is mounted.
  *
- * Follows the focused route down to the "(app)" stack and checks whether
- * anything sits above its first route, the tabs.
+ * This decides how to show a tab (see useShowTab):
+ * - true: the link reaches the tab navigator, which switches tabs.
+ * - false: a link pushed now would stop at a navigator higher up and add a
+ *   second copy of the tabs, or of the whole signed-in app, on top. That is
+ *   the case with a screen over the tabs, a modal in front, the welcome
+ *   list in place of the tabs, or the app stack unmounted behind a loader.
  *
  * @param rootState the navigation container's root state, or undefined
  *   before it is ready
- * @returns false when the signed-in app isn't in front (a modal, sign-in)
  */
-export function hasScreenOverTabs(
+export function isShowingTabs(
   rootState: NavigationStateLike | undefined,
 ): boolean {
   let state = rootState;
@@ -39,7 +46,10 @@ export function hasScreenOverTabs(
     const focusedRoute = state.routes[state.index ?? 0];
     if (!focusedRoute) return false;
     if (focusedRoute.name === APP_GROUP) {
-      return (focusedRoute.state?.index ?? 0) > 0;
+      const appStack = focusedRoute.state;
+      if (!appStack || (appStack.index ?? 0) > 0) return false;
+      const firstRoute = appStack.routes[0];
+      return firstRoute?.name === TABS_GROUP && firstRoute.state !== undefined;
     }
     state = focusedRoute.state;
   }
