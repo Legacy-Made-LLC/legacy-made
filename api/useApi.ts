@@ -29,9 +29,7 @@ import { createWishesService } from "./wishes";
  *
  *   useEffect(() => {
  *     if (isSignedIn) {
- *       plans.getMyPlan().then(plan => {
- *         entries.listContacts(plan.id).then(setContacts);
- *       });
+ *       plans.list().then(setOwnedPlans);
  *     }
  *   }, [isSignedIn]);
  * }

@@ -42,6 +42,7 @@ export default function ContactFormScreen() {
     setContactLastName,
     contactRelationship,
     setContactRelationship,
+    clearContactAnswers,
   } = useOnboardingContext();
   const copy = getContactFormCopy(
     audience,
@@ -86,7 +87,12 @@ export default function ContactFormScreen() {
     setContactRelationship,
   ]);
 
+  // Skipping means no contact, even when something was typed. The form is
+  // emptied too: this screen stays mounted under the next one, and it copies
+  // its fields back into the onboarding answers.
   const handleSkip = () => {
+    form.reset({ firstName: "", lastName: "", relationship: "" });
+    clearContactAnswers();
     router.push("/(onboarding)/account-creation");
   };
 

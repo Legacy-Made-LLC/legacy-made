@@ -9,6 +9,11 @@ import React, {
 import type { PlanRelationship } from "@/api/types";
 import { useGlobalStorageValue, useKeyValue } from "@/contexts/KeyValueContext";
 import { logger } from "@/lib/logger";
+import {
+  parseStoredPlanIntent,
+  PENDING_PLAN_INTENT_KEY,
+  serializePlanIntent,
+} from "@/lib/planIntent";
 
 const ONBOARDING_COMPLETE_KEY = "legacy_made_onboarding_complete";
 
@@ -53,14 +58,19 @@ interface OnboardingContextType {
   setHasCompletedInitialOnboarding: (value: boolean) => void;
   isOnboardingStateLoaded: boolean;
 
-  // Pending contact for after authentication
+  // The contact typed in onboarding, saved on the plan onboarding creates.
+  // Set while the account creation screen is showing. Kept in memory only:
+  // it holds someone's name, phone and email, and nothing on the device
+  // could encrypt it before the account exists.
   pendingContact: PendingContact | null;
   setPendingContact: (contact: PendingContact | null) => void;
   clearPendingContact: () => void;
 
   // Who the first plan is for, for the code that runs after authentication.
   // Set while the account creation screen is showing; null for someone who
-  // signs in to an existing account.
+  // signs in to an existing account. Also kept in device storage for a short
+  // while (see lib/planIntent), so it survives a restart between creating
+  // the account and creating the plan.
   pendingPlanIntent: PlanIntent | null;
   setPendingPlanIntent: (intent: PlanIntent | null) => void;
   clearPendingPlanIntent: () => void;
@@ -88,6 +98,8 @@ interface OnboardingContextType {
   setContactRelationship: (value: string) => void;
   contactEmail: string;
   setContactEmail: (value: string) => void;
+  /** Empties the contact form, for a skipped step or a change of path. */
+  clearContactAnswers: () => void;
 
   // Account creation state
   firstName: string;
@@ -117,10 +129,40 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   const [pendingContact, setPendingContact] = useState<PendingContact | null>(
     null,
   );
-  const [pendingPlanIntent, setPendingPlanIntent] = useState<PlanIntent | null>(
-    null,
-  );
   const { globalStorage } = useKeyValue();
+  const [pendingPlanIntent, setPendingPlanIntentState] =
+    useState<PlanIntent | null>(() => {
+      try {
+        return parseStoredPlanIntent(
+          globalStorage.getString(PENDING_PLAN_INTENT_KEY),
+          Date.now(),
+        );
+      } catch (error) {
+        logger.error("Couldn't read the stored onboarding answer", error);
+        return null;
+      }
+    });
+
+  // Keeps device storage in step with the answer held in memory.
+  const setPendingPlanIntent = useCallback(
+    (intent: PlanIntent | null) => {
+      setPendingPlanIntentState(intent);
+      try {
+        if (intent) {
+          globalStorage.set(
+            PENDING_PLAN_INTENT_KEY,
+            serializePlanIntent(intent, Date.now()),
+          );
+        } else {
+          globalStorage.remove(PENDING_PLAN_INTENT_KEY);
+        }
+      } catch (error) {
+        // The answer still works for this run of the app.
+        logger.error("Couldn't store the onboarding answer", error);
+      }
+    },
+    [globalStorage],
+  );
 
   // Read from globalStorage — this is a device-level flag, not per-user.
   // Using user-scoped storage breaks because the flag is set before
@@ -164,12 +206,20 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   // OTP state
   const [otpCode, setOtpCode] = useState("");
 
-  const clearPendingContact = () => {
+  const clearPendingContact = useCallback(() => {
     setPendingContact(null);
-  };
+  }, []);
 
   const clearPendingPlanIntent = useCallback(() => {
     setPendingPlanIntent(null);
+  }, [setPendingPlanIntent]);
+
+  const clearContactAnswers = useCallback(() => {
+    setContactFirstName("");
+    setContactLastName("");
+    setContactPhone("");
+    setContactRelationship("");
+    setContactEmail("");
   }, []);
 
   // Clears what the screens hold. The pending contact and pending plan intent
@@ -179,11 +229,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
     setSubjectFirstName("");
     setSubjectRelationship("");
     setLeadChoice(null);
-    setContactFirstName("");
-    setContactLastName("");
-    setContactPhone("");
-    setContactRelationship("");
-    setContactEmail("");
+    clearContactAnswers();
     setFirstName("");
     setLastName("");
     setUserEmail("");
@@ -220,6 +266,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         setContactRelationship,
         contactEmail,
         setContactEmail,
+        clearContactAnswers,
         firstName,
         setFirstName,
         lastName,

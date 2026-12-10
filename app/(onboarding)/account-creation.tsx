@@ -3,7 +3,10 @@ import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 import { FormInput, signUpSchema } from "@/components/forms";
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
 import { getAccountCreationCopy } from "@/components/onboarding/onboardingCopy";
-import { buildPlanIntent } from "@/components/onboarding/onboardingPath";
+import {
+  buildPendingContact,
+  buildPlanIntent,
+} from "@/components/onboarding/onboardingPath";
 import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
 import { TrustLine } from "@/components/onboarding/TrustLine";
 import {
@@ -43,29 +46,62 @@ export default function AccountCreationScreen() {
     planningFor,
     subjectFirstName,
     subjectRelationship,
+    leadChoice,
+    contactFirstName,
+    contactLastName,
+    contactRelationship,
+    contactPhone,
+    contactEmail,
     setPendingPlanIntent,
     clearPendingPlanIntent,
+    setPendingContact,
+    clearPendingContact,
   } = useOnboardingContext();
   const progress = useOnboardingProgress("account-creation");
   const copy = getAccountCreationCopy(useOnboardingAudience());
 
-  // Hand the "What brought you here?" answer to the code that runs after
-  // sign-in. It is set while this screen is showing, so it is in place
-  // whichever way the account gets created (email code, Apple or Google),
-  // and again when the user comes back here from the sign-in screen.
+  // Hand the onboarding answers to the code that runs after sign-in: who the
+  // first plan is for, and the contact to put on it.
+  // - Set while this screen is showing, so they are in place whichever way
+  //   the account gets created (email code, Apple or Google), and again when
+  //   the user comes back here from the sign-in screen.
+  // - A skipped contact step hands over "no contact", so one typed on an
+  //   earlier trip through onboarding doesn't carry over.
+  // - Left alone when no path is chosen: that is the state right after
+  //   sign-up, when the answers have been cleared and handed over already.
   useFocusEffect(
     useCallback(() => {
-      const planIntent = buildPlanIntent({
-        planningFor,
-        subjectFirstName,
-        subjectRelationship,
-      });
-      if (planIntent) setPendingPlanIntent(planIntent);
+      if (planningFor === null) return;
+      setPendingPlanIntent(
+        buildPlanIntent({
+          planningFor,
+          subjectFirstName,
+          subjectRelationship,
+        }),
+      );
+      setPendingContact(
+        buildPendingContact({
+          planningFor,
+          leadChoice,
+          contactFirstName,
+          contactLastName,
+          contactRelationship,
+          contactPhone,
+          contactEmail,
+        }),
+      );
     }, [
       planningFor,
       subjectFirstName,
       subjectRelationship,
+      leadChoice,
+      contactFirstName,
+      contactLastName,
+      contactRelationship,
+      contactPhone,
+      contactEmail,
       setPendingPlanIntent,
+      setPendingContact,
     ]),
   );
 
@@ -125,9 +161,10 @@ export default function AccountCreationScreen() {
   });
 
   // Someone with an account signs in to what they already have: no plan is
-  // asked for on their behalf.
+  // asked for on their behalf, and no contact is added.
   const handleSignIn = () => {
     clearPendingPlanIntent();
+    clearPendingContact();
     router.push("/(auth)/sign-in");
   };
 

@@ -9,11 +9,13 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useApi } from "@/api";
 import type { KeysService } from "@/api/keys";
+import type { PlansService } from "@/api/plans";
 import type { NewPlanDetails, Plan, UpdatePlanRequest } from "@/api/types";
 import { storePlanDEK } from "@/lib/crypto/keys";
 import { prepareNewPlanDEK } from "@/lib/crypto/planKeys";
 import { escrowPlanKeys } from "./useKeyBackupMutations";
 import { logger } from "@/lib/logger";
+import { findCreatedPlan, mayHaveCreatedPlan } from "@/lib/planCreation";
 import { queryKeys } from "@/lib/queryKeys";
 
 /** What the caller supplies for a new plan; the key copies are added here. */
@@ -51,12 +53,46 @@ async function extendEscrowToNewPlan(
 }
 
 /**
+ * After a failed create request, read the owned plans once and look for the
+ * plan the request asked for.
+ * @param error what the create request rejected with
+ * @param input the plan that was asked for
+ * @param planIdsBefore ids of the plans owned before the request, if known
+ * @param plans the plans API
+ * @returns the plan, or null when the request made none or the plans
+ *   couldn't be read
+ */
+async function lookForCreatedPlan(
+  error: unknown,
+  input: CreatePlanInput,
+  planIdsBefore: readonly string[] | undefined,
+  plans: PlansService,
+): Promise<Plan | null> {
+  if (!mayHaveCreatedPlan(error, input)) return null;
+  try {
+    const ownedNow = await plans.list();
+    return findCreatedPlan({ error, input, planIdsBefore, ownedNow });
+  } catch (listError) {
+    // Usually the same outage that failed the request. The caller reports
+    // the original error.
+    logger.info("Couldn't check whether the plan was created", {
+      error: listError instanceof Error ? listError.message : "unknown",
+    });
+    return null;
+  }
+}
+
+/**
  * Create a plan for the user or for someone they help.
  *
  * - Account with device keys: makes the plan's DEK, sends a copy wrapped for
  *   each device with the request, and stores the DEK on this device.
  * - Account with no keys yet (its first plan): creates the plan alone;
  *   CryptoProvider sets up encryption once the plan is in use.
+ * - Never sent twice: a second request for the same person would make a
+ *   second plan. When a request fails with no answer, or the server says the
+ *   user's own plan exists, the owned plans are read once and a plan that
+ *   matches is returned as the result.
  *
  * Rejects with an entitlement error (QUOTA_EXCEEDED) at the plan limit.
  */
@@ -66,13 +102,38 @@ export function useCreatePlanMutation() {
   const { userId } = useAuth();
 
   return useMutation({
+    // See "Never sent twice" above. The default retries once.
+    retry: false,
     mutationFn: async (input: CreatePlanInput): Promise<Plan> => {
       if (!userId) throw new Error("Not signed in");
 
+      const planIdsBefore = queryClient
+        .getQueryData<Plan[]>(queryKeys.plan.owned())
+        ?.map((plan) => plan.id);
+
       const prepared = await prepareNewPlanDEK(userId, keys);
-      const plan = await plans.create(
-        prepared ? { ...input, deks: prepared.copies } : input,
-      );
+      let plan: Plan;
+      try {
+        plan = await plans.create(
+          prepared ? { ...input, deks: prepared.copies } : input,
+        );
+      } catch (error) {
+        const existing = await lookForCreatedPlan(
+          error,
+          input,
+          planIdsBefore,
+          plans,
+        );
+        if (!existing) throw error;
+        // The key made for this request is not stored: the plan found may
+        // not be the one this request made. Its key comes from the copy the
+        // server holds for this device, and the key backup screen offers to
+        // add the plan to escrow recovery.
+        logger.info("Plan found after a failed create request", {
+          planId: existing.id,
+        });
+        return existing;
+      }
 
       if (prepared) {
         // If this write fails the plan is still unlockable: the server holds
@@ -88,16 +149,23 @@ export function useCreatePlanMutation() {
       return plan;
     },
     onSuccess: (plan) => {
-      queryClient.setQueryData<Plan[]>(queryKeys.plan.owned(), (owned) =>
-        owned ? [...owned, plan] : [plan],
-      );
-      queryClient.invalidateQueries({ queryKey: queryKeys.plan.owned() });
+      queryClient.setQueryData<Plan[]>(queryKeys.plan.owned(), (owned) => {
+        if (!owned) return [plan];
+        return owned.some((ownedPlan) => ownedPlan.id === plan.id)
+          ? owned
+          : [...owned, plan];
+      });
       // Plan count is part of the user's entitlements (plan limit).
       queryClient.invalidateQueries({ queryKey: queryKeys.entitlements.all() });
       // The new plan changes which plans each backup covers.
       queryClient.invalidateQueries({
         queryKey: queryKeys.crypto.backupStatusAll(),
       });
+    },
+    // Also after a failure: the server may have made the plan, or refused
+    // because of a plan this device hasn't loaded yet.
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.plan.owned() });
     },
   });
 }

@@ -32,6 +32,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SharedPlanCard } from "@/components/family/SharedPlanCard";
 import { PlanCard } from "@/components/plans/PlanCard";
 import { AnimatedListItem } from "@/components/ui/AnimatedListItem";
+import { Button } from "@/components/ui/Button";
 import { SkeletonCard } from "@/components/ui/SkeletonCard";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import { useTranslations } from "@/contexts/LocaleContext";
@@ -48,6 +49,7 @@ import { usePlanSwitching } from "@/hooks/usePlanSwitching";
 import { toast } from "@/hooks/useToast";
 import { isQuotaExceededFor } from "@/lib/entitlementHelpers";
 import { logger } from "@/lib/logger";
+import { possessive } from "@/lib/planDisplay";
 
 /** A message under the "Start my plan" card. */
 interface StartPlanNotice {
@@ -83,7 +85,11 @@ interface PlansOverviewProps {
 export function PlansOverview({ variant }: PlansOverviewProps) {
   const insets = useSafeAreaInsets();
   const heading = HEADINGS[variant];
-  const { createFailed: firstPlanFailed } = useFirstPlanSetupState();
+  const {
+    createFailed: firstPlanFailed,
+    failedPlanForName,
+    retryCreate: retryFirstPlan,
+  } = useFirstPlanSetupState();
   const router = useRouter();
   const translations = useTranslations();
   const familyText = translations.pages.family;
@@ -132,6 +138,14 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
   };
 
   const handleStartMyPlan = async () => {
+    // The user's own plan is what sign-up asked for and couldn't get: go
+    // through the same step again, so the contact typed during sign-up is
+    // added to it.
+    if (firstPlanFailed && failedPlanForName === null) {
+      retryFirstPlan();
+      return;
+    }
+
     const showLimitNote = () =>
       setStartPlanNotice({ message: limitNote, isError: false });
     if (!canAdd) {
@@ -213,13 +227,22 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
         <Text style={styles.description}>{heading.description}</Text>
         {/* The plan chosen during sign-up couldn't be created */}
         {variant === "welcome" && firstPlanFailed && (
-          <Text
-            style={[styles.notice, styles.noticeError, styles.headerNotice]}
-            accessibilityLiveRegion="polite"
-          >
-            We couldn’t set up your plan just now. Please choose below to try
-            again.
-          </Text>
+          <View style={styles.firstPlanFailed}>
+            <Text
+              style={[styles.notice, styles.noticeError, styles.headerNotice]}
+              accessibilityLiveRegion="polite"
+            >
+              {failedPlanForName
+                ? `We couldn’t set up ${possessive(failedPlanForName)} plan just now.`
+                : "We couldn’t set up your plan just now."}
+            </Text>
+            <Button
+              title="Try again"
+              variant="secondary"
+              onPress={retryFirstPlan}
+              style={styles.firstPlanRetry}
+            />
+          </View>
         )}
       </View>
 
@@ -476,6 +499,14 @@ const styles = StyleSheet.create({
   headerNotice: {
     textAlign: "center",
     marginTop: spacing.md,
+  },
+  firstPlanFailed: {
+    alignSelf: "stretch",
+    alignItems: "center",
+  },
+  firstPlanRetry: {
+    marginTop: spacing.md,
+    alignSelf: "stretch",
   },
   invitationNotice: {
     marginTop: 0,

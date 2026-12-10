@@ -14,6 +14,9 @@
  *    the signed-out account's notifications. Best-effort: waits at most 5 s,
  *    and a failure is logged and sign-out continues.
  * 3. Clear cached server data and sign out of Clerk.
+ * 4. Drop onboarding answers that are still waiting (the first plan to
+ *    create, the contact to add), so they can't apply to whoever signs in
+ *    on this device next.
  *
  * If Clerk's sign-out fails the session is still active, so its push
  * registration is resumed.
@@ -31,6 +34,7 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 
 import { useApi } from "@/api/useApi";
 import { useKeyValue } from "@/contexts/KeyValueContext";
+import { useOnboardingContext } from "@/data/OnboardingContext";
 import {
   endPushRegistration,
   PUSH_TOKEN_STORAGE_KEY,
@@ -73,6 +77,8 @@ export function useSignOut(): () => Promise<SignOutResult> {
   const { userStorage } = useKeyValue();
   const { pushTokens } = useApi();
   const queryClient = useQueryClient();
+  const { clearPendingPlanIntent, clearPendingContact } =
+    useOnboardingContext();
 
   const inFlight = useRef<Promise<SignOutResult> | null>(null);
 
@@ -96,6 +102,8 @@ export function useSignOut(): () => Promise<SignOutResult> {
     try {
       queryClient.clear();
       await signOut();
+      clearPendingPlanIntent();
+      clearPendingContact();
       return "signed_out";
     } catch (err) {
       logger.error("Sign-out failed", err);
@@ -103,7 +111,15 @@ export function useSignOut(): () => Promise<SignOutResult> {
       resumePushRegistration(sessionId);
       return "failed";
     }
-  }, [sessionId, userStorage, pushTokens, queryClient, signOut]);
+  }, [
+    sessionId,
+    userStorage,
+    pushTokens,
+    queryClient,
+    signOut,
+    clearPendingPlanIntent,
+    clearPendingContact,
+  ]);
 
   return useCallback(() => {
     if (!inFlight.current && isOfflineForSignOut()) {

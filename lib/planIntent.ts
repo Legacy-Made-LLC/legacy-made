@@ -1,10 +1,28 @@
 /**
- * Turns the answer to onboarding's "What brought you here?" into the plan to
- * create once the user has signed in.
+ * The answer to onboarding's "What brought you here?": the plan it asks for
+ * once the user has signed in, and how the answer is kept on the device
+ * until then.
  */
 
 import type { NewPlanDetails } from "@/api/types";
 import type { PlanIntent } from "@/data/OnboardingContext";
+import {
+  isPlanRelationship,
+  PLAN_FIELD_MAX_LENGTHS,
+  validateDisplayName,
+} from "@/lib/planSubject";
+
+/** Device storage key for the answer (not tied to a user: none exists yet). */
+export const PENDING_PLAN_INTENT_KEY = "legacy_made_pending_plan_intent";
+
+/**
+ * How long a stored answer is used, in milliseconds (one hour).
+ *
+ * Long enough to cover a restart between creating the account and creating
+ * the plan. Short, because the answer isn't tied to an account: an old one
+ * must not turn into a plan for whoever signs up on this device later.
+ */
+export const PLAN_INTENT_MAX_AGE_MS = 60 * 60 * 1000;
 
 /**
  * The plan to create for an onboarding answer.
@@ -27,4 +45,74 @@ export function planDetailsForIntent(
     case "invited":
       return null;
   }
+}
+
+/**
+ * The answer as text for device storage.
+ * @param intent the answer to keep
+ * @param now the current time, in milliseconds since the epoch
+ */
+export function serializePlanIntent(intent: PlanIntent, now: number): string {
+  return JSON.stringify({ intent, savedAt: now });
+}
+
+/**
+ * Read a stored answer back.
+ * @param raw the stored text, if any
+ * @param now the current time, in milliseconds since the epoch
+ * @returns null when nothing is stored, the text isn't a valid answer, or it
+ *   is older than PLAN_INTENT_MAX_AGE_MS
+ */
+export function parseStoredPlanIntent(
+  raw: string | undefined,
+  now: number,
+): PlanIntent | null {
+  if (!raw) return null;
+
+  let stored: unknown;
+  try {
+    stored = JSON.parse(raw);
+  } catch {
+    // Not JSON: treat as nothing stored.
+    return null;
+  }
+  if (!isRecord(stored) || !isRecord(stored.intent)) return null;
+
+  // Step 1: too old, or dated in the future (the clock was changed).
+  const { savedAt, intent } = stored;
+  if (typeof savedAt !== "number") return null;
+  const age = now - savedAt;
+  if (age < 0 || age > PLAN_INTENT_MAX_AGE_MS) return null;
+
+  // Step 2: rebuild the answer from the fields each path has, so nothing
+  // unexpected in storage reaches the create request.
+  switch (intent.planningFor) {
+    case "self":
+      return { planningFor: "self" };
+    case "invited":
+      return { planningFor: "invited" };
+    case "other": {
+      const { forName, forRelationship } = intent;
+      if (typeof forName !== "string" || !forName.trim()) return null;
+      if (
+        validateDisplayName(forName, PLAN_FIELD_MAX_LENGTHS.firstName) !==
+        undefined
+      ) {
+        return null;
+      }
+      if (
+        typeof forRelationship !== "string" ||
+        !isPlanRelationship(forRelationship)
+      ) {
+        return null;
+      }
+      return { planningFor: "other", forName, forRelationship };
+    }
+    default:
+      return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

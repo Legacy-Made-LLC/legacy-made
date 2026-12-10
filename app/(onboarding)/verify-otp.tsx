@@ -1,5 +1,4 @@
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
-import { getContactRole } from "@/components/onboarding/onboardingPath";
 import { useOnboardingProgress } from "@/components/onboarding/useOnboardingPath";
 import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
 import { colors } from "@/constants/theme";
@@ -28,14 +27,6 @@ export default function VerifyOtpScreen() {
     userEmail,
     otpCode,
     setOtpCode,
-    contactFirstName,
-    contactLastName,
-    contactPhone,
-    contactRelationship,
-    contactEmail,
-    planningFor,
-    leadChoice,
-    setPendingContact,
     setHasCompletedInitialOnboarding,
     resetOnboardingState,
   } = useOnboardingContext();
@@ -67,22 +58,8 @@ export default function VerifyOtpScreen() {
       }
 
       if (signUp.status === "complete") {
-        // Save the pending contact for later (only if user entered contact
-        // info). An invited person has no plan to put a contact in.
-        if (
-          planningFor !== "invited" &&
-          contactFirstName.trim() &&
-          contactLastName.trim()
-        ) {
-          setPendingContact({
-            role: getContactRole(planningFor, leadChoice),
-            firstName: contactFirstName.trim(),
-            lastName: contactLastName.trim(),
-            relationship: contactRelationship.trim(),
-            phone: contactPhone.trim() || undefined,
-            email: contactEmail.trim() || undefined,
-          });
-        }
+        // The plan to create and the contact to put on it were handed over
+        // by the account creation screen (pendingPlanIntent, pendingContact).
 
         // Mark onboarding as complete
         setHasCompletedInitialOnboarding(true);

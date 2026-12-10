@@ -13,6 +13,7 @@ import { useAuth } from "@clerk/expo";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -42,9 +43,23 @@ export interface FirstPlanSetup {
   status: FirstPlanSetupStatus;
   /**
    * The plan onboarding asked for couldn't be created. The status is
-   * "choose", so the user can try again.
+   * "choose", so the user can try again (retryCreate) or pick something
+   * else.
    */
   createFailed: boolean;
+  /**
+   * First name of the person the plan that failed was for; null when it was
+   * the user's own plan, or nothing failed.
+   */
+  failedPlanForName: string | null;
+  /** Ask again for the plan onboarding asked for, after createFailed. */
+  retryCreate: () => void;
+  /**
+   * Id of the plan created from the onboarding answers in this run of the
+   * app; null until then. The contact typed in onboarding goes on this plan
+   * and no other.
+   */
+  createdPlanId: string | null;
   /**
    * The device key is being registered. Hold off on creating a plan until
    * it settles, so the plan gets a copy of its key for this device.
@@ -55,6 +70,9 @@ export interface FirstPlanSetup {
 const FIRST_PLAN_SETUP_NOT_NEEDED: FirstPlanSetup = {
   status: "not_needed",
   createFailed: false,
+  failedPlanForName: null,
+  retryCreate: () => {},
+  createdPlanId: null,
   isPreparingDevice: false,
 };
 
@@ -90,6 +108,9 @@ export function useFirstPlanSetup(): FirstPlanSetup {
   const createPlanAsync = useCreatePlanMutation().mutateAsync;
 
   const [createFailed, setCreateFailed] = useState(false);
+  const [createdPlanId, setCreatedPlanId] = useState<string | null>(null);
+  // Bumped by retryCreate so the create step runs again.
+  const [createAttempt, setCreateAttempt] = useState(0);
   const [isPreparingDevice, setIsPreparingDevice] = useState(false);
   const hasStartedCreate = useRef(false);
   const deviceKeyEnsuredFor = useRef<string | null>(null);
@@ -100,38 +121,54 @@ export function useFirstPlanSetup(): FirstPlanSetup {
   );
   const ownsAPlan = !isPlanLoading && ownedPlans.length > 0;
 
-  // Create the plan onboarding asked for, once.
+  // Create the plan onboarding asked for: once, and once more for each
+  // retryCreate. The answer is kept when the request fails, so a retry (now
+  // or after a restart) asks for the same plan.
   useEffect(() => {
     if (!hasNoOwnedPlans || !requestedPlan || hasStartedCreate.current) return;
     hasStartedCreate.current = true;
 
     createPlanAsync(requestedPlan)
       .then((plan) => {
+        setCreatedPlanId(plan.id);
         switchToOwnedPlan(plan.id);
+        clearPendingPlanIntent();
       })
       .catch((error) => {
         logger.error("Couldn't create the plan chosen in onboarding", error);
         setCreateFailed(true);
-      })
-      .finally(() => {
-        clearPendingPlanIntent();
       });
   }, [
     hasNoOwnedPlans,
     requestedPlan,
+    createAttempt,
     createPlanAsync,
     switchToOwnedPlan,
     clearPendingPlanIntent,
   ]);
 
-  // An onboarding answer is only for an account's first plan. Someone who
-  // went through onboarding and then signed in to an account that already
-  // has plans keeps what they have.
+  const retryCreate = useCallback(() => {
+    hasStartedCreate.current = false;
+    setCreateFailed(false);
+    setCreateAttempt((attempt) => attempt + 1);
+  }, []);
+
+  // An onboarding answer is only for an account's first plan. It is dropped
+  // once the account owns one:
+  // - someone went through onboarding, then signed in to an account that
+  //   already has plans
+  // - the request failed, but the plan turned out to exist, or the user
+  //   started a different plan instead
   useEffect(() => {
-    if (ownsAPlan && pendingPlanIntent && !hasStartedCreate.current) {
+    if (ownsAPlan && pendingPlanIntent) {
       clearPendingPlanIntent();
     }
   }, [ownsAPlan, pendingPlanIntent, clearPendingPlanIntent]);
+
+  const failedPlanForName =
+    createFailed && requestedPlan?.planType === "dependent"
+      ? requestedPlan.forName
+      : null;
 
   let status: FirstPlanSetupStatus = "not_needed";
   if (hasNoOwnedPlans) {
@@ -171,7 +208,21 @@ export function useFirstPlanSetup(): FirstPlanSetup {
   }, [shouldEnsureDeviceKey, userId, keys, queryClient]);
 
   return useMemo(
-    () => ({ status, createFailed, isPreparingDevice }),
-    [status, createFailed, isPreparingDevice],
+    () => ({
+      status,
+      createFailed,
+      failedPlanForName,
+      retryCreate,
+      createdPlanId,
+      isPreparingDevice,
+    }),
+    [
+      status,
+      createFailed,
+      failedPlanForName,
+      retryCreate,
+      createdPlanId,
+      isPreparingDevice,
+    ],
   );
 }

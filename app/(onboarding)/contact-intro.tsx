@@ -39,23 +39,35 @@ export default function ContactIntroScreen() {
   const progress = useOnboardingProgress("contact-intro");
   const audience = useOnboardingAudience();
   const copy = getContactIntroCopy(audience);
-  const { setLeadChoice, clearPendingPlanIntent } = useOnboardingContext();
+  const {
+    leadChoice: previousLeadChoice,
+    setLeadChoice,
+    clearContactAnswers,
+    clearPendingPlanIntent,
+    clearPendingContact,
+  } = useOnboardingContext();
 
   const isCaregiver = audience.planningFor === "other";
 
   const handleContinue = (leadChoice: LeadChoice | null) => {
+    // A different answer changes who the contact form asks for (the lead or
+    // a backup), so a contact typed for the earlier answer doesn't fit.
+    if (leadChoice !== previousLeadChoice) clearContactAnswers();
     setLeadChoice(leadChoice);
     router.push("/(onboarding)/contact-form");
   };
 
+  // Skipping means no contact, including one typed before going back.
   const handleSkip = () => {
+    clearContactAnswers();
     router.push("/(onboarding)/account-creation");
   };
 
   // Someone with an account signs in to what they already have: no plan is
-  // asked for on their behalf.
+  // asked for on their behalf, and no contact is added.
   const handleSignIn = () => {
     clearPendingPlanIntent();
+    clearPendingContact();
     router.push("/(auth)/sign-in");
   };
 

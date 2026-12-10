@@ -37,6 +37,7 @@ import type { InvitationDetails } from "@/api/types";
 import Loader from "@/components/ui/Loader";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import { useKeyValue } from "@/contexts/KeyValueContext";
+import { useOnboardingContext } from "@/data/OnboardingContext";
 import {
   useAcceptAccessInvitation,
   useDeclineAccessInvitation,
@@ -93,6 +94,7 @@ export default function InvitationScreen() {
   const router = useRouter();
   const { isSignedIn, isLoaded: isAuthLoaded } = useAuth();
   const { globalStorage } = useKeyValue();
+  const { setPendingPlanIntent, clearPendingContact } = useOnboardingContext();
   const acceptMutation = useAcceptAccessInvitation();
   const declineMutation = useDeclineAccessInvitation();
   const { data: sharedPlans } = useSharedPlansQuery();
@@ -163,6 +165,12 @@ export default function InvitationScreen() {
         // If storage fails, the user will need to use the link again
         logger.error("Failed to save pending invitation token", err);
       }
+
+      // They came for someone else's plan. Whatever an earlier trip through
+      // onboarding asked for (a plan of their own, a contact on it) no
+      // longer applies to the account they are about to sign in to.
+      setPendingPlanIntent({ planningFor: "invited" });
+      clearPendingContact();
 
       // Push to the auth welcome screen. The invitation screen stays in
       // the back stack so the user can navigate back if they change their

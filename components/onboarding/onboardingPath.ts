@@ -14,6 +14,7 @@
 import type { PlanRelationship } from "@/api/types";
 import type {
   LeadChoice,
+  PendingContact,
   PlanIntent,
   PlanningFor,
 } from "@/data/OnboardingContext";
@@ -198,4 +199,45 @@ export function getContactRole(
   leadChoice: LeadChoice | null,
 ): ContactRole {
   return planningFor === "other" && leadChoice === "me" ? "backup" : "lead";
+}
+
+/** What the contact step collects. Blank strings when it was skipped. */
+export interface ContactAnswers {
+  contactFirstName: string;
+  contactLastName: string;
+  contactRelationship: string;
+  contactPhone: string;
+  contactEmail: string;
+}
+
+/**
+ * The contact to save on the plan onboarding creates, from the onboarding
+ * answers.
+ *
+ * @param answers the chosen path, a caregiver's "Who takes the lead?" answer
+ *   and what was typed on the contact form
+ * @returns null when no path was chosen, for an invited person (they get no
+ *   plan to put a contact on), or when the contact has no first or last name
+ */
+export function buildPendingContact(
+  answers: {
+    planningFor: PlanningFor | null;
+    leadChoice: LeadChoice | null;
+  } & ContactAnswers,
+): PendingContact | null {
+  if (answers.planningFor === null || answers.planningFor === "invited") {
+    return null;
+  }
+  const firstName = answers.contactFirstName.trim();
+  const lastName = answers.contactLastName.trim();
+  if (!firstName || !lastName) return null;
+
+  return {
+    role: getContactRole(answers.planningFor, answers.leadChoice),
+    firstName,
+    lastName,
+    relationship: answers.contactRelationship.trim(),
+    phone: answers.contactPhone.trim() || undefined,
+    email: answers.contactEmail.trim() || undefined,
+  };
 }

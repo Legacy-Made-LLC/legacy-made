@@ -1,4 +1,5 @@
 import {
+  buildPendingContact,
   buildPlanIntent,
   getContactRole,
   getOnboardingProgress,
@@ -199,5 +200,88 @@ describe("getContactRole", () => {
     // A stale answer from an earlier trip down the caregiver path.
     expect(getContactRole("self", "me")).toBe("lead");
     expect(getContactRole(null, null)).toBe("lead");
+  });
+});
+
+describe("buildPendingContact", () => {
+  const typedContact = {
+    contactFirstName: " Sam ",
+    contactLastName: " Rivera ",
+    contactRelationship: " Brother ",
+    contactPhone: "",
+    contactEmail: "",
+  };
+
+  it("keeps the person who takes the lead on a plan of the user's own", () => {
+    expect(
+      buildPendingContact({
+        planningFor: "self",
+        leadChoice: null,
+        ...typedContact,
+      }),
+    ).toEqual({
+      role: "lead",
+      firstName: "Sam",
+      lastName: "Rivera",
+      relationship: "Brother",
+      phone: undefined,
+      email: undefined,
+    });
+  });
+
+  it("keeps a caregiver's backup as a backup", () => {
+    expect(
+      buildPendingContact({
+        planningFor: "other",
+        leadChoice: "me",
+        ...typedContact,
+        contactPhone: " 555-0100 ",
+        contactEmail: " sam@example.com ",
+      }),
+    ).toEqual({
+      role: "backup",
+      firstName: "Sam",
+      lastName: "Rivera",
+      relationship: "Brother",
+      phone: "555-0100",
+      email: "sam@example.com",
+    });
+  });
+
+  it("keeps nothing for an invited person or before a path is chosen", () => {
+    expect(
+      buildPendingContact({
+        planningFor: "invited",
+        leadChoice: null,
+        ...typedContact,
+      }),
+    ).toBeNull();
+    expect(
+      buildPendingContact({
+        planningFor: null,
+        leadChoice: null,
+        ...typedContact,
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps nothing when the contact step was skipped or left half done", () => {
+    expect(
+      buildPendingContact({
+        planningFor: "self",
+        leadChoice: null,
+        ...typedContact,
+        contactFirstName: "",
+        contactLastName: "",
+      }),
+    ).toBeNull();
+    expect(
+      buildPendingContact({
+        planningFor: "self",
+        leadChoice: null,
+        ...typedContact,
+        contactLastName: "   ",
+      }),
+    ).toBeNull();
   });
 });

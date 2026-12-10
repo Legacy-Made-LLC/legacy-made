@@ -60,6 +60,11 @@ interface PlanContextType {
 
   /** Every plan the user owns: their own first, then the rest oldest first */
   ownedPlans: Plan[];
+  /**
+   * True once the owned plans have loaded at least once. Stays true when a
+   * later refresh fails, because the list from the last good load is kept.
+   */
+  hasLoadedOwnedPlans: boolean;
   /** True once the plans have loaded and the user owns none */
   hasNoOwnedPlans: boolean;
   /** The user's own plan, if they have one */
@@ -126,8 +131,11 @@ function findOldestPlanId(ownedPlans: Plan[]): string | null {
 }
 
 export function PlanProvider({ children }: PlanProviderProps) {
-  const { data, isLoading, isSuccess, error, refetch } = usePlansQuery();
+  const { data, isLoading, error, refetch } = usePlansQuery();
   const ownedPlans = data ?? NO_PLANS;
+  // Not the query's isSuccess: that turns false when a refresh fails, even
+  // though the list from the last good load is still here.
+  const hasLoadedOwnedPlans = data !== undefined;
 
   const { userStorage } = useKeyValue();
   const rememberedPlanId = useUserStorageValue({
@@ -188,7 +196,8 @@ export function PlanProvider({ children }: PlanProviderProps) {
       },
 
       ownedPlans,
-      hasNoOwnedPlans: isSuccess && ownedPlans.length === 0,
+      hasLoadedOwnedPlans,
+      hasNoOwnedPlans: hasLoadedOwnedPlans && ownedPlans.length === 0,
       selfPlan: ownedPlans.find((plan) => plan.planType === "self") ?? null,
       activeOwnedPlan,
       activeOwnedPlanId: activeOwnedPlan?.id ?? null,
@@ -225,7 +234,7 @@ export function PlanProvider({ children }: PlanProviderProps) {
     rememberedPlanId,
     activeSharedPlan,
     isLoading,
-    isSuccess,
+    hasLoadedOwnedPlans,
     error,
     refetch,
     switchToOwnedPlan,

@@ -7,6 +7,7 @@
  * in the authenticated app and completes the accept.
  */
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
 import { ApiClientError } from "@/api/client";
@@ -14,6 +15,7 @@ import { useApi } from "@/api/useApi";
 import { toast } from "@/hooks/useToast";
 import { globalStorage } from "@/lib/kv";
 import { logger } from "@/lib/logger";
+import { queryKeys } from "@/lib/queryKeys";
 
 export const PENDING_INVITATION_TOKEN_KEY =
   "legacy_made_pending_invitation_token";
@@ -55,6 +57,7 @@ async function processInvitationToken(
 
 export function usePendingInvitation() {
   const { accessInvitations, isSignedIn } = useApi();
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (!isSignedIn) return;
@@ -62,6 +65,11 @@ export function usePendingInvitation() {
     processInvitationToken(async (token) => {
       try {
         await accessInvitations.accept(token);
+        // Show the plan they now have access to without waiting for the
+        // shared plans to go stale.
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.sharedPlans.all(),
+        });
         toast.success({ title: "Invitation accepted" });
       } catch (err) {
         const message =
@@ -74,5 +82,5 @@ export function usePendingInvitation() {
     }).catch((err) => {
       logger.error("Failed to read pending invitation token", err);
     });
-  }, [isSignedIn, accessInvitations]);
+  }, [isSignedIn, accessInvitations, queryClient]);
 }

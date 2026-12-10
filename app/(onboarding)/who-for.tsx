@@ -60,7 +60,12 @@ export default function WhoForScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const progress = useOnboardingProgress("who-for");
-  const { setPlanningFor } = useOnboardingContext();
+  const {
+    planningFor: previousPlanningFor,
+    setPlanningFor,
+    setLeadChoice,
+    clearContactAnswers,
+  } = useOnboardingContext();
 
   // One value per card, plus one for the footer below them
   const footerIndex = CHOICES.length;
@@ -97,6 +102,12 @@ export default function WhoForScreen() {
   });
 
   const handleChoose = (planningFor: "self" | "other") => {
+    // Coming back and choosing the other path: the contact step asks a
+    // different question there, so its earlier answers don't carry over.
+    if (previousPlanningFor !== null && previousPlanningFor !== planningFor) {
+      setLeadChoice(null);
+      clearContactAnswers();
+    }
     setPlanningFor(planningFor);
     router.push(
       planningFor === "other"

@@ -143,6 +143,7 @@ const AppContent = React.memo(function AppContent() {
     planId,
     isViewingSharedPlan,
     isLoading: isPlanLoading,
+    hasLoadedOwnedPlans,
     error: planError,
     refetch: refetchPlan,
   } = usePlan();
@@ -192,21 +193,31 @@ const AppContent = React.memo(function AppContent() {
     dismissPrompt: dismissReminderPrompt,
   } = useReminderPrompt(userPrefs?.notifications?.reminders?.enabled);
 
+  // Access crypto context for recovery detection, and to wait for a new
+  // plan's key before saving to it
+  const crypto = useCrypto();
+  const isPlanKeyReady = crypto.isActivePlanReady;
+
   const [menuVisible, setMenuVisible] = useState(false);
   const hasSavedPendingContact = useRef(false);
 
   // Create entry mutation for saving onboarding contact
   const createContactMutation = useCreateEntry("contacts.primary");
 
-  // Save the contact typed during onboarding once the user's first plan is
-  // open. A shared plan doesn't count: the contact belongs on a plan the
-  // user owns.
+  // Save the contact typed during onboarding on the plan onboarding asked
+  // for, once that plan is open and its key is ready (a save without the
+  // key is refused). Any other plan is left alone: the account may be an
+  // existing one that signed in from the sign-up screen, or the user may
+  // have started a different plan after the first try failed.
   const createContact = createContactMutation.mutateAsync;
+  const onboardingPlanId = firstPlanSetup.createdPlanId;
   useEffect(() => {
     if (
       !pendingContact ||
       !planId ||
+      planId !== onboardingPlanId ||
       isViewingSharedPlan ||
+      !isPlanKeyReady ||
       hasSavedPendingContact.current
     ) {
       return;
@@ -241,13 +252,12 @@ const AppContent = React.memo(function AppContent() {
   }, [
     pendingContact,
     planId,
+    onboardingPlanId,
     isViewingSharedPlan,
+    isPlanKeyReady,
     createContact,
     clearPendingContact,
   ]);
-
-  // Access crypto context for recovery detection
-  const crypto = useCrypto();
 
   // Show loading while plan is being fetched
   if ((isPlanLoading && !planId) || entitlements.isLoading) {
@@ -273,11 +283,14 @@ const AppContent = React.memo(function AppContent() {
   }
 
   // Show error screen if plan failed to load.
-  // Two cases: (1) no cached data at all, or (2) auth error (token expired after idle)
-  // — in the latter case stale planId may still exist, but all queries will fail.
+  // Two cases: (1) the owned plans never loaded, or (2) auth error (token
+  // expired after idle): a stale plan may still be here, but every query
+  // will fail.
+  // An account that owns no plan and has loaded that fact keeps its welcome
+  // list (header, menu, shared plans) when a later refresh fails.
   const isAuthError =
     planError instanceof ApiClientError && planError.statusCode === 401;
-  if (planError && (!planId || isAuthError)) {
+  if (planError && (!hasLoadedOwnedPlans || isAuthError)) {
     logger.error("Plan failed to load", planError, {
       hasCachedPlanId: !!planId,
       isAuthError: String(isAuthError),
