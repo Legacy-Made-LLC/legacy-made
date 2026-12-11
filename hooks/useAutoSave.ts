@@ -33,14 +33,18 @@ export interface UseAutoSaveOptions<T> {
   onUpdate: (id: string, data: T) => Promise<void>;
   /** Initial record ID (if editing existing) */
   initialId?: string;
-  /** Callback when save completes successfully (with id) */
+  /**
+   * Callback when save completes successfully (with id). Not called once
+   * another plan is on screen (see planId).
+   */
   onSaveComplete?: (id: string) => void;
   /** Callback when a save is about to start (after debounce, before network call) */
   onSaveInitiated?: () => void;
   /**
    * The plan on screen. The first one seen is the plan the form was opened
-   * for. Once another plan is on screen nothing more is saved, because
+   * for. Once another plan is on screen no new save starts, because
    * onCreate and onUpdate write to whichever plan is open when they run.
+   * A save already in flight still finishes, in the plan it started for.
    */
   planId?: string | null;
 }
