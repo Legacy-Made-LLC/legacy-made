@@ -305,7 +305,20 @@ After the pre-1.5.0 DEK is adopted, the device uploads its own `device` copy (`u
   - Owned plans the device already unlocks keep opening, because their DEKs are on the device.
   - Plans shared with the account stop opening there the next time the app comes back from the background or restarts: a shared plan's DEK is held in memory only and fetched from the server again each time, and the copy is gone.
   - A device still on a version before 1.5.0 when it was deactivated doesn't adopt its pre-1.5.0 DEK after upgrading, so its plan is locked until it is set up again.
-  - Whoever holds the device can set it up again. Keeping such a device out takes ending its session, which My Devices doesn't do.
+  - Whoever holds the device while it is still signed in can set it up again. Keeping it out takes ending its session, which Report Lost does from 1.5.0 (below).
+- **Report Lost also signs the account's other devices out (1.5.0).**
+  - The confirmation in My Devices (`lib/reportLost.ts`) says that the lost device is signed out and that the person's other devices are signed out too, keep their access, and sign in again. Only after that does the request carry `signOutOtherDevices: true`, and the API ends every sign-in session of the account except the one the report came from. It can't end only the lost device's: nothing ties a session to a device key.
+  - A request without the flag (app versions before 1.5.0, or an API from before the option) deactivates the key and signs nobody out.
+  - A signed-out device can call the API for about a minute more, then returns to the welcome screen. It keeps the DEKs it holds; signed out, it can't fetch anything to open with them.
+  - If the API can't end every session it leaves the key active and answers 503; some sessions may already be ended. The screen says the device hasn't been reported yet (`reportLostErrorMessage`).
+  - The screen sends the report once and never retries it by itself. A report that went through with its answer lost is refused as already reported (409) on the next try; the screen says so and refreshes the list (`isAlreadyReportedLost`).
+  - Recovery keys have no Report Lost button: the API deactivates device keys only.
+- **Signing in again after a session was ended from outside** needs `NativeSessionCleanup` (mounted in `app/_layout.tsx`; logic in `lib/nativeClerkSession.ts`).
+  - @clerk/expo 3.1.5 runs a native Clerk SDK that keeps the ended session. Finishing the next sign-in mounts the root layout again, and Clerk's provider then makes the native SDK's session the active one. That session is gone, so the new sign-in is cleared; a second try says "You're already signed in". Restarting the app fixes it.
+  - The component signs the native SDK out of the session the app just lost, one second after the app finds itself signed out. It leaves any other session alone, a session waiting on a Clerk task (pending) counts as signed in, and it checks once more that the app is still signed out before it acts.
+  - It only clears a session the app held in this run (remembered in `lib/nativeClerkSession.ts`, outside the component, so a remount of the root layout doesn't lose it). A stale native session left from an earlier run, with the app already signed out, is not cleared: the first sign-in then needs the restart.
+  - The native sign-out asks the server to end a session that has already ended. clerk-android 1.0.9 swallows the refusal and forgets the session. clerk-ios 1.0.0 passes it on and reloads its sessions (read from its source, not run); the component notes that at info level, not as an error.
+  - Seen on Android in December 2026; iOS was not checked. App versions before 1.5.0 don't have the component, so a device on one of them needs the restart.
 
 ### SecureStore Key Names
 
