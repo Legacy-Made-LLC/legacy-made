@@ -159,8 +159,14 @@ export function useAutoSave<T>({
         recordIdRef.current = savedId;
       }
 
-      // Notify completion
-      onSaveCompleteRef.current?.(savedId);
+      // Notify completion. The forms upload their files here, encrypted with
+      // the key of the plan on screen, so not once that is another plan: a
+      // save that was in flight during a plan switch ends up here.
+      if (isSaveForAnotherPlan(openedForPlanIdRef.current, planIdRef.current)) {
+        logger.info("Autosave: skipped the after-save step, another plan is on screen");
+      } else {
+        onSaveCompleteRef.current?.(savedId);
+      }
 
       // Clear any pending data that was queued
       const nextData = pendingDataRef.current;
