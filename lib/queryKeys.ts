@@ -122,8 +122,9 @@ export const queryKeys = {
 } as const;
 
 /**
- * Mutation keys, for mutations whose progress is read from the mutation
- * cache (useMutationState) by more than one mounted component.
+ * Mutation keys. A mutation gets one when its progress is read from the
+ * mutation cache (useMutationState) by more than one mounted component, or
+ * when it must stay with the plan it started for (planContent).
  */
 export const mutationKeys = {
   crypto: {
