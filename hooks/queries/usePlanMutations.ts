@@ -1,7 +1,7 @@
 /**
  * Plan Mutations
  *
- * Create and edit the plans the user owns.
+ * Create, edit, delete and restore the plans the user owns.
  */
 
 import { useAuth } from "@clerk/expo";
@@ -10,13 +10,29 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/api";
 import { ApiClientError } from "@/api/errors";
 import type { PlansService } from "@/api/plans";
-import type { NewPlanDetails, Plan, UpdatePlanRequest } from "@/api/types";
+import type {
+  DeletedPlan,
+  NewPlanDetails,
+  Plan,
+  UpdatePlanRequest,
+} from "@/api/types";
 import { useOnboardingContext } from "@/data/OnboardingContext";
+import { pickActiveOwnedPlan, usePlan } from "@/data/PlanProvider";
+import { planEntitlementsQueryOptions } from "@/hooks/queries/useEntitlementsQuery";
+import {
+  clearJustDeletedPlan,
+  noteJustDeletedPlan,
+} from "@/hooks/useJustDeletedPlan";
 import { storePlanDEK } from "@/lib/crypto/keys";
 import { startNewPlanEscrow } from "@/lib/crypto/planEscrow";
 import { prepareNewPlanDEK } from "@/lib/crypto/planKeys";
 import { logger } from "@/lib/logger";
 import { findCreatedPlan, mayHaveCreatedPlan } from "@/lib/planCreation";
+import {
+  withDeletedPlan,
+  withoutPlan,
+  withRestoredPlan,
+} from "@/lib/planDeletion";
 import { queryKeys } from "@/lib/queryKeys";
 
 /** What the caller supplies for a new plan; the key copies are added here. */
@@ -152,6 +168,10 @@ export function useCreatePlanMutation({
       // renders with the new plan and an onboarding answer that could claim
       // it.
       if (!isOnboardingPlan) dropUnusedPlanAnswers();
+      // A new plan is what the Plans list has to say now. The welcome list
+      // goes away without a "blur" when the account gets a plan again, so
+      // the word about an earlier delete is dropped here.
+      clearJustDeletedPlan();
       queryClient.setQueryData<Plan[]>(
         queryKeys.plan.ownedBy(userId),
         (owned) => {
@@ -204,6 +224,189 @@ export function useUpdatePlanMutation() {
     onError: (error) => {
       if (error instanceof ApiClientError && error.statusCode === 404) {
         queryClient.invalidateQueries({ queryKey: queryKeys.plan.owned() });
+      }
+    },
+  });
+}
+
+/**
+ * What changes when a plan is deleted or restored, besides the two plan
+ * lists: the account's plan count (part of its entitlements) and which
+ * plans its backups cover.
+ * @param deletedPlanId the plan just deleted; omitted after a restore
+ */
+function invalidateAfterPlanCountChange(
+  queryClient: ReturnType<typeof useQueryClient>,
+  deletedPlanId?: string,
+) {
+  // Not the deleted plan's own entitlements: a screen still showing it for
+  // a moment would ask the API about a plan it no longer serves.
+  const deletedPlanKey =
+    deletedPlanId === undefined
+      ? null
+      : queryKeys.entitlements.forPlan(deletedPlanId);
+  queryClient.invalidateQueries({
+    queryKey: queryKeys.entitlements.all(),
+    predicate: (query) =>
+      deletedPlanKey === null ||
+      !deletedPlanKey.every((part, index) => query.queryKey[index] === part),
+  });
+  queryClient.invalidateQueries({
+    queryKey: queryKeys.crypto.backupStatusAll(),
+  });
+  // Both lists, as the API has them now.
+  queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
+}
+
+/**
+ * How long a delete waits for the next plan's entitlements, in
+ * milliseconds, before it goes on without them.
+ */
+const NEXT_PLAN_WAIT_MS = 3000;
+
+/**
+ * Wait for a promise, but only so long.
+ * @param work the promise to wait for; whether it resolves or rejects
+ *   makes no difference here
+ * @param limitMs the longest to wait, in milliseconds
+ * @returns a promise that resolves when the work ends or the time is up,
+ *   whichever comes first; the work itself is not canceled
+ */
+function settledWithin(work: Promise<void>, limitMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, limitMs);
+    const workEnded = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    void work.then(workEnded, workEnded);
+  });
+}
+
+/**
+ * Delete a plan the user owns. The API keeps it for 30 days, during which
+ * useRestorePlanMutation brings it back.
+ *
+ * - The plan leaves the owned plans at once and joins the deleted ones.
+ * - Its key stays on this device: a restored plan needs it.
+ * - When it was the plan in use, the app goes on with another of the user's
+ *   plans (their own first), and the deleted one is forgotten as the plan
+ *   in use, so restoring it later doesn't open it by itself.
+ * - That next plan's entitlements are loaded before the switch. While the
+ *   plan in use has none, the app shows a full-screen loader and starts
+ *   over at Home, away from the Plans list and its word about the delete.
+ * - Not retried: each call can email the plan's trusted contacts.
+ */
+export function useDeletePlanMutation() {
+  const queryClient = useQueryClient();
+  const { plans, entitlements } = useApi();
+  const { userId } = useAuth();
+  const { forgetOwnedPlan, ownedPlans, activeOwnedPlanId } = usePlan();
+
+  return useMutation({
+    retry: false,
+    mutationFn: async (planId: string): Promise<DeletedPlan> => {
+      const deletedPlan = await plans.remove(planId);
+      if (planId === activeOwnedPlanId) {
+        const nextPlan = pickActiveOwnedPlan(
+          ownedPlans.filter((plan) => plan.id !== planId),
+          undefined,
+        );
+        // Never rejects, and never holds the delete up for long: the plan
+        // is already deleted on the server.
+        // - One try, without the query's usual retries.
+        // - A load that is slow, or paused because the device went offline,
+        //   is left to finish by itself after NEXT_PLAN_WAIT_MS.
+        // - Without the entitlements the loader shows for a moment after
+        //   the switch, as it does for any plan opened for the first time.
+        if (nextPlan) {
+          await settledWithin(
+            queryClient.prefetchQuery({
+              ...planEntitlementsQueryOptions(nextPlan.id, entitlements),
+              retry: false,
+            }),
+            NEXT_PLAN_WAIT_MS,
+          );
+        }
+      }
+      return deletedPlan;
+    },
+    onSuccess: (deletedPlan) => {
+      forgetOwnedPlan(deletedPlan.id);
+      // The Plans list says what happened, and where the way back is.
+      if (userId) noteJustDeletedPlan(userId, deletedPlan);
+      queryClient.setQueryData<Plan[]>(
+        queryKeys.plan.ownedBy(userId),
+        (owned) => withoutPlan(owned, deletedPlan.id),
+      );
+      queryClient.setQueryData<DeletedPlan[]>(
+        queryKeys.plan.deletedBy(userId),
+        (deleted) => withDeletedPlan(deleted, deletedPlan),
+      );
+      invalidateAfterPlanCountChange(queryClient, deletedPlan.id);
+    },
+    // Most refusals mean this device's lists are out of date (the plan was
+    // deleted on another device, or the account is at its limit of deleted
+    // plans). Read them again.
+    onError: (error) => {
+      if (error instanceof ApiClientError && error.statusCode !== 0) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
+      }
+    },
+  });
+}
+
+/**
+ * Restore a plan the user deleted, as it was.
+ *
+ * - The plan leaves the deleted plans at once and rejoins the owned ones.
+ *   It isn't opened: the person opens it from its page. The one exception
+ *   is an account with no other plan, where it is the only plan to use.
+ * - Rejects with an entitlement error (QUOTA_EXCEEDED) when the account has
+ *   no room for it; see describeRestoreError for the other refusals.
+ * - Not retried: each call can email the plan's trusted contacts.
+ */
+export function useRestorePlanMutation() {
+  const queryClient = useQueryClient();
+  const { plans } = useApi();
+  const { userId } = useAuth();
+  const { forgetOwnedPlan, keepOwnedPlanInUse, activeOwnedPlanId } = usePlan();
+
+  return useMutation({
+    retry: false,
+    mutationFn: (planId: string): Promise<Plan> => plans.restore(planId),
+    onSuccess: (restoredPlan) => {
+      // A restore doesn't open the plan. Before it rejoins the owned plans:
+      // - It was forgotten as the plan in use when it was deleted here, but
+      //   not when it was deleted on another device.
+      // - With no plan remembered, the user's own plan is the one in use.
+      //   Restoring it would open it, so the plan in use now is remembered.
+      // - Unless this device still lists the restored plan as the one in
+      //   use (its list is out of date): then it stays the one in use.
+      if (activeOwnedPlanId !== restoredPlan.id) {
+        forgetOwnedPlan(restoredPlan.id);
+        if (activeOwnedPlanId) keepOwnedPlanInUse(activeOwnedPlanId);
+      }
+      // The list now says a plan was restored; an earlier "was deleted",
+      // about this plan or another, would sit beside it.
+      clearJustDeletedPlan();
+      queryClient.setQueryData<DeletedPlan[]>(
+        queryKeys.plan.deletedBy(userId),
+        (deleted) => withoutPlan(deleted, restoredPlan.id),
+      );
+      queryClient.setQueryData<Plan[]>(
+        queryKeys.plan.ownedBy(userId),
+        (owned) => withRestoredPlan(owned, restoredPlan),
+      );
+      invalidateAfterPlanCountChange(queryClient);
+    },
+    // A refusal means this device's lists or plan count are out of date.
+    onError: (error) => {
+      if (error instanceof ApiClientError && error.statusCode !== 0) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.plan.all() });
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.entitlements.all(),
+        });
       }
     },
   });

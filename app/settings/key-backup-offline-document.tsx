@@ -67,6 +67,21 @@ function escapeHtml(text: string): string {
 }
 
 /**
+ * What to say when a new document couldn't be applied to some of the plans
+ * waiting in "Recently deleted". Until it is, the previous document's copy
+ * of such a plan would come back with a restore.
+ *
+ * @param count deleted plans whose recovery copy couldn't be changed
+ * @returns null when every deleted plan was updated
+ */
+function describeDeletedPlansNotUpdated(count: number): string | null {
+  if (count === 0) return null;
+  return count === 1
+    ? "One of your recently deleted plans couldn\u2019t be updated for this document. If you restore it, make a new recovery document afterward."
+    : `${count} of your recently deleted plans couldn\u2019t be updated for this document. If you restore one of them, make a new recovery document afterward.`;
+}
+
+/**
  * Explain why the current document doesn't open some plans, and what to do.
  *
  * @param uncoveredPlans owned plans the document doesn't open
@@ -314,6 +329,8 @@ export default function KeyBackupPhraseScreen() {
   const [words, setWords] = useState<string[] | null>(null);
   // Which plans the document made in this visit opens (null: none made yet)
   const [madeHere, setMadeHere] = useState<BackupCoverage | null>(null);
+  // Deleted plans the document made in this visit couldn't be applied to
+  const [deletedPlansNotUpdated, setDeletedPlansNotUpdated] = useState(0);
   const [isSavingPDF, setIsSavingPDF] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [isComplete, setIsComplete] = useState(false);
@@ -360,6 +377,7 @@ export default function KeyBackupPhraseScreen() {
         uncoveredPlanIds: result.uncoveredPlanIds,
         failedPlanIds: result.failedPlanIds,
       });
+      setDeletedPlansNotUpdated(result.deletedPlansNotUpdated);
       setStep("words");
     } catch {
       // Error is captured by the mutation's onError + derived `error` state
@@ -408,6 +426,7 @@ export default function KeyBackupPhraseScreen() {
               await disableDocument({ planIds: ownedPlanIds });
               setIsComplete(false);
               setMadeHere(null);
+              setDeletedPlansNotUpdated(0);
               setIsRemoved(true);
             } catch {
               // Error is captured by the mutation's onError + derived `error` state
@@ -519,6 +538,9 @@ export default function KeyBackupPhraseScreen() {
     ownedPlans.filter((plan) => uncoveredPlanIds.includes(plan.id)),
     backupStatus.recoveryPhrase.createdAt,
     madeHere !== null,
+  );
+  const deletedPlansNotice = describeDeletedPlansNotUpdated(
+    deletedPlansNotUpdated,
   );
 
   return (
@@ -737,6 +759,17 @@ export default function KeyBackupPhraseScreen() {
                   color={colors.primary}
                 />
                 <Text style={shared.noticeText}>{coverageGapNotice}</Text>
+              </View>
+            )}
+
+            {deletedPlansNotice && (
+              <View style={shared.noticeCard}>
+                <Ionicons
+                  name="information-circle-outline"
+                  size={20}
+                  color={colors.primary}
+                />
+                <Text style={shared.noticeText}>{deletedPlansNotice}</Text>
               </View>
             )}
 

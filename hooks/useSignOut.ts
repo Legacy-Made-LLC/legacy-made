@@ -50,6 +50,7 @@ import {
   TimeoutError,
   withTimeout,
 } from "@/hooks/usePushNotifications";
+import { clearJustDeletedPlan } from "@/hooks/useJustDeletedPlan";
 import { logger } from "@/lib/logger";
 import { dropStoredPlanIntentClaimedBy } from "@/lib/planIntent";
 
@@ -108,6 +109,7 @@ export function useSignOut(): () => Promise<SignOutResult> {
 
     try {
       queryClient.clear();
+      clearJustDeletedPlan();
       await signOut();
     } catch (err) {
       logger.error("Sign-out failed", err);

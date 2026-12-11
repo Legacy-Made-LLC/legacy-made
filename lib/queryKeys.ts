@@ -25,6 +25,11 @@ export const queryKeys = {
     // fetched for one account is never read as another account's.
     ownedBy: (userId: string | null | undefined) =>
       ['plan', 'owned', userId ?? null] as const,
+    // The deleted-plans list, whoever it was fetched for (use for invalidation)
+    deleted: () => ['plan', 'deleted'] as const,
+    // The plans one user deleted that can still be restored
+    deletedBy: (userId: string | null | undefined) =>
+      ['plan', 'deleted', userId ?? null] as const,
   },
   files: {
     // Files for a specific entry

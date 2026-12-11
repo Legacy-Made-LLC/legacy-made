@@ -394,6 +394,8 @@ export interface ApiError {
   statusCode: number;
   message: string;
   error?: string;
+  /** Stable code some refusals carry, for the app to match on */
+  code?: string;
 }
 
 export interface DeleteResponse {
@@ -459,8 +461,25 @@ export interface Plan {
   forEmail: string | null;
   e2eeEnabled: boolean;
   encryptionStatus?: PlanEncryptionStatus;
+  /**
+   * True on the account's first-ever plan, the only plan a key kept by app
+   * version 1.4.0 can belong to. False on every plan once that plan was
+   * removed for good. Missing from an API that predates plan deletion.
+   */
+  isOriginalPlan?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * A plan its owner deleted, while it can still be restored.
+ * Nothing in it is readable until it is restored.
+ */
+export interface DeletedPlan extends Plan {
+  /** When the owner deleted it (ISO 8601). */
+  deletedAt: string;
+  /** When it stops being restorable and is removed for good (ISO 8601). */
+  purgeAt: string;
 }
 
 /** The person a dependent plan is for, as sent when creating or editing. */

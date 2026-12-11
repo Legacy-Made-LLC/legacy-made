@@ -33,6 +33,11 @@ interface ButtonProps {
    * button's color. Use while the button's action is running.
    */
   loading?: boolean;
+  /**
+   * What a screen reader says in place of the title. For a button whose
+   * title repeats on the screen ("Restore" beside each of several plans).
+   */
+  accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -42,6 +47,7 @@ export function Button({
   variant = "primary",
   disabled = false,
   loading = false,
+  accessibilityLabel,
   style,
 }: ButtonProps) {
   const scale = useSharedValue(1);
@@ -98,7 +104,7 @@ export function Button({
       disabled={disabled || loading}
       style={[styles.button, getButtonStyle(), animatedStyle, style]}
       accessibilityRole="button"
-      accessibilityLabel={title}
+      accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
     >
       {loading ? (

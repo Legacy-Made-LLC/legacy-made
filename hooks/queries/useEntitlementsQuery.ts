@@ -6,10 +6,14 @@
  * - usePlanEntitlementsQuery: entitlements for the active plan (all access checks)
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from "@tanstack/react-query";
 
-import { useApi } from '@/api';
-import { queryKeys } from '@/lib/queryKeys';
+import { useApi } from "@/api";
+import type { EntitlementsService } from "@/api/entitlements";
+import { queryKeys } from "@/lib/queryKeys";
+
+/** How long a plan's entitlements count as fresh (5 minutes). */
+const PLAN_ENTITLEMENTS_STALE_MS = 5 * 60 * 1000;
 
 /**
  * Hook to fetch the current user's entitlements
@@ -40,10 +44,26 @@ export function usePlanEntitlementsQuery(planId: string | null) {
   const { entitlements, isSignedIn, isLoaded } = useApi();
 
   return useQuery({
-    queryKey: queryKeys.entitlements.forPlan(planId ?? ''),
-    queryFn: () => entitlements.getPlanEntitlements(planId!),
+    ...planEntitlementsQueryOptions(planId ?? "", entitlements),
     enabled: isLoaded && isSignedIn && planId !== null,
-    staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: true,
   });
+}
+
+/**
+ * The query for one plan's entitlements, for the hook above and for loading
+ * a plan's entitlements ahead of opening it.
+ *
+ * @param planId the plan
+ * @param entitlements the entitlements API
+ */
+export function planEntitlementsQueryOptions(
+  planId: string,
+  entitlements: Pick<EntitlementsService, "getPlanEntitlements">,
+) {
+  return {
+    queryKey: queryKeys.entitlements.forPlan(planId),
+    queryFn: () => entitlements.getPlanEntitlements(planId),
+    staleTime: PLAN_ENTITLEMENTS_STALE_MS,
+  };
 }

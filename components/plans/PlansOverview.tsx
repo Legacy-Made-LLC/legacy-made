@@ -2,8 +2,8 @@
  * PlansOverview - Every plan the account can open
  *
  * In order: the user's own plan (or a card to start it), the plans they
- * manage for other people, the plans shared with them, then "Add a plan for
- * someone".
+ * manage for other people, the plans shared with them, "Add a plan for
+ * someone", then the plans they deleted that can still be restored.
  *
  * Tapping a plan shows its detail screen. Opening a plan is a separate,
  * deliberate button there.
@@ -15,11 +15,12 @@
  */
 
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Pressable,
   ScrollView,
@@ -30,6 +31,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SharedPlanCard } from "@/components/family/SharedPlanCard";
+import { DeletedPlans } from "@/components/plans/DeletedPlans";
 import { PlanCard } from "@/components/plans/PlanCard";
 import { AnimatedListItem } from "@/components/ui/AnimatedListItem";
 import { Button } from "@/components/ui/Button";
@@ -41,8 +43,13 @@ import {
   useAcceptSharedPlan,
   useCreatePlanMutation,
   useDeclineSharedPlan,
+  useDeletedPlansQuery,
 } from "@/hooks/queries";
 import { useFirstPlanSetupState } from "@/hooks/useFirstPlanSetup";
+import {
+  clearJustDeletedPlan,
+  useJustDeletedPlan,
+} from "@/hooks/useJustDeletedPlan";
 import { usePlanLimit } from "@/hooks/usePlanLimit";
 import { usePlanList } from "@/hooks/usePlanList";
 import { usePlanSwitching } from "@/hooks/usePlanSwitching";
@@ -54,6 +61,7 @@ import {
   isDroppedWhenLimitChanges,
   type AddPlanNoticeKind,
 } from "@/lib/paidLimit";
+import { canStillBeRestored, describeDeleted } from "@/lib/planDeletion";
 import { possessive } from "@/lib/planDisplay";
 import {
   DEVICE_REMOVED_MESSAGE,
@@ -66,6 +74,21 @@ interface StartPlanNotice {
   /** A failure, the plan limit, or the plan limit as the server refused it */
   kind: AddPlanNoticeKind;
 }
+
+/** What a screen reader says "Start my plan" does. */
+const START_HINT = "Creates a plan for your own information and wishes";
+/**
+ * Under "Start my plan" while a plan of the user's own is waiting in
+ * "Recently deleted": the API refuses to restore it once a new one exists.
+ */
+const START_AFTER_DELETE_DETAIL =
+  "Your earlier plan is under Recently deleted. It can’t be restored while you have a new one.";
+
+/**
+ * How long after this list comes into view an announcement waits, so the
+ * screen reader has finished moving to the screen (milliseconds).
+ */
+const ANNOUNCE_AFTER_SCREEN_CHANGE_MS = 600;
 
 /** A message tied to one invitation card. */
 interface InvitationNotice {
@@ -124,6 +147,27 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
   const [invitationNotice, setInvitationNotice] =
     useState<InvitationNotice | null>(null);
 
+  const { data: deletedPlans } = useDeletedPlansQuery();
+  // A plan deleted a moment ago sits at the very end of this list: say so
+  // at the top, where the person lands.
+  // - Only while the plan is still among the deleted ones. One restored on
+  //   another device since then is no longer "deleted".
+  // - A list that never loaded can't say, so the word stays.
+  const notedDeletedPlan = useJustDeletedPlan();
+  const justDeletedPlan =
+    notedDeletedPlan &&
+    (deletedPlans === undefined ||
+      deletedPlans.some((plan) => plan.id === notedDeletedPlan.id))
+      ? notedDeletedPlan
+      : null;
+  // A deleted plan of the user's own can't be restored while they have a
+  // new one, so "Start my plan" says so before they start it.
+  const hasDeletedOwnPlan =
+    deletedPlans?.some(
+      (plan) =>
+        plan.planType === "self" && canStillBeRestored(plan, new Date()),
+    ) ?? false;
+
   // Drop a plan-limit note under "Start my plan" when the limit it describes
   // changes: after the numbers refresh (the subscription loaded, a plan was
   // added or removed elsewhere) the sentence may no longer be true.
@@ -165,6 +209,36 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
       // Leaving the tab ends a refusal note's stay.
       return dropRefusalNote;
     }, [dropRefusalNote]),
+  );
+
+  // Leaving this list also ends the word about a plan just deleted.
+  // - On the "blur" event, not in the cleanup above, which also runs when
+  //   the list is taken off screen and put back: deleting the account's
+  //   last plan does that (the app shows its loader for a moment), and the
+  //   word must still be here afterward.
+  const navigation = useNavigation();
+  useEffect(
+    () => navigation.addListener("blur", () => clearJustDeletedPlan()),
+    [navigation],
+  );
+
+  // Read the word about a plan just deleted out loud, once this list is on
+  // screen. Said any earlier, a screen reader drops it when it moves to the
+  // new screen. The note itself is here from the start, which isn't read
+  // out as a change.
+  useFocusEffect(
+    useCallback(() => {
+      if (!justDeletedPlan) return undefined;
+      const announcing = setTimeout(() => {
+        // Queued (iOS): said after whatever the screen reader is saying,
+        // not in place of it.
+        AccessibilityInfo.announceForAccessibilityWithOptions(
+          describeDeleted(justDeletedPlan, new Date()),
+          { queue: true },
+        );
+      }, ANNOUNCE_AFTER_SCREEN_CHANGE_MS);
+      return () => clearTimeout(announcing);
+    }, [justDeletedPlan]),
   );
 
   const openPlanDetail = (planId: string) =>
@@ -276,6 +350,11 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
           {heading.title}
         </Text>
         <Text style={styles.description}>{heading.description}</Text>
+        {justDeletedPlan && (
+          <Text style={[styles.notice, styles.headerNotice]}>
+            {describeDeleted(justDeletedPlan, new Date())}
+          </Text>
+        )}
         {/* The plan chosen during sign-up couldn't be created */}
         {variant === "welcome" && firstPlanFailed && (
           <View style={styles.firstPlanFailed}>
@@ -323,7 +402,11 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
               ]}
               accessibilityRole="button"
               accessibilityLabel="Start my plan"
-              accessibilityHint="Creates a plan for your own information and wishes"
+              accessibilityHint={
+                hasDeletedOwnPlan
+                  ? `${START_HINT}. ${START_AFTER_DELETE_DETAIL}`
+                  : START_HINT
+              }
               accessibilityState={{
                 disabled: isStartingPlan,
                 busy: isStartingPlan,
@@ -339,7 +422,9 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
               <View style={styles.startText}>
                 <Text style={styles.startTitle}>Start my plan</Text>
                 <Text style={styles.startDetail}>
-                  A place for your own information and wishes.
+                  {hasDeletedOwnPlan
+                    ? START_AFTER_DELETE_DETAIL
+                    : "A place for your own information and wishes."}
                 </Text>
               </View>
             </Pressable>
@@ -459,6 +544,9 @@ export function PlansOverview({ variant }: PlansOverviewProps) {
           <Text style={styles.addButtonText}>Add a plan for someone</Text>
         </Pressable>
       )}
+
+      {/* Plans deleted in the last 30 days, with a way back */}
+      <DeletedPlans />
     </ScrollView>
   );
 }

@@ -12,6 +12,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useApi } from "@/api";
 import { base64ToUint8, uint8ToBase64 } from "@/lib/crypto/aes";
+import {
+  removeDeletedPlansRecoveryCopies,
+  syncDeletedPlansToRecoveryDocument,
+} from "@/lib/crypto/deletedPlanKeys";
 import { exportDEK, getKeyVersion } from "@/lib/crypto/keys";
 import {
   type BackupPlansInput,
@@ -52,15 +56,27 @@ export type { BackupCoverage, BackupPlansInput } from "@/lib/crypto/planEscrow";
  * The words are not kept anywhere, so a plan added later is not covered
  * until the user makes a new document.
  *
+ * The plans the user deleted and can still restore follow the new document
+ * too (see lib/crypto/deletedPlanKeys.ts), so a restored plan never comes
+ * back covered by a document the user no longer has. They are not part of
+ * the coverage returned; `deletedPlansNotUpdated` counts the ones whose
+ * copy couldn't be changed.
+ *
  * Returns the 12 words so the screen can display them and generate a PDF,
  * with the plans the document covers.
  */
 export function useGenerateRecoveryDocumentMutation() {
   const queryClient = useQueryClient();
-  const { keys, entries, wishes, messages } = useApi();
+  const { keys, plans, entries, wishes, messages } = useApi();
 
   return useMutation({
     mutationFn: async ({ planIds, oldestPlanId, userId }: BackupPlansInput) => {
+      // 0. Read the deleted plans before anything is made. If the read
+      //    fails, the old document is untouched and the person tries again;
+      //    going on without the list would leave the old document opening
+      //    a deleted plan once it is restored.
+      const deletedPlanIds = (await plans.listDeleted()).map((plan) => plan.id);
+
       // 1. Generate 16 bytes of random entropy (128 bits → 12 words)
       const entropy = QuickCrypto.getRandomValues(
         new Uint8Array(16),
@@ -100,6 +116,33 @@ export function useGenerateRecoveryDocumentMutation() {
         content: { entries, wishes, messages },
       });
 
+      /**
+       * Encrypt a plan's DEK with the document's wrapping key.
+       * @returns the blob stored as the plan's recovery copy
+       */
+      const wrapForDocument = async (dek: CryptoKey): Promise<string> => {
+        const dekBytes = base64ToUint8(await exportDEK(dek));
+        const iv = QuickCrypto.getRandomValues(
+          new Uint8Array(12),
+        ) as Uint8Array;
+        const encryptedDEK = await QuickCrypto.subtle.encrypt(
+          { name: "AES-GCM", iv },
+          wrappingKey,
+          dekBytes,
+        );
+        // Zero the raw DEK bytes after encryption
+        dekBytes.fill(0);
+
+        return JSON.stringify({
+          v: 1,
+          iv: uint8ToBase64(iv),
+          data: uint8ToBase64(new Uint8Array(encryptedDEK)),
+          salt: uint8ToBase64(salt),
+          kdf: "pbkdf2",
+          iterations: RECOVERY_DOCUMENT_PBKDF2_ITERATIONS,
+        });
+      };
+
       // 5. Per plan: encrypt its DEK with the wrapping key and store the
       //    blob on the server (atomic create/replace)
       const coverage = await coverPlans(
@@ -108,34 +151,13 @@ export function useGenerateRecoveryDocumentMutation() {
           const dek = deks.get(planId);
           if (!dek) return false;
 
-          const dekBytes = base64ToUint8(await exportDEK(dek));
-          const iv = QuickCrypto.getRandomValues(
-            new Uint8Array(12),
-          ) as Uint8Array;
-          const encryptedDEK = await QuickCrypto.subtle.encrypt(
-            { name: "AES-GCM", iv },
-            wrappingKey,
-            dekBytes,
-          );
-          // Zero the raw DEK bytes after encryption
-          dekBytes.fill(0);
-
-          const blob = JSON.stringify({
-            v: 1,
-            iv: uint8ToBase64(iv),
-            data: uint8ToBase64(new Uint8Array(encryptedDEK)),
-            salt: uint8ToBase64(salt),
-            kdf: "pbkdf2",
-            iterations: RECOVERY_DOCUMENT_PBKDF2_ITERATIONS,
-          });
-
           await keys.rotateDek({
             planId,
             newDeks: [
               {
                 recipientId: userId,
                 dekType: "recovery",
-                encryptedDek: blob,
+                encryptedDek: await wrapForDocument(dek),
                 keyVersion: currentKeyVersion,
               },
             ],
@@ -160,7 +182,23 @@ export function useGenerateRecoveryDocumentMutation() {
         }
       }
 
-      return { words, ...coverage };
+      // 7. The plans the user deleted and can still restore: the same two
+      //    steps, with the keys this device holds. A plan that fails
+      //    doesn't undo the document; the screen says how many did.
+      const deletedPlans = await syncDeletedPlansToRecoveryDocument({
+        userId,
+        deletedPlanIds,
+        keyVersion: currentKeyVersion,
+        wrapForDocument,
+        keys,
+      });
+
+      return {
+        words,
+        ...coverage,
+        /** Deleted plans whose recovery copy may still be the old document's */
+        deletedPlansNotUpdated: deletedPlans.failedPlanIds.length,
+      };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
@@ -179,16 +217,27 @@ export function useGenerateRecoveryDocumentMutation() {
 /**
  * Permanently disable an existing recovery document.
  * Deletes every plan's recovery DEK record so the old document's words no
- * longer work.
+ * longer work. That includes the plans the user deleted and can still
+ * restore, so a restored plan doesn't bring the document back.
  */
 export function useDisableRecoveryDocumentMutation() {
   const queryClient = useQueryClient();
-  const { keys } = useApi();
+  const { keys, plans } = useApi();
 
   return useMutation({
     mutationFn: async ({ planIds }: { planIds: string[] }) => {
       // Not best-effort: if one plan's copy can't be deleted, the document
       // still opens that plan, and the user must know to try again.
+      //
+      // The deleted plans go first. The screen offers "disable" for as long
+      // as a live plan holds a copy, so a failure anywhere below leaves the
+      // person a way to try again. The other way around, a failure on a
+      // deleted plan would come after the document already reads as off.
+      const deletedPlans = await plans.listDeleted();
+      await removeDeletedPlansRecoveryCopies(
+        deletedPlans.map((plan) => plan.id),
+        keys,
+      );
       for (const planId of planIds) {
         await keys.deleteDek(planId, "recovery");
       }
