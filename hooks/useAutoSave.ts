@@ -233,7 +233,10 @@ export function useAutoSave<T>({
 
       // Set debounce timer
       debounceTimerRef.current = setTimeout(() => {
+        // Take the data: left in place, it would be saved a second time as
+        // "queued" data when this save finishes
         const dataToSave = pendingDataRef.current;
+        pendingDataRef.current = null;
         debounceTimerRef.current = null;
 
         if (dataToSave) {
@@ -254,8 +257,9 @@ export function useAutoSave<T>({
       debounceTimerRef.current = null;
     }
 
-    // If there's pending data, save it now
+    // If there's pending data, take it and save it now
     const dataToSave = pendingDataRef.current;
+    pendingDataRef.current = null;
     if (dataToSave) {
       await performSave(dataToSave);
     }
