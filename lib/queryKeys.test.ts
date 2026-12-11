@@ -13,8 +13,6 @@ function saveOptions(
 ) {
   return {
     mutationKey,
-    // The hooks cancel queries here, so the save itself starts a tick later
-    onMutate: async () => {},
     mutationFn: async (_text: string) => {
       savedTo.push(planId);
     },
@@ -41,6 +39,33 @@ describe("mutationKeys.planContent", () => {
     await save;
 
     expect(savedTo).toEqual(["plan-a"]);
+  });
+
+  it("keeps a retry with the plan the save started for", async () => {
+    const savedTo: string[] = [];
+    const optionsFor = (planId: string) => ({
+      ...saveOptions(
+        planId,
+        savedTo,
+        mutationKeys.planContent(planId, "wishes.update"),
+      ),
+      retry: 1,
+      retryDelay: 0,
+    });
+    const observer = new MutationObserver(new QueryClient(), {
+      ...optionsFor("plan-a"),
+      mutationFn: async (_text: string) => {
+        // The first try fails, and the other plan is opened before the retry
+        if (savedTo.push("plan-a") === 1) {
+          observer.setOptions(optionsFor("plan-b"));
+          throw new Error("offline");
+        }
+      },
+    });
+
+    await observer.mutate("typed in plan A");
+
+    expect(savedTo).toEqual(["plan-a", "plan-a"]);
   });
 
   it("is needed: without a key the save in flight moves to the new plan", async () => {
