@@ -8,9 +8,12 @@
  * is dropped instead.
  */
 
-/** Shown on the form when a save was dropped because the plan changed. */
+/**
+ * Shown when a save was dropped because the plan changed: on the form, and
+ * in a toast, since a plan switch closes the form.
+ */
 export const SAVE_FOR_ANOTHER_PLAN_MESSAGE =
-  "Not saved: another plan was opened before this could be saved.";
+  "Your last change wasn\u2019t saved: another plan was opened first.";
 
 /**
  * Whether a save must be dropped because the plan on screen is no longer
