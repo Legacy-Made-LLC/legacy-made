@@ -32,7 +32,7 @@ import {
   parseEntitlementError,
 } from "@/lib/entitlementHelpers";
 import { logger } from "@/lib/logger";
-import { queryKeys } from "@/lib/queryKeys";
+import { mutationKeys, queryKeys } from "@/lib/queryKeys";
 
 /**
  * Custom error for quota exceeded (client-side check)
@@ -129,6 +129,7 @@ export function useCreateWish<T = Record<string, unknown>>(
   const crypto = useOptionalCrypto();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "wishes.create"),
     mutationFn: async (data: CreateWishData<T>) => {
       if (isReadOnly) {
         throw new Error("This plan is read-only");
@@ -343,6 +344,7 @@ export function useUpdateWish<T = Record<string, unknown>>(
   const crypto = useOptionalCrypto();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "wishes.update"),
     mutationFn: async ({
       wishId,
       data,
@@ -512,6 +514,7 @@ export function useDeleteWish<T = Record<string, unknown>>(
   const { wishes } = useApi();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "wishes.delete"),
     mutationFn: (wishId: string) => {
       if (isReadOnly) {
         throw new Error("This plan is read-only");

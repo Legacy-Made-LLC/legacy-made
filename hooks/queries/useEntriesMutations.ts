@@ -30,7 +30,7 @@ import {
   isQuotaExceededFor,
   parseEntitlementError,
 } from "@/lib/entitlementHelpers";
-import { queryKeys } from "@/lib/queryKeys";
+import { mutationKeys, queryKeys } from "@/lib/queryKeys";
 
 /**
  * Custom error for quota exceeded (client-side check)
@@ -119,6 +119,7 @@ export function useCreateEntry<T = Record<string, unknown>>(
   const crypto = useOptionalCrypto();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "entries.create"),
     mutationFn: async (data: CreateEntryData<T>) => {
       if (isReadOnly) {
         throw new Error("This plan is read-only");
@@ -266,6 +267,7 @@ export function useUpdateEntry<T = Record<string, unknown>>(
   const crypto = useOptionalCrypto();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "entries.update"),
     mutationFn: async ({
       entryId,
       data,
@@ -389,6 +391,7 @@ export function useDeleteEntry<T = Record<string, unknown>>(
   const { entries, progress } = useApi();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "entries.delete"),
     mutationFn: (entryId: string) => {
       if (isReadOnly) {
         throw new Error("This plan is read-only");

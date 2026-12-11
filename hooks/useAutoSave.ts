@@ -18,6 +18,8 @@ import {
 } from "@/lib/autoSavePlan";
 import { logger } from "@/lib/logger";
 
+import { toast } from "./useToast";
+
 export type AutoSaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 
 export interface UseAutoSaveOptions<T> {
@@ -127,6 +129,8 @@ export function useAutoSave<T>({
       logger.info("Autosave dropped: another plan is on screen");
       setErrorMessage(SAVE_FOR_ANOTHER_PLAN_MESSAGE);
       setStatus("error");
+      // A plan switch closes the form, so the message on it may never be seen
+      toast.error({ title: "Not saved", message: SAVE_FOR_ANOTHER_PLAN_MESSAGE });
       return;
     }
 
