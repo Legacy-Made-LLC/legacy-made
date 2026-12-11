@@ -20,6 +20,7 @@ import { StatusBadge } from "@/components/family/StatusBadge";
 import { Card } from "@/components/ui/Card";
 import Loader from "@/components/ui/Loader";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { useNotificationPrompt } from "@/contexts/NotificationPromptContext";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { useUpgradePrompt } from "@/data/UpgradePromptContext";
@@ -61,11 +62,59 @@ const ACCESS_LEVEL_OPTIONS: {
   // { value: "limited_view", label: "Limited View" },
 ];
 
+/**
+ * Wording that depends on whose plan is being shared. Each function takes
+ * the contact's full name.
+ *
+ * The caregiver's functions spell the possessive out ("{name}\u2019s") so
+ * it matches the curly apostrophes around it; the token filler can't see
+ * inside a function to pick the style.
+ */
+const screenText = {
+  owner: {
+    lockedDescription:
+      "Manage who can access your legacy information and when they can see it.",
+    revokeConfirm: (fullName: string) =>
+      `Are you sure you want to revoke ${fullName}\u2019s access to your plan? They will be notified.`,
+    checkingKey: (fullName: string) =>
+      `Checking whether ${fullName} is ready to receive your encryption key.`,
+    readyForKey: (fullName: string) =>
+      `${fullName} has accepted your invitation but can\u2019t view your plan until you share your encryption key.`,
+    waitingForSetup: (fullName: string) =>
+      `${fullName} has accepted your invitation but hasn\u2019t finished setting up their account yet. Once they log in and complete setup, you\u2019ll be able to share your encryption key.`,
+  },
+  family: {
+    lockedDescription:
+      "Manage who can access this plan and when they can see it.",
+    revokeConfirm: (fullName: string) =>
+      `Are you sure you want to revoke ${fullName}\u2019s access to this plan? They will be notified.`,
+    checkingKey: (fullName: string) =>
+      `Checking whether ${fullName} is ready to receive this plan\u2019s encryption key.`,
+    readyForKey: (fullName: string) =>
+      `${fullName} has accepted your invitation but can\u2019t view this plan until you share its encryption key.`,
+    waitingForSetup: (fullName: string) =>
+      `${fullName} has accepted your invitation but hasn\u2019t finished setting up their account yet. Once they log in and complete setup, you\u2019ll be able to share this plan\u2019s encryption key.`,
+  },
+  caregiver: {
+    lockedDescription:
+      "Manage who can access {name's} legacy information and when they can see it.",
+    revokeConfirm: (fullName: string) =>
+      `Are you sure you want to revoke ${fullName}\u2019s access to {name}\u2019s plan? They will be notified.`,
+    checkingKey: (fullName: string) =>
+      `Checking whether ${fullName} is ready to receive the encryption key for {name}\u2019s plan.`,
+    readyForKey: (fullName: string) =>
+      `${fullName} has accepted your invitation but can\u2019t view {name}\u2019s plan until you share its encryption key.`,
+    waitingForSetup: (fullName: string) =>
+      `${fullName} has accepted your invitation but hasn\u2019t finished setting up their account yet. Once they log in and complete setup, you\u2019ll be able to share the encryption key for {name}\u2019s plan.`,
+  },
+};
+
 export default function TrustedContactDetailScreen() {
   const { contactId } = useLocalSearchParams<{ contactId: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [showAccessPicker, setShowAccessPicker] = useState(false);
+  const text = usePerspectiveText(screenText);
 
   const { data: contact, isLoading } = useTrustedContactQuery(contactId);
   const createMutation = useCreateTrustedContact();
@@ -83,8 +132,7 @@ export default function TrustedContactDetailScreen() {
   const { guardOverlay } = usePillarGuard({
     pillar: "family_access",
     featureName: "Family Access",
-    lockedDescription:
-      "Manage who can access your legacy information and when they can see it.",
+    lockedDescription: text.lockedDescription,
     restrictedDescription:
       "Your access level doesn't include Family Access for this plan.",
   });
@@ -172,7 +220,7 @@ export default function TrustedContactDetailScreen() {
   const handleRevoke = () => {
     Alert.alert(
       "Revoke Access",
-      `Are you sure you want to revoke ${fullName}\u2019s access to your plan? They will be notified.`,
+      text.revokeConfirm(fullName),
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -333,10 +381,10 @@ export default function TrustedContactDetailScreen() {
               </Text>
               <Text style={styles.dekBannerDescription}>
                 {recipientKeysQuery.isLoading
-                  ? `Checking whether ${fullName} is ready to receive your encryption key.`
+                  ? text.checkingKey(fullName)
                   : recipientHasKeys
-                    ? `${fullName} has accepted your invitation but can\u2019t view your plan until you share your encryption key.`
-                    : `${fullName} has accepted your invitation but hasn\u2019t finished setting up their account yet. Once they log in and complete setup, you\u2019ll be able to share your encryption key.`}
+                    ? text.readyForKey(fullName)
+                    : text.waitingForSetup(fullName)}
               </Text>
             </View>
           </View>

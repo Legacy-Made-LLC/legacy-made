@@ -204,7 +204,7 @@ When a user first authenticates, `CryptoProvider` automatically:
 3. Stores both in `expo-secure-store`:
    - `e2ee_private_key` — private key (PKCS8 DER, base64)
    - `e2ee_public_key` — public key (SPKI DER, base64)
-   - `e2ee_dek` — raw DEK (32 bytes, base64)
+   - `e2ee_plan_dek_<userId>_<planId>` — the plan's raw DEK (32 bytes, base64)
    - `e2ee_key_version` — server-assigned version number
 4. Calls `POST /encryption/setup` to:
    - Register the public key on the server
@@ -212,21 +212,105 @@ When a user first authenticates, `CryptoProvider` automatically:
    - Enable E2EE for the user's plan
 5. The server assigns a `keyVersion` for this device's key pair
 
+### Several Plans per Account (1.5.0+)
+
+An account can own several plans (the user's own and plans they manage for other people). Each plan has its own DEK. A device still has one RSA key pair.
+
+**Getting a plan's DEK on a device** (`resolveOwnedPlanDEK` in `lib/crypto/planKeys.ts`):
+
+1. The DEK stored on the device for that plan (`e2ee_plan_dek_<userId>_<planId>`) is used as is.
+2. Otherwise the device has up to two candidates:
+   - the server's `device` copy wrapped for this device's key version
+   - the single DEK an app version before 1.5.0 stored (`e2ee_dek`), which is a candidate:
+     - only for the account's oldest plan (the only plan older versions knew; `GET /plans/me` is pinned to it)
+     - never for a second plan: the first match is recorded in `e2ee_legacy_dek_plan`
+     - not on a device whose key the server has deactivated
+3. A candidate is checked against the plan's encrypted items (entries, wishes, messages). AES-GCM only decrypts with the key an item was encrypted with, so an item that opens was encrypted with that key. Every item is tried before a key is ruled out, and an item that isn't in the app's encrypted format is skipped. The check shows a key is in use on the plan; it doesn't show who put the item there (see "What the check doesn't cover").
+
+| Candidates                              | Kept                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server copy and pre-1.5.0 DEK, same key | That key, with no check                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Both, different keys                    | The pre-1.5.0 DEK, unless it opens none of the plan's items and the server copy opens one. When neither opens anything the plan holds, the plan is locked                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Server copy only                        | The server copy, unless the plan holds encrypted items and it opens none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Pre-1.5.0 DEK only                      | The DEK, unless the plan holds encrypted items and it opens none. When another device has a `device` copy (one under a different key version, whether or not the server still lists this device's key), it must open an item: a plan with nothing encrypted can't be checked, and stays locked. A copy under this device's own key version that it can't read doesn't count. Adopting the DEK replaces it only when the DEK has opened an item; when the plan had nothing to check, the unreadable copy stays until recovery or device linking stores a new copy for this device |
+| Neither                                 | The plan is locked on this device                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+
+- **Why a server copy is checked.** Any signed-in session can read this device's public key and store a `device` copy for it (`POST /encryption/deks`), wrapping a key of its own. The server doesn't record who stored a copy and can't tell which key it wraps.
+- **What the check covers.** The upgrade from a version before 1.5.0. The key the device already holds wins over a different server copy as long as it opens one of the plan's items, and the wrong copy is replaced. When a plan's DEK is resolved this way (`resolveOwnedPlanDEK`), a copy that opens none of the encrypted items the plan holds is not kept. The one exception is the table's first row: a server copy that is the same key as the device's pre-1.5.0 DEK is kept with no check. A plan that holds no encrypted item can't be checked (see below). Plan setup and recovery don't check a key the device didn't hold before; they only protect a working key the device already holds (see "Creating a plan" and "Backups and recovery" below). Device linking does check the keys it receives (see T7).
+- **What the check doesn't cover.** It is not authentication:
+  - The API stores item contents without reading them, so the session that planted a copy can also add an item encrypted under the same key. A device with no key of its own for the plan then accepts the copy.
+  - A plan with nothing encrypted in it can't be checked, so a planted copy for such a plan is accepted.
+  - The same holds for a copy that arrives during device linking (see T7).
+  - Closing this needs devices to confirm each other (authenticated key distribution: the linking code carries a fingerprint of the new device's public key, and copies are signed by a device the owner already trusts). That is not built.
+- **Known costs of the check.** A refused key isn't remembered, so a plan that stays locked reads its three item lists each time the app tries again. When several plans are resolved together and one plan's items can't be read, the whole pass fails. Device linking shows the error and the person starts again, and the recovery screen falls back to its manual options (offering both the recovery document and Legacy Made recovery, since it couldn't check which exist). A pass that runs inside a mutation (turning on Legacy Made recovery, saving a recovery document) is tried once more, the default for mutations (`lib/queryClient.ts`). Not every mutation keeps that default: creating a plan is never sent twice (`retry: false`).
+- **Why the pre-1.5.0 DEK alone is adopted.** Versions before 1.5.0 left a plan with no `device` copy when they saved a recovery document (the save replaced every copy), while each device kept the DEK. The second device of such an account to upgrade finds the first one's copy already back, so it has to show its key is the plan's.
+
+After the pre-1.5.0 DEK is adopted, the device uploads its own `device` copy (`uploadOwnDeviceCopy`), so the server can give the DEK back to it later. When the plan's data showed the server's copy for this device to be a different key, that copy is replaced with the device's own.
+
+**A device wraps a plan's DEK only for its own key.** The server's list of an account's device keys is not proof that a key belongs to one of the owner's devices: any signed-in session can register a key, and device linking registers the new device's key before the code is confirmed. So an owner's device never wraps a plan's DEK for "every active device key" of its own account. (Sharing with a trusted contact still wraps for every device key the contact's account lists, as 1.4.0 does.) The public key used is one this device holds the private half of: the public key stored on the device when it matches the server's record at this device's key version, or the server's record once a test wrap and unwrap shows it pairs with the private key (devices linked by versions before 1.5.0 stored only the private half). A record that fails both is another device's key, and the device uploads nothing under that key version. Another device is meant to get a plan's DEK through device linking (with the code), Legacy Made recovery, or the recovery document. The app has no other path, but the server can't enforce that: see "What the check doesn't cover" above and the limits listed under T7.
+
+**Creating a plan:**
+
+- Account with device keys: the app generates the DEK, wraps it for this device's key, and sends that copy with `POST /plans`. The API requires at least one copy, each for a different active device key. The plan is locked on the owner's other devices until they link again or use a recovery method.
+- Account with no keys (its first plan): the plan is created without a DEK, and `CryptoProvider` runs the first-launch setup above for it.
+- A plan that has no DEK yet on an account that already has keys: `setUpPlanEncryption` makes one and stores a copy for this device. `POST /encryption/setup` accepts any plan that has no DEK copy and refuses one that has (`409`), so exactly one device establishes a plan's key. When the server already has a copy for this device, `setUpPlanEncryption` takes it as the plan's DEK, with one exception: a device that holds a different DEK for the plan, and whose DEK opens one of the plan's items, keeps its own and replaces the server's copy. With no item to check against, the server's copy wins, which is the same limit as the check above.
+
+**What "needs recovery" means:** the plan that is open has encryption turned on and this device can't get its DEK. It is judged per plan, not per account.
+
+**Backups and recovery cover plans one by one:**
+
+- Escrow (Legacy Made recovery) is set plan by plan. Each owned plan has its own switch: on means escrow holds a copy of that plan's DEK, off means it holds none.
+  - The switch is on the Legacy Made recovery screen (one row per owned plan; an account with one plan sees a single on/off) and on the plan's page. All three are driven by `usePlanEscrowSwitch`, and so by one mutation (`useSetPlanEscrowMutation`): the per-plan rows and the plan's page through `PlanRecoverySwitch`, the one-plan layout of the recovery screen directly. Each reads a change's progress and failure from the mutation cache by plan (`mutationKeys.crypto.planEscrow`), so every place a plan's setting is shown agrees, also about a change paused while offline. A failure is removed from that cache once it no longer applies: a newer change for the plan ended without failing, or the plan has the setting that was asked for (`clearPlanEscrowFailures` in `lib/escrowPlans.ts`). Only the plan's owner sees it; a trusted contact never does.
+  - A plan with the switch off is the owner's choice. The app never reports it as a gap, and backup status has no "not covered" list for escrow (`escrow.plans` gives each plan's setting and the date it was turned on).
+  - Turning a plan on needs its DEK, so it can only be done on a device that unlocks the plan. Turning it off needs no key, and asks for confirmation because it removes a way back in: the same question from a plan's switch and from the one-plan layout (`confirmTurnOffPlanRecovery`).
+  - A new plan starts with the setting of the user's own plan, or of the oldest plan the account owns when it has no own plan (`newPlanStartsWithEscrow` in `lib/escrowPlans.ts`, applied by `startNewPlanEscrow` in `lib/crypto/planEscrow.ts`). An account's first plan starts off. The default is skipped, and the plan starts off, in two cases: a plan found after a create request whose answer was lost (the app can't tell it is the plan it made a key for, so that key isn't used), and an account with no active device key (the plan is created without a DEK). Otherwise it is best effort: a failure is logged and leaves the new plan's switch off, where the owner can turn it on.
+  - The API sends one security email for each plan turned on or off.
+- The home screen's backup suggestion (`useKeyBackupNudge`) is about the plan that is open: it can show when that plan has neither escrow on nor a recovery document that opens it (`isPlanBackedUp` in `lib/escrowPlans.ts`). Its state is kept per plan, so a plan left without a backup on purpose is brought up on that plan and never on the owner's other plans. With several owned plans the suggestion names the plan.
+- A recovery document wraps every plan's DEK that exists when it is made, under one set of 12 words. The words aren't kept, so a plan added later is not covered until the user makes a new document. Backup status lists the plans the document doesn't cover (`recoveryPhrase.uncoveredPlanIds`).
+- Recovery (escrow, document, device linking) restores every plan it can. Escrow recovery is offered when at least one owned plan has it on, and restores only the plans that do; a plan that stays locked brings up the recovery screen when it is opened, with the other ways to restore it. Recovery keeps the device's key pair when the server still lists it as active, so plans the device already unlocks keep working, and registers a new key pair only otherwise.
+  - Legacy Made recovery and the recovery document don't overwrite a working key (`adoptRecoveredPlanDEK`): when the device already holds a different DEK for a plan and that DEK opens one of the plan's items, the device keeps its own and uploads a copy of it. A recovery copy is something any signed-in session can replace (`POST /encryption/escrow` is an upsert), so it must not displace a key that is opening the plan. With no item to check against, or on a device that holds no DEK for the plan, the recovered key is taken as it comes: the same limit as the check above.
+    - The person is told when this happens: the result screen says the plan is ready on the device, that its backup didn't match the key already there, and how to replace the backup if everything in the plan shows on the device (turn Legacy Made recovery off and back on, or create a new recovery document). The device kept its key because it opened one of the plan's items, which doesn't prove the backup is the wrong one, so the screen doesn't tell the person to replace it outright. Legacy Made recovery that ran by itself from the recovery screen shows no result screen, so there the mismatch is only logged.
+    - A device upgraded from before 1.5.0 may still hold its DEK where older versions stored it. When the oldest plan is among the plans recovered, `keepRecoveredPlanDEKs` moves that key to it first, under the rules of `resolveOwnedPlanDEK`, so a recovered key can't take the place of one that works on the device. If that step can't read the plan's items, the oldest plan is reported as not restored and the other plans go on.
+    - A device whose key was deactivated never gets that DEK back. Registering its new key retires the pre-1.5.0 DEK first (`retireLegacyDEK`, called from `prepareDeviceKeyForRecovery`): once the device has an active key again, nothing else would tell it apart from a device that was never reported lost. This holds whether or not the oldest plan is among the plans recovered. The DEK stays in the keychain, marked as belonging to no plan.
+    - Plans are kept one by one. A plan whose key isn't on the device afterward (its items couldn't be read to check a key the device already held, or the key couldn't be stored) is reported as not restored; the others still come back. A plan whose key is on the device counts as restored even if the upload of the device's copy failed: the plan opens, and when the server has no copy for this device's key, the copy is uploaded the next time the plan is opened (`uploadOwnDeviceCopy`). A copy the server already holds for this device's key is not replaced by that later upload.
+  - The recovery screen waits for the plan list. When the list failed to load it can't tell which copies are for the person's plans, so it offers every option and runs its check if the list loads. The Legacy Made recovery and recovery document screens read the list again when a restore is started without it, through the query client (`PlanProvider`'s `refetch`), which doesn't wait for a connection: offline the person gets the "couldn't load your plans" notice at once, and when the list did load they are asked to try again. Device linking starts the same read without waiting for it, and shows the notice either way.
+- Device linking: the existing device wraps every owned plan's DEK for the new device's key.
+
+**A device whose key the server deactivated** (reported lost from another device in My Devices):
+
+- It keeps the DEKs it holds, so the owned plans it already unlocks still open. It can't add a plan it could use (with no active device key left on the account, the plan is created without a DEK and its setup then stops), and it never registers a new key by itself:
+  - Plan setup and the first-plan setup stop with `DeviceKeyRevokedError`.
+  - The recovery screen checks the device's key (`isDeviceKeyDeactivated`) before it tries Legacy Made recovery by itself. On a deactivated device it doesn't try, and lists Legacy Made recovery as one of the choices instead.
+  - Device linking's receive mode starts by itself only when the person has just chosen "Link from Another Device" in the app (`lib/linkReceiveStart.ts`, a one-time in-memory request). Opened any other way, such as a link from outside the app, it waits for the button.
+- The way back is started by the person: My Devices shows "Set Up This Device Again" on that device, which opens the recovery choices (`/settings/recovery?reason=deactivated`). Nothing is tried automatically there.
+- Each choice registers a new key pair for the device. Legacy Made recovery and the recovery document also upload the device's copy of each plan they cover; the copy of any other plan the device unlocks is uploaded the next time that plan is opened (`uploadOwnDeviceCopy`).
+- Device linking in receive mode, on a device that already unlocks every owned plan (or an account that owns none), has nothing to receive: it registers the new key and uploads the device's own copies, and no second device takes part.
+- **What this means for "Report Lost".** Deactivating a key deletes the DEK copies stored for it (the account's own plans and plans shared with the account), and the app's own paths stop wrapping DEKs for it. The server doesn't refuse a new copy for a deactivated key (`POST /encryption/deks` checks no key). It does not lock out a device that is still signed in and still holds its DEKs:
+  - Owned plans the device already unlocks keep opening, because their DEKs are on the device.
+  - Plans shared with the account stop opening there the next time the app comes back from the background or restarts: a shared plan's DEK is held in memory only and fetched from the server again each time, and the copy is gone.
+  - A device still on a version before 1.5.0 when it was deactivated doesn't adopt its pre-1.5.0 DEK after upgrading, so its plan is locked until it is set up again.
+  - Whoever holds the device can set it up again. Keeping such a device out takes ending its session, which My Devices doesn't do.
+
 ### SecureStore Key Names
 
-| Key                | Contents                                          |
-| ------------------ | ------------------------------------------------- |
-| `e2ee_private_key` | RSA-OAEP-2048 private key (PKCS8 DER, base64)     |
-| `e2ee_public_key`  | RSA-OAEP-2048 public key (SPKI DER, base64)       |
-| `e2ee_dek`         | AES-256-GCM DEK (32 bytes raw, base64, ~44 chars) |
-| `e2ee_key_version` | Server-assigned version string                    |
-| `e2ee_key_id`      | Optional key ID                                   |
+| Key                               | Contents                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| `e2ee_private_key`                | RSA-OAEP-2048 private key (PKCS8 DER, base64)                             |
+| `e2ee_public_key`                 | RSA-OAEP-2048 public key (SPKI DER, base64)                               |
+| `e2ee_plan_dek_<userId>_<planId>` | One plan's AES-256-GCM DEK (32 bytes raw, base64)                         |
+| `e2ee_plan_dek_index`             | JSON list of plan ids with a stored DEK (used to clear them)              |
+| `e2ee_dek`                        | Pre-1.5.0 single DEK. Read-only now; adopted for the oldest plan          |
+| `e2ee_legacy_dek_plan`            | The plan `e2ee_dek` was matched to, or `retired` when no plan may take it |
+| `e2ee_key_version`                | Server-assigned version string                                            |
+| `e2ee_key_id`                     | Optional key ID                                                           |
+
+All names except `e2ee_plan_dek_*` are suffixed with `_<userId>`.
 
 ### Memory Management
 
 - DEK is imported as a `CryptoKey` object and held in memory for fast encryption/decryption
 - **On app background:** DEK is cleared from memory (`AppState` listener in `CryptoProvider`)
-- **On app foreground:** DEK is reloaded from SecureStore and re-imported
+- **On app foreground:** the open plan's DEK is reloaded from SecureStore and re-imported
 - Private key is only read from SecureStore when needed (DEK unwrapping)
 
 ---
@@ -329,9 +413,11 @@ When sharing files via the iOS share sheet, encrypted files are downloaded, decr
 
 ## T6. Key Backup & Account Recovery
 
+> **Several plans (1.5.0+):** each flow below runs once per owned plan. Escrow is turned on or off for each plan separately. See "Several Plans per Account" in T3 for what each backup covers and how recovery treats the device key.
+
 ### Option A — Legacy Made Escrow (Optional Opt-In)
 
-**Implementation:** The user's plaintext DEK is sent over TLS to the backend, where it is encrypted with AWS KMS and stored in Neon. On recovery, the backend decrypts the DEK via KMS and returns it over TLS to the new device.
+**Implementation:** The device encrypts the plan's DEK with the escrow RSA public key (RSA-OAEP, SHA-256; the public half of an asymmetric AWS KMS key, fetched from `GET /encryption/escrow/public-key`) and uploads only that ciphertext to `POST /encryption/escrow` (`escrowPlanKeys` in `lib/crypto/planEscrow.ts`). The plaintext DEK is not sent at enrollment. The backend trial-decrypts the ciphertext via KMS to confirm it can be recovered, discards the result, and stores the ciphertext in Neon. On recovery, the backend decrypts the DEK via KMS and returns the plaintext DEK over TLS to the new device.
 
 **Recovery flow (`CryptoProvider.recoverFromEscrow()`):**
 
@@ -347,11 +433,15 @@ When sharing files via the iOS share sheet, encrypted files are downloaded, decr
 
 **Recovery UI:** `app/settings/recover-escrow.tsx` — a simple screen that calls `recoverFromEscrow()` then `completeRecovery()` on success, with error handling for cases where escrow was never enabled.
 
-**Disclosure shown to user at opt-in:**
+**What the app tells the user at opt-in** (there is no separate disclosure text):
 
-> _"Enabling Legacy Made account recovery allows us to decrypt and retrieve your plan data if you lose access to all your devices. Your data is protected by industry-standard security practices and our recovery key is stored in a dedicated hardware security system. This is optional — you can use a personal backup instead."_
+- Key backup overview (`app/settings/key-backup.tsx`), on the card that leads to the setting: _"Legacy Made safeguards a backup of your key so we can help restore access if you lose your device."_
+- Account with one owned plan (`app/settings/key-backup-escrow.tsx`): _"Legacy Made can securely store a protected recovery backup."_ and, on the "Turn On Recovery" card, _"Legacy Made stores a protected recovery backup used only if you request help restoring your account."_
+- Account with several owned plans (same screen): _"Legacy Made can securely store a protected recovery backup for each plan. Choose the plans you’d like it for."_
+- A plan's page, beside its switch: _"Legacy Made can store a protected recovery backup for this plan, used only if you request help restoring access."_
+- Under both layouts of the recovery screen: _"Your recovery backup is only used if you request help restoring your account. Legacy Made will never access your information without your permission."_
 
-**UI:** `app/settings/key-backup-escrow.tsx`
+**UI:** `app/settings/key-backup-escrow.tsx`, and the same switch on each owned plan's page (`components/plans/PlanRecoverySwitch.tsx`)
 
 ### Option B — Recovery Document (BIP-39 Mnemonic + PDF)
 
@@ -398,7 +488,7 @@ Backup status is tracked per-method using `AsyncStorage` flags and server-side D
 
 | Method                | Tracking Mechanism                                                                                                                                 |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Escrow**            | Server-side: checks DEK records for `dekType: "escrow"` via `keys.listDeks(planId)`                                                                |
+| **Escrow**            | Server-side: checks DEK records for `dekType: "escrow"` via `keys.listDeks()`, one status per owned plan                                           |
 | **Recovery document** | Server-side: checks DEK records for `dekType: "recovery"` via `keys.listDeks(planId)`, with `AsyncStorage` flag `e2ee_backup_document` as fallback |
 
 The backup hub screen (`app/settings/key-backup.tsx`) displays the status of each backup method. Status is loaded on crypto initialization and refreshed when the backup screens are visited.
@@ -407,7 +497,7 @@ The backup hub screen (`app/settings/key-backup.tsx`) displays the status of eac
 
 ## T7. Multi-Device Linking
 
-Each device has its own unique RSA key pair. The DEK is the same across all devices — it is wrapped separately for each device's public key.
+Each device has its own unique RSA key pair. A plan's DEK is the same across all devices — it is wrapped separately for each device's public key. An account with several plans has one DEK per plan, and linking a device transfers all of them.
 
 ### Path A — Escrow Enabled
 
@@ -417,33 +507,47 @@ If the user has opted into Legacy Made recovery, the new device authenticates vi
 
 **New device (receiver):**
 
-1. Verify no existing local keys
-2. Generate a new RSA-OAEP key pair
-3. Store private key in SecureStore
-4. Register public key on server → receive `keyVersion`
+1. Find the owned plans this device can't unlock yet (none left: finish)
+2. Get the device key ready: reuse this device's key pair when the server still lists it as active, otherwise generate a new RSA-OAEP pair and store the private key in SecureStore
+3. Register the public key on the server if it is new → receive `keyVersion`
+4. Note the `device` copies the server already holds for this key
 5. Create device-link session → receive `sessionCode`
 6. Deposit identity (`userId` + `keyVersion`) into session
 7. Display `sessionCode` to user
-8. Poll `GET /encryption/deks/mine/{userId}` every 3 seconds
+8. Poll `GET /encryption/deks` every 3 seconds for `device` copies of the locked plans wrapped for this key
 
 **Existing device (sender):**
 
-1. User enters `sessionCode`
-2. Claim session → receive new device's `userId` + `keyVersion`
-3. Fetch new device's public key matching `keyVersion`
-4. Wrap DEK with new device's public key via `wrapDEK()`
-5. Store wrapped DEK on server with `dekType: "device"`
+1. Resolve the DEK of every owned plan this device can unlock (at least one is needed)
+2. User enters `sessionCode`; claim session → receive new device's `userId` + `keyVersion`
+3. Look up the new device's public key among **this account's own** active device keys (`GET /encryption/keys/me`). A code from another account finds no key, so plan keys are only ever linked to the user's own devices
+4. Wrap each plan's DEK with the new device's public key via `wrapDEK()` and store it with `dekType: "device"`
+5. Re-wrap the DEKs of plans shared with this user (`dekType: "contact"`) for the new device
+6. Tell the user which owned plans were left out (locked on this device) or couldn't be saved
 
 **New device (completion):**
 
-1. Polling detects the new wrapped DEK
-2. Unwrap DEK with local private key
-3. Store DEK in SecureStore
+1. Polling sees new or changed copies. It finishes when every locked plan has one, or when some have arrived and no more come for two polls (a sender on an app version before 1.5.0 sends one plan only)
+2. Unwrap each DEK with the local private key, check it against the plan's encrypted items, and store it under its plan. A key that opens none of the plan's items is not kept; a plan whose items can't be read right now is left locked and its copy is checked when the plan is next opened
+3. If the plan that was open is still locked, open one that isn't, and tell the user which plans are still locked
 4. E2EE is now active on the new device
 
-**Session lifetime:** ~10 minutes (server-configurable). No key material passes through the server — only wrapped (encrypted) DEK copies.
+**Session lifetime:** 5 minutes. No key material passes through the server — only wrapped (encrypted) DEK copies.
+
+**What the code does and doesn't prove:**
+
+- The code ties the existing device to a session of the same account and to a key version. It doesn't carry the new device's public key, so the existing device wraps for whatever key the server lists at that version.
+- The server never gives a deleted key's version to another key, so a key can't be swapped in at the version the code names. If the new device's key is deleted mid-link, the existing device finds no key and links nothing.
+- The new device keeps a copy that appears at its key version only after the check against the plan's items, which has the limits listed under "What the check doesn't cover".
+- Both gaps close when devices confirm each other (the code or QR carries a fingerprint of the new device's public key; copies are signed by the sending device). That is not built.
 
 **Recovery context integration:** When navigated from the recovery prompt screen with `?mode=receive`, the device-linking screen defaults to receive mode, hiding the send option. On successful DEK transfer, `completeRecovery()` is called automatically to clear the recovery state and transition the user into the app.
+
+- **When receiving starts.** Receiving registers a key for the device, so the screen doesn't start it just because it was opened with `?mode=receive`. It starts by itself only when the recovery screen's "Link from Another Device" was tapped no more than 5 seconds before the linking screen opened (`requestLinkReceiveStart`, used up by the first screen that reads it, and no good after `LINK_RECEIVE_START_WINDOW_MS`). The 5 seconds are measured when the screen opens; the start itself then waits for the account's plans to load, however long that takes. Any other way in, such as a link from outside the app, shows the "Generate Session Code" button. When the plan list failed to load, a tap on the button says so and loads it again.
+- **What the new device tells the person afterward.**
+  - Plans still locked: named, so the person knows what didn't arrive.
+  - Plans whose key arrived but whose items couldn't be read to check it: named separately; each unlocks when it is opened.
+  - When the account has plans shared with it: a note that a shared plan may stay locked on this device until it is shared again. The sending device can only pass on copies the account owns, so a contact's new device gets no key for a plan someone shared with them (a tracked follow-up that needs the API).
 
 **API endpoints:**
 
@@ -589,13 +693,14 @@ The recovery key never exists in application code, environment variables, or the
 
 ### Core Crypto Library
 
-| File                            | Role                                                                                                                   |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `lib/crypto/CryptoProvider.tsx` | Central orchestration: initialization, recovery detection, memory management, encrypt/decrypt, backup status           |
-| `lib/crypto/aes.ts`             | Low-level AES-256-GCM encrypt/decrypt, IV generation, base64 utilities                                                 |
-| `lib/crypto/keys.ts`            | RSA key pair generation, DEK generation, key wrapping/unwrapping, key import/export, SecureStore operations            |
-| `lib/crypto/entryEncryption.ts` | Entry/wish-specific encryption: `encryptForCreate`, `encryptForUpdate`, `decryptSensitiveFields`, `decryptIfEncrypted` |
-| `lib/crypto/fileEncryption.ts`  | File encryption with IV header: `encryptFileForUpload`, `decryptDownloadedFile`                                        |
+| File                            | Role                                                                                                                              |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `lib/crypto/CryptoProvider.tsx` | Central orchestration: initialization, recovery detection, memory management, encrypt/decrypt, backup status                      |
+| `lib/crypto/aes.ts`             | Low-level AES-256-GCM encrypt/decrypt, IV generation, base64 utilities                                                            |
+| `lib/crypto/keys.ts`            | RSA key pair generation, DEK generation, key wrapping/unwrapping, key import/export, SecureStore operations                       |
+| `lib/crypto/planKeys.ts`        | Per-plan DEKs: resolving a plan's DEK on a device, making DEKs for new plans, plan encryption setup, device key reuse in recovery |
+| `lib/crypto/entryEncryption.ts` | Entry/wish-specific encryption: `encryptForCreate`, `encryptForUpdate`, `decryptSensitiveFields`, `decryptIfEncrypted`            |
+| `lib/crypto/fileEncryption.ts`  | File encryption with IV header: `encryptFileForUpload`, `decryptDownloadedFile`                                                   |
 
 ### Hooks
 
@@ -614,15 +719,16 @@ The recovery key never exists in application code, environment variables, or the
 
 ### Backup & Recovery UI
 
-| File                                 | Role                                                                     |
-| ------------------------------------ | ------------------------------------------------------------------------ |
-| `app/settings/key-backup.tsx`        | Backup hub — shows all backup options with status indicators             |
-| `app/settings/key-backup-escrow.tsx` | Escrow opt-in UI (sets `AsyncStorage` flag on success)                   |
-| `app/settings/key-backup-phrase.tsx` | Recovery document generation — 12-word mnemonic, PDF with QR code        |
-| `app/settings/recovery.tsx`          | Recovery prompt — full-screen interception when `needsRecovery` is true  |
-| `app/settings/recover-escrow.tsx`    | Escrow recovery UI — calls `recoverFromEscrow()` + `completeRecovery()`  |
-| `app/settings/recover-document.tsx`  | Recovery document restore — QR scan + manual 12-word entry               |
-| `app/settings/device-linking.tsx`    | Multi-device linking UI (supports `?mode=receive` from recovery context) |
+| File                                      | Role                                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------ |
+| `app/settings/key-backup.tsx`             | Backup hub — shows all backup options with status indicators             |
+| `app/settings/key-backup-escrow.tsx`      | Escrow opt-in UI: one on/off, or one switch per plan with several plans  |
+| `components/plans/PlanRecoverySwitch.tsx` | One plan's escrow switch, shared by the screen above and the plan's page |
+| `app/settings/key-backup-phrase.tsx`      | Recovery document generation — 12-word mnemonic, PDF with QR code        |
+| `app/settings/recovery.tsx`               | Recovery prompt — full-screen interception when `needsRecovery` is true  |
+| `app/settings/recover-escrow.tsx`         | Escrow recovery UI — calls `recoverFromEscrow()` + `completeRecovery()`  |
+| `app/settings/recover-document.tsx`       | Recovery document restore — QR scan + manual 12-word entry               |
+| `app/settings/device-linking.tsx`         | Multi-device linking UI (supports `?mode=receive` from recovery context) |
 
 ### Removed Files
 
@@ -669,9 +775,9 @@ The replacement uses `@scure/bip39` (audited library) with a fundamentally diffe
 
 The recovery document is generated as a branded PDF with an embedded QR code, entirely on-device via `expo-print`. The mnemonic never leaves the device.
 
-### Escrow sends plaintext DEK over TLS (not double-encrypted)
+### Escrow recovery returns the plaintext DEK over TLS
 
-The original spec described encrypting the DEK with a KMS public key client-side. The implementation sends the **plaintext DEK over TLS** to the backend, which encrypts it via KMS. This was a pragmatic simplification — the TLS channel provides transport encryption, and the KMS encryption at rest protects the stored copy. The tradeoff is that the DEK is briefly visible to the server process during the escrow operation.
+The original spec described encrypting the DEK with a KMS public key client-side, and enrollment does that: the device encrypts the DEK with the escrow RSA public key (RSA-OAEP, SHA-256) and uploads only the ciphertext (`hooks/queries/useKeyBackupMutations.ts`, `lib/crypto/planEscrow.ts`). The plaintext DEK is not sent to the backend at enrollment. The DEK is still briefly visible to the server process at two points: at enrollment the backend trial-decrypts the ciphertext via KMS to confirm it can be recovered, then discards the result; and on recovery it decrypts the DEK via KMS and returns the **plaintext DEK over TLS** to the new device (`dekPlaintext` in the `POST /encryption/recovery` response), which is not wrapped for the new device's public key. TLS protects it in transit and KMS protects the stored copy.
 
 ---
 

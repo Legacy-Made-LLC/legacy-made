@@ -13,7 +13,11 @@ import { EntryDraftBadge } from "@/components/ui/EntryDraftBadge";
 import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { SkeletonList } from "@/components/ui/SkeletonCard";
 import { colors, spacing } from "@/constants/theme";
-import { getLegacySectionByTaskKey, getLegacyTaskByKey } from "@/constants/legacy";
+import {
+  useLegacySectionByTaskKey,
+  useLegacyTaskByKey,
+} from "@/constants/legacy";
+import { useTranslations } from "@/contexts/LocaleContext";
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import { ScrollView, Text, View } from "react-native";
@@ -30,8 +34,9 @@ export function MessageToPersonList({
   readOnly,
 }: LegacyListProps) {
   const insets = useSafeAreaInsets();
-  const task = getLegacyTaskByKey(taskKey);
-  const section = getLegacySectionByTaskKey(taskKey);
+  const task = useLegacyTaskByKey(taskKey);
+  const section = useLegacySectionByTaskKey(taskKey);
+  const emptyState = useTranslations().common.emptyStates.messages;
 
   const renderGuidanceCard = () => {
     if (!task?.guidance || !task?.triggerText) return null;
@@ -78,9 +83,9 @@ export function MessageToPersonList({
       >
         {renderGuidanceCard()}
         <EmptyState
-          title="No messages yet"
-          description="Who deserves to hear your voice? Leave a personal message for someone you love."
-          buttonTitle={readOnly ? undefined : "Create Your First Message"}
+          title={emptyState.title}
+          description={emptyState.description}
+          buttonTitle={readOnly ? undefined : emptyState.button}
           onButtonPress={readOnly ? undefined : onAddPress}
           icon="heart-outline"
           iconColor={colors.featureLegacy}

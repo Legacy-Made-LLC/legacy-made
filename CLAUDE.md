@@ -71,7 +71,7 @@ The MVP focuses on the **primary entry point** — helping users organize critic
 
 ### Stack
 
-- **Expo SDK 54** (latest)
+- **Expo SDK 55**
 - **Expo Router** for file-based navigation
 - **TypeScript**
 - **React Native** core components

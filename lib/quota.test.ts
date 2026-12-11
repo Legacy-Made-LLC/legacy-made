@@ -1,12 +1,14 @@
 import type { QuotaFeature, QuotaInfo } from "@/api/types";
 
 import {
+  canAddPlan,
   DEFAULT_ENTITLEMENTS,
   formatStorageMB,
   formatStorageUsage,
   hasQuotaRoom,
   hasStorageRoom,
   isNearQuota,
+  plansIncluded,
   remainingQuota,
 } from "./quota";
 
@@ -117,5 +119,57 @@ describe("formatStorageUsage", () => {
       "No storage included",
     );
     expect(formatStorageUsage(undefined)).toBe("");
+  });
+});
+
+describe("canAddPlan", () => {
+  const extraPlans = (limit: number) => quota(limit, 0, "family_profiles");
+
+  it("always allows an account's first plan", () => {
+    expect(canAddPlan(0, extraPlans(0))).toBe(true);
+    expect(canAddPlan(0, undefined)).toBe(true);
+  });
+
+  it("stops Free at one plan", () => {
+    expect(canAddPlan(1, extraPlans(0))).toBe(false);
+  });
+
+  it("allows Individual three plans in total", () => {
+    expect(canAddPlan(1, extraPlans(2))).toBe(true);
+    expect(canAddPlan(2, extraPlans(2))).toBe(true);
+    expect(canAddPlan(3, extraPlans(2))).toBe(false);
+  });
+
+  it("allows Family and Lifetime five plans in total", () => {
+    expect(canAddPlan(4, extraPlans(4))).toBe(true);
+    expect(canAddPlan(5, extraPlans(4))).toBe(false);
+  });
+
+  it("stays blocked after a downgrade leaves the account over its limit", () => {
+    expect(canAddPlan(3, extraPlans(0))).toBe(false);
+  });
+
+  it("counts the plans the account owns, not the quota's own usage", () => {
+    // Entitlements refetch a moment after a plan is created.
+    const stale = quota(2, 0, "family_profiles");
+    expect(canAddPlan(3, stale)).toBe(false);
+  });
+
+  it("treats an unknown quota as full and an unlimited one as open", () => {
+    expect(canAddPlan(1, undefined)).toBe(false);
+    expect(canAddPlan(9, extraPlans(-1))).toBe(true);
+  });
+});
+
+describe("plansIncluded", () => {
+  it("counts the first plan on top of the extra ones", () => {
+    expect(plansIncluded(quota(0, 0, "family_profiles"))).toBe(1);
+    expect(plansIncluded(quota(2, 1, "family_profiles"))).toBe(3);
+    expect(plansIncluded(quota(4, 4, "family_profiles"))).toBe(5);
+  });
+
+  it("is null when unknown or unlimited", () => {
+    expect(plansIncluded(undefined)).toBeNull();
+    expect(plansIncluded(quota(-1, 0, "family_profiles"))).toBeNull();
   });
 });

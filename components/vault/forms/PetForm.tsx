@@ -14,6 +14,7 @@ import {
 } from "@/components/forms";
 import { Button } from "@/components/ui/Button";
 import { spacing } from "@/constants/theme";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { toast } from "@/hooks/useToast";
 import { revalidateLogic, useForm } from "@tanstack/react-form";
 import { useNavigation } from "expo-router";
@@ -30,6 +31,22 @@ import type { EntryFormProps, EntrySaveData } from "../registry";
 import { formStyles } from "./formStyles";
 
 const speciesTypes = ["Dog", "Cat", "Bird", "Fish", "Other"] as const;
+
+/** Wording that depends on whose pet this is. */
+const formText = {
+  owner: {
+    photosHelp:
+      "Attach photos of your pet, vaccination records, or other documents",
+  },
+  family: {
+    photosHelp:
+      "Attach photos of their pet, vaccination records, or other documents",
+  },
+  caregiver: {
+    photosHelp:
+      "Attach photos of {name's} pet, vaccination records, or other documents",
+  },
+};
 
 /** Display schema for pet metadata */
 const PET_METADATA_SCHEMA: MetadataSchema = {
@@ -75,6 +92,7 @@ export function PetForm({
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const isNew = !entryId;
+  const text = usePerspectiveText(formText);
 
   const initialMetadata = initialData?.metadata as PetMetadata | undefined;
 
@@ -292,7 +310,7 @@ export function PetForm({
             mode="all"
             maxFiles={10}
             placeholder="Add photos or vet records"
-            helpText="Attach photos of your pet, vaccination records, or other documents"
+            helpText={text.photosHelp}
             showStorageIndicator
             onUpgradeRequired={onStorageUpgradeRequired}
           />

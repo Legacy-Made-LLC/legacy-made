@@ -18,6 +18,7 @@ import type {
   Wish,
 } from "@/api/types";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
+import { dekForSave } from "@/lib/crypto/saveKey";
 import {
   decryptIfEncrypted,
   encryptForCreate,
@@ -31,7 +32,7 @@ import {
   parseEntitlementError,
 } from "@/lib/entitlementHelpers";
 import { logger } from "@/lib/logger";
-import { queryKeys } from "@/lib/queryKeys";
+import { mutationKeys, queryKeys } from "@/lib/queryKeys";
 
 /**
  * Custom error for quota exceeded (client-side check)
@@ -128,6 +129,7 @@ export function useCreateWish<T = Record<string, unknown>>(
   const crypto = useOptionalCrypto();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "wishes.create"),
     mutationFn: async (data: CreateWishData<T>) => {
       if (isReadOnly) {
         throw new Error("This plan is read-only");
@@ -154,11 +156,13 @@ export function useCreateWish<T = Record<string, unknown>>(
         metadataSchema: data.metadataSchema,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         const encrypted = await encryptForCreate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
-          crypto.activeDEK,
+          saveDEK,
         );
         return wishes
           .create({
@@ -340,6 +344,7 @@ export function useUpdateWish<T = Record<string, unknown>>(
   const crypto = useOptionalCrypto();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "wishes.update"),
     mutationFn: async ({
       wishId,
       data,
@@ -361,8 +366,10 @@ export function useUpdateWish<T = Record<string, unknown>>(
         metadataSchema: data.metadataSchema,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         const currentWishes = queryClient.getQueryData<Wish<T>[]>(
           queryKeys.wishes.byTaskKey(planId, taskKey!),
         );
@@ -377,7 +384,7 @@ export function useUpdateWish<T = Record<string, unknown>>(
         const encrypted = await encryptForUpdate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
           currentMetadata,
-          crypto.activeDEK,
+          saveDEK,
         );
         return wishes.update(planId, wishId, {
           ...baseRequest,
@@ -507,6 +514,7 @@ export function useDeleteWish<T = Record<string, unknown>>(
   const { wishes } = useApi();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "wishes.delete"),
     mutationFn: (wishId: string) => {
       if (isReadOnly) {
         throw new Error("This plan is read-only");

@@ -110,4 +110,20 @@ export const keyBackupStyles = StyleSheet.create({
     fontSize: typography.sizes.bodySmall,
     color: colors.error,
   },
+  // A calm, informational notice (same look as the hub's info card)
+  noticeCard: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    backgroundColor: `${colors.primary}08`,
+    borderRadius: 12,
+    padding: spacing.md,
+    alignItems: "flex-start",
+  },
+  noticeText: {
+    flex: 1,
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.bodySmall,
+    color: colors.textSecondary,
+    lineHeight: typography.sizes.bodySmall * typography.lineHeights.relaxed,
+  },
 });

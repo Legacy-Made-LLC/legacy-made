@@ -6,6 +6,7 @@ import type {
 import type { QuotaFeature, TierSummary } from "@/api/types";
 import type { PaywallVariant } from "@/components/paywall";
 import { formatStorageMB } from "@/lib/entitlementHelpers";
+import { possessive } from "@/lib/planDisplay";
 
 export const PAYWALL_VARIANTS: readonly PaywallVariant[] = [
   "editorial",
@@ -119,6 +120,9 @@ export interface WelcomeCopy {
  * offering's metadata. Anything missing keeps the variant's built-in copy,
  * so a change here ships instantly with no app release.
  *
+ * One exception: on the plan-limit paywall the headline and subhead are the
+ * app's own and win over the offering's (see paywallCopyFor).
+ *
  * Metadata keys (all optional):
  * - `plan_name`: what customers see the paid plan called, e.g. "Individual".
  * - `eyebrow`, `headline`, `subhead`: the hero. `headline` marks its accent
@@ -128,7 +132,7 @@ export interface WelcomeCopy {
  * - `default_period`: `"year"` or `"month"`, the plan preselected.
  * - `features`: per-feature `{ "label", "note" }`, keyed by quota feature
  *   (`entries`, `wishes`, `legacy_messages`, `trusted_contacts`,
- *   `storage_mb`).
+ *   `family_profiles` for plans, `storage_mb`).
  * - `welcome`: `{ "eyebrow", "headline", "body" }` for the screen after a
  *   purchase from this offering.
  */
@@ -153,6 +157,7 @@ const QUOTA_FEATURES: readonly QuotaFeature[] = [
   "wishes",
   "legacy_messages",
   "trusted_contacts",
+  "family_profiles",
   "storage_mb",
 ];
 
@@ -227,6 +232,70 @@ export function parsePaywallCopy(metadata: unknown): PaywallCopy {
       }),
     }) ?? {}
   );
+}
+
+/**
+ * Placement for an account that asks to add a plan it has no room for.
+ * Map it to an offering in RC Targeting like the other `*_limit_reached`
+ * placements.
+ */
+export const PLAN_LIMIT_PLACEMENT = "plan_limit_reached";
+
+/** What the app knows when it opens the paywall for a placement. */
+export interface PlacementContext {
+  /** Who the plan being added is for ("Dad"), when the person was named */
+  subjectName?: string | null;
+  /** Plans Individual includes, counting the first; null when unknown */
+  plansIncluded?: number | null;
+}
+
+/**
+ * Built-in wording for a placement. Only the plan limit has its own; other
+ * placements use the offering's wording or each variant's defaults.
+ *
+ * @param placement the paywall placement, e.g. "plan_limit_reached"
+ * @param context names and numbers to work into the wording
+ * @returns the fields the placement words itself; empty for the others
+ */
+export function placementCopy(
+  placement: string | undefined,
+  context: PlacementContext = {},
+): PaywallCopy {
+  if (placement !== PLAN_LIMIT_PLACEMENT) return {};
+
+  // "*" marks the accent in a headline, so a name can't carry one.
+  const name = context.subjectName?.replace(/\*/g, "").trim();
+  const count = context.plansIncluded;
+  return {
+    headline: name
+      ? `Add *${possessive(name)} plan* too.`
+      : "Room for *another plan.*",
+    subhead:
+      count && count > 1
+        ? `Each person gets a plan of their own. Upgrading gives you up to ${count} plans, all in your account.`
+        : "Each person gets a plan of their own. Upgrading makes room for more, all in your account.",
+  };
+}
+
+/**
+ * The wording a paywall shows: the offering's, with the placement's own
+ * lines on top.
+ *
+ * The placement wins because it knows why the paywall opened ("Add Dad's
+ * plan too."), and an offering's headline is written for every placement
+ * that shows it. A general headline set on the dashboard would otherwise
+ * replace the one line that says the paywall is about plans.
+ *
+ * @param offeringCopy wording from the offering's metadata
+ * @param placement the paywall placement, e.g. "plan_limit_reached"
+ * @param context names and numbers for the placement's wording
+ */
+export function paywallCopyFor(
+  offeringCopy: PaywallCopy,
+  placement: string | undefined,
+  context: PlacementContext = {},
+): PaywallCopy {
+  return { ...offeringCopy, ...placementCopy(placement, context) };
 }
 
 /** One run of headline text, either plain or the italic accent. */
@@ -304,7 +373,7 @@ export const FALLBACK_TIERS: TierSummary[] = [
       wishes: -1,
       legacy_messages: -1,
       trusted_contacts: 3,
-      family_profiles: 0,
+      family_profiles: 2,
       storage_mb: 10240,
     },
   },
@@ -318,13 +387,25 @@ export interface PlanLimits {
 
 /**
  * Pick the Free and Individual quotas out of the API's tier list.
- * Falls back per tier, so a partial answer still renders sensible numbers.
+ * Falls back per tier and per quota, so a partial answer (a tier left out,
+ * or a quota an older API doesn't send) still gives a number for each.
  * @param tiers GET /entitlements/tiers, or undefined while loading
  */
 export function planLimitsFrom(tiers: TierSummary[] | undefined): PlanLimits {
-  const quotasOf = (tier: "free" | "individual") =>
-    tiers?.find((t) => t.tier === tier)?.quotas ??
-    FALLBACK_TIERS.find((t) => t.tier === tier)!.quotas;
+  const quotasOf = (tier: "free" | "individual") => {
+    const bundled = FALLBACK_TIERS.find((t) => t.tier === tier)!.quotas;
+    // Typed as partial: the API's answer isn't checked against the type.
+    const sent: Partial<Record<QuotaFeature, number>> =
+      tiers?.find((t) => t.tier === tier)?.quotas ?? {};
+    const quotas = { ...bundled };
+    for (const feature of QUOTA_FEATURES) {
+      const limit = sent[feature];
+      if (typeof limit === "number" && Number.isFinite(limit)) {
+        quotas[feature] = limit;
+      }
+    }
+    return quotas;
+  };
   return { free: quotasOf("free"), individual: quotasOf("individual") };
 }
 
@@ -341,9 +422,11 @@ export function formatLimit(feature: QuotaFeature, limit: number): string {
 }
 
 /**
- * The plan line on the post-purchase welcome, e.g. "Your annual plan renews
- * December 4, 2027." Built from RevenueCat's verified entitlement.
- * @param period the plan just bought, when known
+ * The subscription line on the post-purchase welcome, e.g. "Your annual
+ * subscription renews December 4, 2027." Built from RevenueCat's verified
+ * entitlement. It says "subscription": on screens that also list plans,
+ * "plan" means one person's plan.
+ * @param period the billing period just bought, when known
  * @param expirationDate the entitlement's ISO expiration, or null if lifetime
  * @param willRenew whether the store will renew it
  * @returns null when there's nothing reliable to say
@@ -353,12 +436,12 @@ export function welcomePlanLine(
   expirationDate: string | null | undefined,
   willRenew: boolean,
 ): string | null {
-  const plan =
+  const subscription =
     period === "year"
-      ? "annual plan"
+      ? "annual subscription"
       : period === "month"
-        ? "monthly plan"
-        : "plan";
+        ? "monthly subscription"
+        : "subscription";
   if (!expirationDate) return null;
   const date = new Date(expirationDate);
   if (Number.isNaN(date.getTime())) return null;
@@ -368,8 +451,8 @@ export function welcomePlanLine(
     year: "numeric",
   });
   return willRenew
-    ? `Your ${plan} renews ${day}.`
-    : `Your ${plan} is active until ${day}.`;
+    ? `Your ${subscription} renews ${day}.`
+    : `Your ${subscription} is active until ${day}.`;
 }
 
 /**
@@ -392,6 +475,8 @@ export function welcomeContinueLabel(placement: string | undefined): string {
       return "Continue to your family";
     case "storage_limit":
       return "Continue to your files";
+    case PLAN_LIMIT_PLACEMENT:
+      return "Continue to your plans";
     default:
       return "Continue";
   }

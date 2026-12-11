@@ -29,6 +29,10 @@ export const familyCommon: Translations["common"] = {
       description:
         "They haven't added information about who to contact first yet.",
     },
+    contactsBackup: {
+      title: "No contacts listed",
+      description: "They haven't added backup contacts yet.",
+    },
     people: {
       title: "No people listed",
       description: "They haven't added information about important people yet.",
@@ -60,6 +64,33 @@ export const familyCommon: Translations["common"] = {
     digital: {
       title: "No accounts listed",
       description: "They haven't added information about digital access yet.",
+    },
+    digitalEmail: {
+      title: "No email accounts listed",
+      description: "They haven't added information about email accounts yet.",
+    },
+    digitalPasswords: {
+      title: "No password info listed",
+      description: "They haven't added information about passwords yet.",
+    },
+    digitalDevices: {
+      title: "No devices listed",
+      description: "They haven't added information about devices yet.",
+    },
+    digitalSocial: {
+      title: "No social accounts listed",
+      description:
+        "They haven't added information about social media accounts yet.",
+    },
+    messages: {
+      title: "No messages yet",
+      description: "They haven't left any messages yet.",
+      button: "Add a Message",
+    },
+    futureMoments: {
+      title: "No future moments yet",
+      description: "They haven't added messages for future moments yet.",
+      button: "Add a Moment",
     },
   },
 

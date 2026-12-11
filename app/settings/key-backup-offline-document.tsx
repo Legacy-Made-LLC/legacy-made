@@ -2,8 +2,14 @@
  * Offline Recovery — Recovery Document Generation
  *
  * Generates a 12-word BIP-39 mnemonic, derives a wrapping key from the entropy,
- * encrypts the DEK, stores the encrypted blob on the server, and generates a
- * branded PDF recovery document with QR code and word grid.
+ * encrypts each owned plan's DEK, stores the encrypted blobs on the server, and
+ * generates a branded PDF recovery document with QR code and word grid.
+ *
+ * One document opens every plan it was made for:
+ * - A plan added later isn't covered (the words aren't kept), so the screen
+ *   says which plans the current document doesn't open. A new document
+ *   covers everything and replaces the old one.
+ * - A plan this device can't unlock is left out of a document made here.
  *
  * Per docs/e2ee-recovery-document-plan.md:
  * - 12 words (not 24) — simpler, sufficient security
@@ -17,20 +23,27 @@
 
 import { keyBackupStyles as shared } from "@/components/settings/keyBackupStyles";
 import { colors, spacing, typography } from "@/constants/theme";
+import type { Plan } from "@/api/types";
 import { usePlan } from "@/data/PlanProvider";
 import {
   useDisableRecoveryDocumentMutation,
   useGenerateRecoveryDocumentMutation,
+  type BackupCoverage,
 } from "@/hooks/queries/useKeyBackupMutations";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { logger } from "@/lib/logger";
+import {
+  formatNameList,
+  getOwnedPlanName,
+  getOwnedPlanNames,
+} from "@/lib/planDisplay";
 import { useAuth } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
 import * as Print from "expo-print";
 import { Stack } from "expo-router";
 import * as Sharing from "expo-sharing";
 import QRCode from "qrcode";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -43,10 +56,76 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+/** Escape text (plan names are typed by the user) for use in the PDF's HTML. */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Explain why the current document doesn't open some plans, and what to do.
+ *
+ * @param uncoveredPlans owned plans the document doesn't open
+ * @param documentCreatedAt ISO time the document was made; null when unknown
+ * @param madeOnThisDevice true when the document was just made here, so the
+ *   plans were left out because this device can't unlock them
+ * @returns null when the document opens every plan
+ */
+function describeCoverageGap(
+  uncoveredPlans: Plan[],
+  documentCreatedAt: string | null,
+  madeOnThisDevice: boolean,
+): string | null {
+  if (uncoveredPlans.length === 0) return null;
+
+  const names = formatNameList(uncoveredPlans.map(getOwnedPlanName));
+  const several = uncoveredPlans.length > 1;
+
+  // Made here just now: the plans aren't unlocked on this device.
+  if (madeOnThisDevice) {
+    return several
+      ? `This document doesn\u2019t open ${names}, because those plans aren\u2019t available on this device yet. Once they are, making a new document covers everything and replaces this one.`
+      : `This document doesn\u2019t open ${names}, because that plan isn\u2019t available on this device yet. Once it is, making a new document covers everything and replaces this one.`;
+  }
+
+  // Every uncovered plan is newer than the document.
+  const documentTime = documentCreatedAt
+    ? new Date(documentCreatedAt).getTime()
+    : null;
+  const allAddedLater =
+    documentTime !== null &&
+    uncoveredPlans.every(
+      (plan) => new Date(plan.createdAt).getTime() > documentTime,
+    );
+  if (allAddedLater) {
+    return several
+      ? `This document was made before ${names} were added, so it doesn\u2019t open them. Making a new document covers everything and replaces this one.`
+      : `This document was made before ${names} was added, so it doesn\u2019t open that plan. Making a new document covers everything and replaces this one.`;
+  }
+
+  // Otherwise the plans weren't unlocked on the device that made it.
+  return several
+    ? `This document doesn\u2019t open ${names}. Making a new document on a device where they\u2019re available covers everything and replaces this one.`
+    : `This document doesn\u2019t open ${names}. Making a new document on a device where it\u2019s available covers everything and replaces this one.`;
+}
+
 /**
  * Generate the HTML template for the recovery document PDF.
+ *
+ * @param date when the document was made, already formatted for display
+ * @param coveredPlanNames names of the plans the document opens, printed
+ *   under the date; null to leave the line out (an account with one plan)
  */
-function generatePDFHtml(words: string[], qrSvg: string, date: string): string {
+function generatePDFHtml(
+  words: string[],
+  qrSvg: string,
+  date: string,
+  coveredPlanNames: string[] | null,
+): string {
   const wordRows = [];
   for (let i = 0; i < 6; i++) {
     wordRows.push(`
@@ -58,6 +137,13 @@ function generatePDFHtml(words: string[], qrSvg: string, date: string): string {
       </tr>
     `);
   }
+
+  const coversLine =
+    coveredPlanNames && coveredPlanNames.length > 0
+      ? `<div class="covers">Plans this document opens: ${escapeHtml(
+          formatNameList(coveredPlanNames),
+        )}</div>`
+      : "";
 
   return `
     <!DOCTYPE html>
@@ -92,6 +178,11 @@ function generatePDFHtml(words: string[], qrSvg: string, date: string): string {
         .date {
           font-size: 13px;
           color: #9B9B9B;
+        }
+        .covers {
+          font-size: 13px;
+          color: #6B6B6B;
+          margin-top: 4px;
         }
         .content {
           display: flex;
@@ -162,6 +253,7 @@ function generatePDFHtml(words: string[], qrSvg: string, date: string): string {
 
       <div class="title">Recovery Document</div>
       <div class="date">Generated: ${date}</div>
+      ${coversLine}
 
       <div class="content">
         <div class="qr-container">
@@ -194,16 +286,34 @@ function generatePDFHtml(words: string[], qrSvg: string, date: string): string {
 
 export default function KeyBackupPhraseScreen() {
   const insets = useSafeAreaInsets();
-  const { myPlanId: planId } = usePlan();
+  const { ownedPlans, oldestOwnedPlanId } = usePlan();
   const { userId } = useAuth();
   const { backupStatus } = useCrypto();
 
-  const generateMutation = useGenerateRecoveryDocumentMutation();
-  const disableMutation = useDisableRecoveryDocumentMutation();
+  const ownedPlanIds = useMemo(
+    () => ownedPlans.map((plan) => plan.id),
+    [ownedPlans],
+  );
+
+  // Only the stable parts of each mutation are used in callbacks.
+  const {
+    mutateAsync: generateDocument,
+    reset: resetGenerate,
+    isPending: isGeneratePending,
+    error: generateMutationError,
+  } = useGenerateRecoveryDocumentMutation();
+  const {
+    mutateAsync: disableDocument,
+    reset: resetDisable,
+    isPending: isDisablePending,
+    error: disableMutationError,
+  } = useDisableRecoveryDocumentMutation();
 
   const isAlreadyConfigured = backupStatus.recoveryPhrase.configured;
 
   const [words, setWords] = useState<string[] | null>(null);
+  // Which plans the document made in this visit opens (null: none made yet)
+  const [madeHere, setMadeHere] = useState<BackupCoverage | null>(null);
   const [isSavingPDF, setIsSavingPDF] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [isComplete, setIsComplete] = useState(false);
@@ -211,9 +321,7 @@ export default function KeyBackupPhraseScreen() {
   const [step, setStep] = useState<"intro" | "words">("intro");
 
   const error =
-    generateMutation.error?.message ??
-    disableMutation.error?.message ??
-    pdfError;
+    generateMutationError?.message ?? disableMutationError?.message ?? pdfError;
 
   const handleDismissModal = useCallback(() => {
     if (isSavingPDF) return;
@@ -237,17 +345,32 @@ export default function KeyBackupPhraseScreen() {
   }, [isSavingPDF]);
 
   const handleGenerate = useCallback(async () => {
-    if (!planId || !userId) return;
+    if (ownedPlanIds.length === 0 || !userId) return;
 
-    generateMutation.reset();
+    resetGenerate();
     try {
-      const result = await generateMutation.mutateAsync({ planId, userId });
+      const result = await generateDocument({
+        planIds: ownedPlanIds,
+        oldestPlanId: oldestOwnedPlanId,
+        userId,
+      });
       setWords(result.words);
+      setMadeHere({
+        coveredPlanIds: result.coveredPlanIds,
+        uncoveredPlanIds: result.uncoveredPlanIds,
+        failedPlanIds: result.failedPlanIds,
+      });
       setStep("words");
     } catch {
       // Error is captured by the mutation's onError + derived `error` state
     }
-  }, [planId, userId, generateMutation]);
+  }, [
+    ownedPlanIds,
+    oldestOwnedPlanId,
+    userId,
+    generateDocument,
+    resetGenerate,
+  ]);
 
   const handleGenerateWithConfirmation = useCallback(() => {
     if (isAlreadyConfigured) {
@@ -278,11 +401,13 @@ export default function KeyBackupPhraseScreen() {
           text: "Disable Permanently",
           style: "destructive",
           onPress: async () => {
-            if (!planId) return;
+            if (ownedPlanIds.length === 0) return;
 
-            disableMutation.reset();
+            resetDisable();
             try {
-              await disableMutation.mutateAsync({ planId });
+              await disableDocument({ planIds: ownedPlanIds });
+              setIsComplete(false);
+              setMadeHere(null);
               setIsRemoved(true);
             } catch {
               // Error is captured by the mutation's onError + derived `error` state
@@ -291,7 +416,7 @@ export default function KeyBackupPhraseScreen() {
         },
       ],
     );
-  }, [planId, disableMutation]);
+  }, [ownedPlanIds, disableDocument, resetDisable]);
 
   const handleGeneratePDF = useCallback(async () => {
     if (!words) return;
@@ -319,7 +444,12 @@ export default function KeyBackupPhraseScreen() {
         month: "long",
         day: "numeric",
       });
-      const html = generatePDFHtml(words, qrSvg, date);
+      // With several plans, the document says which ones it opens.
+      const coveredPlanNames =
+        ownedPlans.length > 1 && madeHere
+          ? getOwnedPlanNames(ownedPlans, madeHere.coveredPlanIds)
+          : null;
+      const html = generatePDFHtml(words, qrSvg, date, coveredPlanNames);
 
       const { uri } = await Print.printToFileAsync({ html });
 
@@ -342,7 +472,7 @@ export default function KeyBackupPhraseScreen() {
     } finally {
       setIsSavingPDF(false);
     }
-  }, [words]);
+  }, [words, ownedPlans, madeHere]);
 
   const formatDate = (date: string) =>
     new Date(date).toLocaleDateString("en-US", {
@@ -378,7 +508,18 @@ export default function KeyBackupPhraseScreen() {
         ? "If you lose this document, Legacy Made cannot restore your account."
         : "Your recovery document allows you to restore access to your account if you lose your device.";
 
-  const modalError = generateMutation.error?.message ?? pdfError;
+  const modalError = generateMutationError?.message ?? pdfError;
+
+  // Plans the current document doesn't open: from the document made in this
+  // visit if there is one, else from the server's backup status.
+  const uncoveredPlanIds = madeHere
+    ? madeHere.uncoveredPlanIds
+    : backupStatus.recoveryPhrase.uncoveredPlanIds;
+  const coverageGapNotice = describeCoverageGap(
+    ownedPlans.filter((plan) => uncoveredPlanIds.includes(plan.id)),
+    backupStatus.recoveryPhrase.createdAt,
+    madeHere !== null,
+  );
 
   return (
     <>
@@ -409,6 +550,17 @@ export default function KeyBackupPhraseScreen() {
           </View>
         )}
 
+        {isOn && coverageGapNotice && (
+          <View style={shared.noticeCard}>
+            <Ionicons
+              name="information-circle-outline"
+              size={20}
+              color={colors.primary}
+            />
+            <Text style={shared.noticeText}>{coverageGapNotice}</Text>
+          </View>
+        )}
+
         {isOn ? (
           <>
             <Pressable
@@ -417,12 +569,12 @@ export default function KeyBackupPhraseScreen() {
                 pressed && shared.optionCardPressed,
               ]}
               onPress={handleGenerateWithConfirmation}
-              disabled={generateMutation.isPending}
+              disabled={isGeneratePending}
               accessibilityRole="button"
               accessibilityLabel="Create a new recovery document"
             >
               <View style={shared.optionIcon}>
-                {generateMutation.isPending ? (
+                {isGeneratePending ? (
                   <ActivityIndicator color={colors.primary} />
                 ) : (
                   <Ionicons
@@ -453,12 +605,12 @@ export default function KeyBackupPhraseScreen() {
                 pressed && shared.optionCardPressed,
               ]}
               onPress={handleRemove}
-              disabled={disableMutation.isPending}
+              disabled={isDisablePending}
               accessibilityRole="button"
               accessibilityLabel="Disable recovery document permanently"
             >
               <View style={shared.optionIcon}>
-                {disableMutation.isPending ? (
+                {isDisablePending ? (
                   <ActivityIndicator color={colors.error} />
                 ) : (
                   <Ionicons
@@ -497,12 +649,12 @@ export default function KeyBackupPhraseScreen() {
                   }
                 : handleGenerate
             }
-            disabled={generateMutation.isPending}
+            disabled={isGeneratePending}
             accessibilityRole="button"
             accessibilityLabel="Create recovery document"
           >
             <View style={shared.optionIcon}>
-              {generateMutation.isPending ? (
+              {isGeneratePending ? (
                 <ActivityIndicator color={colors.primary} />
               ) : (
                 <Ionicons
@@ -576,6 +728,17 @@ export default function KeyBackupPhraseScreen() {
                 somewhere safe.
               </Text>
             </View>
+
+            {coverageGapNotice && (
+              <View style={shared.noticeCard}>
+                <Ionicons
+                  name="information-circle-outline"
+                  size={20}
+                  color={colors.primary}
+                />
+                <Text style={shared.noticeText}>{coverageGapNotice}</Text>
+              </View>
+            )}
 
             {modalError && (
               <View style={shared.errorCard}>

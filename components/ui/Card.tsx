@@ -23,6 +23,13 @@ interface CardProps {
 interface PressableCardProps extends CardProps {
   onPress: () => void;
   disabled?: boolean;
+  /**
+   * What a screen reader says for the card. When given, the card is
+   * announced as one button instead of as its separate pieces of text.
+   */
+  accessibilityLabel?: string;
+  /** What tapping does, when the label alone doesn't say */
+  accessibilityHint?: string;
 }
 
 export function Card({ children, style }: CardProps) {
@@ -34,6 +41,8 @@ export function PressableCard({
   style,
   onPress,
   disabled,
+  accessibilityLabel,
+  accessibilityHint,
 }: PressableCardProps) {
   const scale = useSharedValue(1);
   const opacity = useSharedValue(1);
@@ -60,6 +69,9 @@ export function PressableCard({
       onPressOut={handlePressOut}
       disabled={disabled}
       style={[styles.card, animatedStyle, style]}
+      accessibilityRole={accessibilityLabel ? "button" : undefined}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
     >
       {children}
     </AnimatedPressable>

@@ -2,39 +2,69 @@
  * Device Linking - Zero-Plaintext Key Transfer
  *
  * Links a new device without transferring plaintext keys.
- * New device generates its own key pair and registers it.
- * Source device wraps DEK with new device's public key and stores it.
+ * - A device has one RSA key pair. Each plan the user owns has its own DEK.
+ * - The new device registers its public key; the source device wraps every
+ *   owned plan's DEK it can unlock with that key and stores the copies.
  *
  * Flow:
- * Device B (new): generate keys → register → create session → deposit identity → show code → wait → fetch DEK
- * Device A (source): enter code → claim → fetch B's public key → wrap DEK → store
+ * Device B (new): key pair (reused if it has a working one) → register →
+ *   create session → deposit identity → show code → wait → fetch its copies
+ * Device A (source): enter code → claim → fetch B's public key → wrap each
+ *   owned plan's DEK → store
+ *
+ * Both sides work with whatever the other can give:
+ * - A links the plans it can unlock and says which it couldn't include.
+ * - B settles for the plans it received when no more arrive (an older app
+ *   version on A sends one plan only) and says which are still locked.
+ *
+ * A device whose key the server deactivated, but which still holds the DEK
+ * of every plan the account owns (or the account owns none), has nothing to
+ * receive. Receive mode then registers a new key for it and uploads its own
+ * copies, with no second device taking part.
  */
 
 import { useApi } from "@/api";
+import type { DekRecord } from "@/api/keys";
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
+import { useSharedPlansQuery } from "@/hooks/queries/useSharedPlansQuery";
+import { useShowTab } from "@/hooks/usePlanSwitching";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
-import { getDeviceLabel } from "@/lib/crypto/deviceLabel";
 import {
-  exportPublicKey,
-  generateKeyPair,
   getKeyVersion,
   getPrivateKey,
-  hasEncryptionKeys,
   importPublicKey,
-  storeDEK,
-  storeKeyVersion,
-  storePrivateKey,
+  storePlanDEK,
   unwrapDEK,
   wrapDEK,
 } from "@/lib/crypto/keys";
+import {
+  isDEKRuledOutByPlanData,
+  prepareDeviceKeyForRecovery,
+  resolveOwnedPlanDEKs,
+  uploadOwnDeviceCopy,
+} from "@/lib/crypto/planKeys";
+import { takeLinkReceiveStart } from "@/lib/linkReceiveStart";
 import { logger } from "@/lib/logger";
+import {
+  formatNameList,
+  getOwnedPlanName,
+  getOwnedPlanNames,
+} from "@/lib/planDisplay";
+import { queryKeys } from "@/lib/queryKeys";
 import { useAuth } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
+import { useQueryClient } from "@tanstack/react-query";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import QRCode from "qrcode";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -49,14 +79,82 @@ import { SvgXml } from "react-native-svg";
 
 type Mode = "send" | "receive";
 
+/** How often the new device checks for its plan key copies. */
+const POLL_INTERVAL_MS = 3000;
+
+/**
+ * Poll cycles the new device keeps waiting after the last new copy arrived,
+ * before settling for the plans it has received. An older app version on the
+ * source device sends one plan's key and nothing more.
+ */
+const QUIET_POLLS_BEFORE_SETTLING = 2;
+
+/** What happened to the user's plans when a link finished. */
+interface LinkOutcome {
+  /** Source device: owned plans it couldn't include (not unlocked on it) */
+  notIncludedPlanIds: string[];
+  /** Source device: owned plans whose copy couldn't be saved */
+  failedPlanIds: string[];
+  /** New device: owned plans it still can't unlock */
+  stillLockedPlanIds: string[];
+  /**
+   * New device: owned plans whose key arrived but couldn't be checked
+   * against the plan's data just now. The key is checked, and kept, when
+   * the plan is next opened.
+   */
+  uncheckedPlanIds: string[];
+  /** New device: the plan opened because the one in use is still locked */
+  openedPlanId: string | null;
+}
+
+const NOTHING_LEFT_OUT: LinkOutcome = {
+  notIncludedPlanIds: [],
+  failedPlanIds: [],
+  stillLockedPlanIds: [],
+  uncheckedPlanIds: [],
+  openedPlanId: null,
+};
+
+/**
+ * Linking moves the keys of plans the account owns. An account that owns no
+ * plan has none to move; a plan shared with it opens on another device once
+ * its owner shares the key again.
+ */
+/** Shown when linking is started before the account's plans have loaded. */
+const PLANS_NOT_LOADED_MESSAGE =
+  "Your plans haven\u2019t loaded yet. Please check your connection and try again.";
+
+const NO_OWNED_PLAN_MESSAGE =
+  "Linking a device moves the encryption keys for plans you own, and this account doesn\u2019t own one yet.";
+
 export default function DeviceLinkingScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
-  const { keys } = useApi();
-  const { myPlanId: planId } = usePlan();
+  const { keys, entries, wishes, messages } = useApi();
+  const content = useMemo(
+    () => ({ entries, wishes, messages }),
+    [entries, wishes, messages],
+  );
+  const queryClient = useQueryClient();
+  const {
+    ownedPlans,
+    hasLoadedOwnedPlans,
+    isLoading: isPlanListLoading,
+    refetch: refetchPlans,
+    activeOwnedPlanId,
+    oldestOwnedPlanId,
+    switchToOwnedPlan,
+  } = usePlan();
+  const { data: sharedPlans } = useSharedPlansQuery();
   const { userId } = useAuth();
-  const { dekCryptoKey, completeRecovery, needsRecovery } = useCrypto();
+  const { completeRecovery } = useCrypto();
+  const showTab = useShowTab();
+
+  const ownedPlanIds = useMemo(
+    () => ownedPlans.map((plan) => plan.id),
+    [ownedPlans],
+  );
 
   // If navigated with ?mode=receive (from recovery prompt), show receive UI.
   // Otherwise go straight to send — this screen is only reachable from the menu
@@ -68,6 +166,7 @@ export default function DeviceLinkingScreen() {
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [isComplete, setIsComplete] = useState(false);
+  const [outcome, setOutcome] = useState<LinkOutcome>(NOTHING_LEFT_OUT);
   const [codeInput, setCodeInput] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [qrSvg, setQrSvg] = useState<string | null>(null);
@@ -114,12 +213,14 @@ export default function DeviceLinkingScreen() {
 
   /**
    * RECEIVE MODE (Device B — new device):
-   * 1. Generate a new key pair
-   * 2. Register the public key on the server
-   * 3. Create a device link session
-   * 4. Deposit our identity (userId + keyVersion) into the session
+   * 1. Find the owned plans this device can't unlock yet
+   * 2. Get this device's key pair ready and registered (reusing a working one)
+   * 3. Note the copies the server already holds for that key
+   * 4. Create a device link session and deposit our identity
+   *    (userId + keyVersion) into it
    * 5. Show the session code
-   * 6. Poll for DEK availability
+   * 6. Poll for the plan key copies the source device stores
+   * 7. Unwrap and keep each copy, then finish
    */
   const handleStartReceive = useCallback(async () => {
     setIsLoading(true);
@@ -127,49 +228,112 @@ export default function DeviceLinkingScreen() {
     setStatusMessage("Generating encryption keys...");
 
     try {
-      if (!planId || !userId) {
-        throw new Error("No plan or user available");
+      if (!userId) throw new Error("No user available");
+      // An empty list that hasn't loaded would read as "nothing to link".
+      // Say so, and load it again so the next tap can go ahead.
+      if (!hasLoadedOwnedPlans) {
+        refetchPlans().catch((refetchError: unknown) => {
+          logger.error("Couldn't reload the plan list", refetchError);
+        });
+        throw new Error(PLANS_NOT_LOADED_MESSAGE);
       }
 
-      // Check if this device already has keys — if so, recovery already
-      // succeeded (e.g. a previous attempt completed but the UI didn't
-      // reflect it). Complete recovery if needed and show success.
-      const existing = await hasEncryptionKeys(userId);
-      if (existing) {
-        logger.info(
-          "E2EE: Device already has keys — treating as successful recovery",
+      // 1. The plans to link: owned plans this device can't unlock. With
+      // none, an earlier attempt already brought every key over (the UI
+      // just didn't reflect it), or this device was deactivated and kept
+      // its keys (an account that owns no plan has none to keep). Either
+      // way there is nothing to receive, so finish.
+      const alreadyUnlocked = await resolveOwnedPlanDEKs({
+        userId,
+        planIds: ownedPlanIds,
+        oldestPlanId: oldestOwnedPlanId,
+        keys,
+        content,
+      });
+      const pendingPlanIds = ownedPlanIds.filter(
+        (planId) => !alreadyUnlocked.has(planId),
+      );
+      if (pendingPlanIds.length === 0) {
+        // A deactivated device still needs a key the server lists as
+        // active, and its own copy of each plan key under it. The person
+        // started this flow, so it may register one here. A key that is
+        // still active is kept, and a copy the server has is left alone.
+        const device = await prepareDeviceKeyForRecovery(
+          userId,
+          keys,
+          "linked",
         );
-        if (needsRecovery) {
-          await completeRecovery();
+        await device.register();
+        for (const [planId, dek] of alreadyUnlocked) {
+          await uploadOwnDeviceCopy({ userId, planId, dek, keys });
         }
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.crypto.deviceKeys(userId),
+        });
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.crypto.serverKeys(userId),
+        });
+        logger.info(
+          "E2EE: Device already has its plan keys — treating as successful recovery",
+        );
+        await completeRecovery();
+        setOutcome(NOTHING_LEFT_OUT);
         setIsComplete(true);
         setStatusMessage(null);
         return;
       }
 
-      // 1. Generate new key pair for this device
-      const keyPair = await generateKeyPair();
-      await storePrivateKey(keyPair.privateKey, userId);
-
-      const publicKeyB64 = await exportPublicKey(keyPair.publicKey);
-
-      // 2. Register the public key on the server
+      // 2. This device's key pair: the one it has when the server still
+      // lists it as active, otherwise a new one. It is registered before the
+      // code is shown, because the source device looks it up to wrap the
+      // plan keys for it.
+      const device = await prepareDeviceKeyForRecovery(userId, keys, "linked");
       setStatusMessage("Registering device...");
-      const keyRecord = await keys.registerKey({
-        publicKey: publicKeyB64,
-        deviceLabel: getDeviceLabel("linked"),
-        keyType: "device",
+      const deviceKey = await device.register();
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.crypto.deviceKeys(userId),
       });
-      await storeKeyVersion(keyRecord.keyVersion, userId);
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.crypto.serverKeys(userId),
+      });
 
-      // 3. Create a device link session
+      const privateKey = await getPrivateKey(userId);
+      const keyRecord = (await keys.getMyKeys()).find(
+        (key) => key.keyVersion === deviceKey.keyVersion,
+      );
+      if (!privateKey || !keyRecord) {
+        throw new Error(
+          "This device couldn\u2019t be registered. Please try again.",
+        );
+      }
+
+      /**
+       * The server's copies of owned plan DEKs wrapped for this device's key.
+       */
+      const listDeviceCopies = async (): Promise<DekRecord[]> => {
+        const records = await keys.listDeks();
+        return records.filter(
+          (record) =>
+            record.dekType === "device" &&
+            record.keyVersion === deviceKey.keyVersion &&
+            ownedPlanIds.includes(record.planId),
+        );
+      };
+
+      // 3. Copies the server already holds for this key (a reused key has
+      // them for the plans it unlocks). Only copies that are new or changed
+      // after this were sent by the source device. Wrapping is randomized,
+      // so a copy that was stored again always has different contents.
+      const copiesBeforeLinking = new Map(
+        (await listDeviceCopies()).map((copy) => [copy.id, copy.encryptedDek]),
+      );
+
+      // 4. Create a device link session and deposit our identity into it
       setStatusMessage("Creating link session...");
       const session = await keys.createDeviceLinkSession();
-
-      // 4. Deposit our identity into the session
       const depositPayload = JSON.stringify({
         userId: keyRecord.userId,
-        keyVersion: keyRecord.keyVersion,
+        keyVersion: deviceKey.keyVersion,
       });
       // "encryptedPayload" is a legacy field name from the backend API — it
       // accepts arbitrary data. What we pass here is intentionally plaintext
@@ -179,6 +343,7 @@ export default function DeviceLinkingScreen() {
         encryptedPayload: depositPayload,
       });
 
+      // 5. Show the session code
       setSessionCode(session.sessionCode);
       setExpiresAt(session.expiresAt);
       setStatusMessage("Waiting for source device...");
@@ -196,35 +361,160 @@ export default function DeviceLinkingScreen() {
       });
       setQrSvg(svg);
 
-      // 5. Poll for DEK availability
-      pollRef.current = setInterval(async () => {
-        try {
-          const dekRecords = await keys.getMyDeks(planId, keyRecord.userId);
-          const myDek = dekRecords.find(
-            (d) => d.keyVersion === keyRecord.keyVersion,
-          );
-          if (myDek) {
-            // DEK available — unwrap and store
-            if (pollRef.current) clearInterval(pollRef.current);
-
-            const privateKey = keyPair.privateKey;
-            const dek = await unwrapDEK(myDek.encryptedDek, privateKey);
-            await storeDEK(dek, userId);
-
-            // If this is a recovery flow, complete recovery
-            if (needsRecovery) {
-              await completeRecovery();
-            }
-
-            setIsComplete(true);
-            setStatusMessage(null);
-            logger.info("E2EE: Device linked successfully via DEK transfer");
+      /**
+       * 7. Keep the copies that arrived and finish.
+       * @param copiesByPlanId the copy received for each pending plan
+       */
+      const finishReceiving = async (
+        copiesByPlanId: Map<string, DekRecord>,
+      ) => {
+        // 7a. Unwrap each copy and keep the DEK under its plan.
+        // - The server doesn't record who stored a copy, so a key that
+        //   opens none of the plan's encrypted items is not kept.
+        // - A plan whose items can't be read right now is left for later:
+        //   its copy stays on the server and is checked when the plan is
+        //   next opened (see resolveOwnedPlanDEK).
+        const receivedPlanIds: string[] = [];
+        const uncheckedPlanIds: string[] = [];
+        for (const [planId, copy] of copiesByPlanId) {
+          let dek: CryptoKey;
+          try {
+            dek = await unwrapDEK(copy.encryptedDek, privateKey);
+          } catch (unwrapError) {
+            logger.error(
+              "E2EE: Couldn't open a plan key copy from the source device",
+              unwrapError,
+              { planId },
+            );
+            continue;
           }
-        } catch {
-          // Keep polling — DEK not yet available
+          try {
+            if (await isDEKRuledOutByPlanData(dek, planId, content)) {
+              logger.error(
+                "E2EE: A linked plan key doesn't open the plan's data",
+                undefined,
+                { planId },
+              );
+              continue;
+            }
+          } catch (checkError) {
+            logger.error(
+              "E2EE: Couldn't check a linked plan key against the plan's data",
+              checkError,
+              { planId },
+            );
+            uncheckedPlanIds.push(planId);
+            continue;
+          }
+          await storePlanDEK(dek, userId, planId);
+          receivedPlanIds.push(planId);
         }
-      }, 3000);
+        if (receivedPlanIds.length === 0) {
+          // Back to the start, with the countdown stopped
+          setExpiresAt(null);
+          setSessionCode(null);
+          setQrSvg(null);
+          setStatusMessage(null);
+          setError(
+            "We couldn\u2019t finish linking this device. Please try again.",
+          );
+          return;
+        }
+
+        // 7b. Reload the plan keys so the app sees them.
+        await completeRecovery();
+
+        // 7c. If the plan in use is still locked, open one that isn't, so
+        // the user isn't sent straight back to recovery.
+        const unlockedPlanIds = ownedPlanIds.filter(
+          (planId) =>
+            alreadyUnlocked.has(planId) || receivedPlanIds.includes(planId),
+        );
+        const openPlanStillLocked =
+          activeOwnedPlanId !== null &&
+          !unlockedPlanIds.includes(activeOwnedPlanId);
+        const openedPlanId = openPlanStillLocked ? unlockedPlanIds[0] : null;
+        if (openedPlanId) switchToOwnedPlan(openedPlanId);
+
+        setOutcome({
+          ...NOTHING_LEFT_OUT,
+          stillLockedPlanIds: ownedPlanIds.filter(
+            (planId) =>
+              !unlockedPlanIds.includes(planId) &&
+              !uncheckedPlanIds.includes(planId),
+          ),
+          uncheckedPlanIds,
+          openedPlanId,
+        });
+        setExpiresAt(null);
+        setIsComplete(true);
+        setStatusMessage(null);
+        logger.info("E2EE: Device linked successfully via DEK transfer", {
+          receivedPlans: receivedPlanIds.length,
+          ownedPlans: ownedPlanIds.length,
+        });
+      };
+
+      // 6. Poll for the copies the source device stores for this key.
+      // Done when every pending plan has one, or when some have arrived and
+      // no more came for a couple of cycles.
+      let isChecking = false;
+      let arrivedCount = 0;
+      let quietPolls = 0;
+      if (pollRef.current) clearInterval(pollRef.current);
+      pollRef.current = setInterval(async () => {
+        if (isChecking) return;
+        isChecking = true;
+        try {
+          let copies: DekRecord[];
+          try {
+            copies = await listDeviceCopies();
+          } catch {
+            // Keep polling — a check that fails is tried again next cycle
+            return;
+          }
+
+          // Copies sent by the source device, one per pending plan
+          const arrived = new Map<string, DekRecord>();
+          for (const copy of copies) {
+            const isNewOrChanged =
+              copiesBeforeLinking.get(copy.id) !== copy.encryptedDek;
+            if (isNewOrChanged && pendingPlanIds.includes(copy.planId)) {
+              arrived.set(copy.planId, copy);
+            }
+          }
+          if (arrived.size === 0) return;
+
+          if (arrived.size > arrivedCount) {
+            arrivedCount = arrived.size;
+            quietPolls = 0;
+          } else {
+            quietPolls += 1;
+          }
+          const hasEveryPlan = arrived.size === pendingPlanIds.length;
+          const noMoreComing = quietPolls >= QUIET_POLLS_BEFORE_SETTLING;
+          if (!hasEveryPlan && !noMoreComing) return;
+
+          if (pollRef.current) clearInterval(pollRef.current);
+          // The keys have arrived, so the code's countdown no longer matters.
+          setExpiresAt(null);
+          setStatusMessage("Finishing up...");
+          await finishReceiving(arrived);
+        } catch (finishError) {
+          // Polling has stopped by now. Go back to the start so the user can
+          // try again; keys that were already kept are found on the retry.
+          logger.error("E2EE: Failed to finish device linking", finishError);
+          setExpiresAt(null);
+          setSessionCode(null);
+          setQrSvg(null);
+          setStatusMessage(null);
+          setError("We couldn’t finish linking this device. Please try again.");
+        } finally {
+          isChecking = false;
+        }
+      }, POLL_INTERVAL_MS);
     } catch (err) {
+      logger.error("E2EE: Failed to start device linking", err);
       setError(
         err instanceof Error ? err.message : "Failed to start receiving",
       );
@@ -232,13 +522,34 @@ export default function DeviceLinkingScreen() {
     } finally {
       setIsLoading(false);
     }
-  }, [keys, planId, userId, needsRecovery, completeRecovery]);
+  }, [
+    keys,
+    content,
+    queryClient,
+    refetchPlans,
+    ownedPlanIds,
+    hasLoadedOwnedPlans,
+    oldestOwnedPlanId,
+    activeOwnedPlanId,
+    switchToOwnedPlan,
+    userId,
+    completeRecovery,
+  ]);
 
-  // Auto-start receive when navigated from recovery context
+  // Start receiving without a tap only when a screen in the app asked for
+  // it (the recovery screen's "Link from Another Device"), and only once
+  // the account's plans have loaded. Receiving registers a device key, so a
+  // link from outside the app that opens this screen waits for the button.
+  const startWasRequested = useRef<boolean | null>(null);
   const autoStarted = useRef(false);
   useEffect(() => {
+    if (params.mode !== "receive") return;
+    if (startWasRequested.current === null) {
+      startWasRequested.current = takeLinkReceiveStart();
+    }
     if (
-      params.mode === "receive" &&
+      startWasRequested.current &&
+      hasLoadedOwnedPlans &&
       !sessionCode &&
       !isComplete &&
       !isLoading &&
@@ -247,14 +558,22 @@ export default function DeviceLinkingScreen() {
       autoStarted.current = true;
       handleStartReceive();
     }
-  }, [params.mode, sessionCode, isComplete, isLoading, handleStartReceive]);
+  }, [
+    params.mode,
+    hasLoadedOwnedPlans,
+    sessionCode,
+    isComplete,
+    isLoading,
+    handleStartReceive,
+  ]);
 
   /**
    * SEND MODE (Device A — source):
-   * 1. Claim the session to get Device B's identity
-   * 2. Fetch Device B's public key
-   * 3. Wrap our DEK with Device B's public key
-   * 4. Store the wrapped DEK on the server
+   * 1. Find the owned plans this device can unlock (at least one is needed)
+   * 2. Claim the session to get Device B's identity
+   * 3. Look up Device B's public key among this account's device keys
+   * 4. Wrap each of those plans' DEKs with it and store the copies
+   * 5. Re-wrap the DEKs of plans shared with us for Device B
    */
   const handleSendToDevice = useCallback(
     async (scannedCode?: string) => {
@@ -266,14 +585,24 @@ export default function DeviceLinkingScreen() {
       setStatusMessage("Claiming session...");
 
       try {
-        if (!dekCryptoKey) {
+        if (!userId) throw new Error("No user available");
+        if (ownedPlanIds.length === 0) throw new Error(NO_OWNED_PLAN_MESSAGE);
+
+        // 1. The DEKs of the owned plans this device can unlock. Checked
+        // before the session is claimed, so a device with nothing to give
+        // doesn't use up the code.
+        const planDEKs = await resolveOwnedPlanDEKs({
+          userId,
+          planIds: ownedPlanIds,
+          oldestPlanId: oldestOwnedPlanId,
+          keys,
+          content,
+        });
+        if (planDEKs.size === 0) {
           throw new Error("Encryption keys not ready");
         }
-        if (!planId || !userId) {
-          throw new Error("No plan or user available");
-        }
 
-        // 1. Claim the session
+        // 2. Claim the session
         const claimResponse = await keys.claimDeviceLink(code.trim());
         const { userId: newDeviceUserId, keyVersion: newDeviceKeyVersion } =
           JSON.parse(claimResponse.payload) as {
@@ -281,33 +610,56 @@ export default function DeviceLinkingScreen() {
             keyVersion: number;
           };
 
-        // 2. Fetch the new device's public key
+        // 3. The new device's public key. It must be one of this account's
+        // own active device keys: plan keys are only ever linked to the
+        // user's own devices, whatever the session code says.
         setStatusMessage("Fetching device key...");
-        const publicKeys = await keys.getPublicKeys(newDeviceUserId);
-        const targetKey = publicKeys.find(
-          (k) => k.keyVersion === newDeviceKeyVersion,
+        const myKeys = await keys.getMyKeys();
+        const targetKey = myKeys.find(
+          (key) =>
+            key.keyVersion === newDeviceKeyVersion &&
+            key.userId === newDeviceUserId &&
+            key.keyType === "device" &&
+            key.isActive,
         );
 
         if (!targetKey) {
           throw new Error("Could not find the new device's public key");
         }
 
-        // 3. Wrap our own plan DEK with the new device's public key
+        // 4. Wrap each plan's DEK with the new device's public key and
+        // store the copy
         setStatusMessage("Encrypting keys for new device...");
         const recipientPubKey = await importPublicKey(targetKey.publicKey);
-        const wrappedDEK = await wrapDEK(dekCryptoKey, recipientPubKey);
-
-        // 4. Store the wrapped DEK for own plan
-        const myKeyVersion = await getKeyVersion(userId);
-        await keys.storeDek({
-          planId,
-          recipientId: newDeviceUserId,
-          dekType: "device",
-          encryptedDek: wrappedDEK,
-          keyVersion: newDeviceKeyVersion,
-        });
+        const sentPlanIds: string[] = [];
+        const failedPlanIds: string[] = [];
+        let lastSendError: unknown = null;
+        for (const [planId, dek] of planDEKs) {
+          try {
+            await keys.storeDek({
+              planId,
+              recipientId: newDeviceUserId,
+              dekType: "device",
+              encryptedDek: await wrapDEK(dek, recipientPubKey),
+              keyVersion: newDeviceKeyVersion,
+            });
+            sentPlanIds.push(planId);
+          } catch (sendError) {
+            logger.error(
+              "E2EE: Failed to store a plan key copy for the new device",
+              sendError,
+              { planId },
+            );
+            lastSendError = sendError;
+            failedPlanIds.push(planId);
+          }
+        }
+        if (sentPlanIds.length === 0) {
+          throw lastSendError ?? new Error("Failed to link device");
+        }
 
         // 5. Transfer shared plan DEKs (plans shared with us by others)
+        const myKeyVersion = await getKeyVersion(userId);
         try {
           const sharedPlans = await keys.listDeks(); // All DEK records we have
           const myPrivateKey = await getPrivateKey(userId);
@@ -350,28 +702,99 @@ export default function DeviceLinkingScreen() {
             }
           }
         } catch (sharedErr) {
-          // Non-fatal: own plan DEK was already transferred
+          // Non-fatal: own plan DEKs were already transferred
           logger.warn("E2EE: Failed to transfer shared plan DEKs", {
             error: sharedErr,
           });
         }
 
+        setOutcome({
+          ...NOTHING_LEFT_OUT,
+          notIncludedPlanIds: ownedPlanIds.filter(
+            (planId) => !planDEKs.has(planId),
+          ),
+          failedPlanIds,
+        });
         setIsComplete(true);
         setStatusMessage(null);
         logger.info("E2EE: DEK sent to new device", {
           newDeviceUserId,
           newDeviceKeyVersion,
           senderKeyVersion: myKeyVersion,
+          sentPlans: sentPlanIds.length,
+          ownedPlans: ownedPlanIds.length,
         });
       } catch (err) {
+        logger.error("E2EE: Failed to link device", err);
         setError(err instanceof Error ? err.message : "Failed to link device");
         setStatusMessage(null);
       } finally {
         setIsLoading(false);
       }
     },
-    [keys, dekCryptoKey, planId, userId],
+    [keys, content, ownedPlanIds, oldestOwnedPlanId, userId],
   );
+
+  // ── Notes for the success screen (plans that were left out) ──────────
+
+  /**
+   * Name the plans with the given ids for a sentence.
+   * @returns the joined names and whether there are several, or null if none
+   */
+  const namePlans = (planIds: string[]) => {
+    const names = getOwnedPlanNames(ownedPlans, planIds);
+    if (names.length === 0) return null;
+    return { names: formatNameList(names), several: names.length > 1 };
+  };
+
+  const outcomeNotes: string[] = [];
+  const notIncluded = namePlans(outcome.notIncludedPlanIds);
+  if (notIncluded) {
+    outcomeNotes.push(
+      notIncluded.several
+        ? `${notIncluded.names} weren\u2019t included because they aren\u2019t available on this device yet.`
+        : `${notIncluded.names} wasn\u2019t included because it isn\u2019t available on this device yet.`,
+    );
+  }
+  const failed = namePlans(outcome.failedPlanIds);
+  if (failed) {
+    outcomeNotes.push(
+      failed.several
+        ? `${failed.names} couldn\u2019t be sent. You can link the device again to add them.`
+        : `${failed.names} couldn\u2019t be sent. You can link the device again to add it.`,
+    );
+  }
+  const stillLocked = namePlans(outcome.stillLockedPlanIds);
+  if (stillLocked) {
+    const openedPlan = ownedPlans.find(
+      (plan) => plan.id === outcome.openedPlanId,
+    );
+    const opened = openedPlan
+      ? ` ${getOwnedPlanName(openedPlan)} is open for now.`
+      : "";
+    outcomeNotes.push(
+      (stillLocked.several
+        ? `${stillLocked.names} aren\u2019t available on this device yet. Your other device may not have access to them, or it may need an app update.`
+        : `${stillLocked.names} isn\u2019t available on this device yet. Your other device may not have access to it, or it may need an app update.`) +
+        opened,
+    );
+  }
+
+  const unchecked = namePlans(outcome.uncheckedPlanIds);
+  if (unchecked) {
+    outcomeNotes.push(
+      unchecked.several
+        ? `${unchecked.names} couldn\u2019t be checked just now. They will unlock when you open them.`
+        : `${unchecked.names} couldn\u2019t be checked just now. It will unlock when you open it.`,
+    );
+  }
+  // Linking moves the keys of plans the account owns. A plan someone else
+  // shared needs its owner to share the key with this device.
+  if (mode === "receive" && (sharedPlans?.length ?? 0) > 0) {
+    outcomeNotes.push(
+      "A plan someone shared with you may stay locked on this device until they share it with you again.",
+    );
+  }
 
   if (isComplete) {
     return (
@@ -395,11 +818,23 @@ export default function DeviceLinkingScreen() {
               ? "Your device now has access to your encrypted information."
               : "The new device now has access to your encrypted information."}
           </Text>
+          {outcomeNotes.map((note) => (
+            <View key={note} style={[styles.warningCard, styles.successNote]}>
+              <Ionicons
+                name="information-circle-outline"
+                size={18}
+                color={colors.textSecondary}
+              />
+              <Text style={styles.warningText}>{note}</Text>
+            </View>
+          ))}
           <Pressable
             style={styles.doneButton}
             onPress={() =>
+              // Receive mode is opened over the recovery screen, with or
+              // without the app under it: showTab leaves one copy of the app.
               params.mode === "receive"
-                ? router.replace("/(app)")
+                ? showTab("/(app)/(tabs)/home")
                 : router.back()
             }
             accessibilityRole="button"
@@ -583,11 +1018,13 @@ export default function DeviceLinkingScreen() {
                   <Text style={styles.tokenFallback} selectable>
                     {sessionCode}
                   </Text>
-                  <Text style={styles.tokenTimer}>
-                    {secondsLeft <= 0
-                      ? "Expired"
-                      : `Expires in ${secondsLeft}s`}
-                  </Text>
+                  {expiresAt && (
+                    <Text style={styles.tokenTimer}>
+                      {secondsLeft <= 0
+                        ? "Expired"
+                        : `Expires in ${secondsLeft}s`}
+                    </Text>
+                  )}
                 </View>
 
                 {statusMessage && (
@@ -612,10 +1049,13 @@ export default function DeviceLinkingScreen() {
               <Pressable
                 style={[
                   styles.primaryButton,
-                  isLoading && styles.primaryButtonDisabled,
+                  (isLoading || isPlanListLoading) &&
+                    styles.primaryButtonDisabled,
                 ]}
                 onPress={handleStartReceive}
-                disabled={isLoading}
+                // Waits while the plan list loads. When it failed to load,
+                // a tap says so (see handleStartReceive).
+                disabled={isLoading || isPlanListLoading}
                 accessibilityRole="button"
                 accessibilityLabel="Generate session code"
               >
@@ -847,6 +1287,9 @@ const styles = StyleSheet.create({
     textAlign: "center",
     lineHeight: typography.sizes.body * typography.lineHeights.relaxed,
     paddingHorizontal: spacing.lg,
+  },
+  successNote: {
+    alignSelf: "stretch",
   },
   doneButton: {
     backgroundColor: colors.primary,

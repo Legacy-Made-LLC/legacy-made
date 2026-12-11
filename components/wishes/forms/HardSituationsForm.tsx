@@ -12,7 +12,7 @@ import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { Input } from "@/components/ui/Input";
 import { TextArea } from "@/components/ui/TextArea";
 import { colors, spacing } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { Ionicons } from "@expo/vector-icons";
 import { useForm } from "@tanstack/react-form";
 import { useNavigation } from "expo-router";
@@ -30,6 +30,9 @@ const formText = {
   },
   family: {
     decisionMakerPlaceholder: "Name of the person they trust most",
+  },
+  caregiver: {
+    decisionMakerPlaceholder: "Name of the person {name} trusts most",
   },
 };
 
@@ -51,12 +54,10 @@ export function HardSituationsForm({
 }: WishFormProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { perspective } = usePerspective();
-  const t = formText[perspective];
+  const t = usePerspectiveText(formText);
 
   const initialMetadata = initialData?.metadata as
-    | HardSituationsMetadata
-    | undefined;
+    HardSituationsMetadata | undefined;
 
   const defaultValues = useMemo<HardSituationsFormValues>(
     () => ({
@@ -66,7 +67,7 @@ export function HardSituationsForm({
       grace: initialMetadata?.grace ?? "",
       notes: initialData?.notes ?? "",
     }),
-    [initialMetadata, initialData?.notes]
+    [initialMetadata, initialData?.notes],
   );
 
   const form = useForm({

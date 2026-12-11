@@ -1,8 +1,12 @@
 /**
  * Locale Context - Manages i18n and perspective switching
  *
- * Provides translations and perspective switching functionality throughout the app.
+ * Provides translations and the current perspective throughout the app.
  * Supports family tense (present/past) for when the plan owner is alive vs. has passed.
+ *
+ * The perspective follows the plan that is open. LocaleProvider sits above
+ * the plan data and serves the owner wording (sign-in, onboarding);
+ * PlanLocaleProvider sits below it and serves the wording for the open plan.
  */
 
 import React, { createContext, useContext, useMemo, useState } from "react";
@@ -14,14 +18,19 @@ import {
   type Perspective,
   type Translations,
 } from "@/locales";
+import { fillSubjectName } from "@/locales/subjectName";
 
 interface LocaleContextValue {
   locale: Locale;
   perspective: Perspective;
   familyTense: FamilyTense;
+  /**
+   * What the user calls the person the open plan is about ("Mom").
+   * Set only for the caregiver perspective.
+   */
+  subjectName: string | null;
   translations: Translations;
   setLocale: (locale: Locale) => void;
-  setPerspective: (perspective: Perspective) => void;
   setFamilyTense: (tense: FamilyTense) => void;
 }
 
@@ -30,7 +39,6 @@ const LocaleContext = createContext<LocaleContextValue | undefined>(undefined);
 interface LocaleProviderProps {
   children: React.ReactNode;
   defaultLocale?: Locale;
-  defaultPerspective?: Perspective;
   defaultFamilyTense?: FamilyTense;
 }
 
@@ -40,29 +48,68 @@ interface LocaleProviderProps {
 export function LocaleProvider({
   children,
   defaultLocale = "en",
-  defaultPerspective = "owner",
   defaultFamilyTense = "present",
 }: LocaleProviderProps) {
   const [locale, setLocale] = useState<Locale>(defaultLocale);
-  const [perspective, setPerspective] = useState<Perspective>(defaultPerspective);
   const [familyTense, setFamilyTense] = useState<FamilyTense>(defaultFamilyTense);
 
-  const translations = useMemo(
-    () => getTranslations(locale, perspective, familyTense),
-    [locale, perspective, familyTense],
+  const value = useMemo(
+    (): LocaleContextValue => ({
+      locale,
+      perspective: "owner",
+      familyTense,
+      subjectName: null,
+      translations: getTranslations(locale, "owner", familyTense),
+      setLocale,
+      setFamilyTense,
+    }),
+    [locale, familyTense],
   );
 
+  return (
+    <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>
+  );
+}
+
+interface PerspectiveProviderProps {
+  children: React.ReactNode;
+  perspective: Perspective;
+  /** For the caregiver perspective: what the user calls the plan's subject */
+  subjectName: string | null;
+}
+
+/**
+ * Serves the wording for one perspective to everything below it.
+ * Must be inside a LocaleProvider. See PlanLocaleProvider for the caller
+ * that picks the perspective from the open plan.
+ */
+export function PerspectiveProvider({
+  children,
+  perspective,
+  subjectName,
+}: PerspectiveProviderProps) {
+  const base = useContext(LocaleContext);
+  if (!base) {
+    throw new Error("PerspectiveProvider must be used within a LocaleProvider");
+  }
+  const { locale, familyTense, setLocale, setFamilyTense } = base;
+
   const value = useMemo(
-    () => ({
+    (): LocaleContextValue => ({
       locale,
       perspective,
       familyTense,
-      translations,
+      subjectName: perspective === "caregiver" ? subjectName : null,
+      translations: getTranslations(
+        locale,
+        perspective,
+        familyTense,
+        subjectName,
+      ),
       setLocale,
-      setPerspective,
       setFamilyTense,
     }),
-    [locale, perspective, familyTense, translations],
+    [locale, perspective, familyTense, subjectName, setLocale, setFamilyTense],
   );
 
   return (
@@ -82,13 +129,16 @@ export function useTranslations(): Translations {
 }
 
 /**
- * Hook to access and control perspective
+ * Hook to read the current perspective
  */
 export function usePerspective(): {
   perspective: Perspective;
-  setPerspective: (perspective: Perspective) => void;
   isOwner: boolean;
   isFamily: boolean;
+  /** True when the open plan is one the user manages for someone else */
+  isCaregiver: boolean;
+  /** What the user calls that person; null outside the caregiver perspective */
+  subjectName: string | null;
   familyTense: FamilyTense;
   setFamilyTense: (tense: FamilyTense) => void;
   isFamilyPresent: boolean;
@@ -103,14 +153,35 @@ export function usePerspective(): {
 
   return {
     perspective: context.perspective,
-    setPerspective: context.setPerspective,
     isOwner: context.perspective === "owner",
     isFamily,
+    isCaregiver: context.perspective === "caregiver",
+    subjectName: context.subjectName,
     familyTense: context.familyTense,
     setFamilyTense: context.setFamilyTense,
     isFamilyPresent: isFamily && context.familyTense === "present",
     isFamilyPast: isFamily && context.familyTense === "past",
   };
+}
+
+/**
+ * Pick a component's own wording for the current perspective.
+ *
+ * For text that lives next to a form instead of in the locale files. The
+ * caregiver entry may use the {name} / {name's} tokens; they are filled with
+ * the subject's name here.
+ *
+ * @param wording one entry per perspective, all the same shape
+ */
+export function usePerspectiveText<T>(wording: Record<Perspective, T>): T {
+  const { perspective, subjectName } = usePerspective();
+  return useMemo(
+    () =>
+      perspective === "caregiver"
+        ? fillSubjectName(wording.caregiver, subjectName)
+        : wording[perspective],
+    [wording, perspective, subjectName],
+  );
 }
 
 /**

@@ -11,6 +11,9 @@ import {
   initialPeriod,
   listPlanOptions,
   PAYWALL_VARIANTS,
+  paywallCopyFor,
+  placementCopy,
+  PLAN_LIMIT_PLACEMENT,
   welcomeContinueLabel,
   welcomePlanLine,
   parseEmphasis,
@@ -201,12 +204,24 @@ describe("parsePaywallCopy", () => {
         default_period: "week",
         features: {
           toString: { label: "x" },
-          family_profiles: { label: "Family" },
+          pets: { label: "Pets" },
           wishes: { label: "  " },
         },
         welcome: ["Thank you"],
       }),
     ).toEqual({});
+  });
+
+  it("reads wording for the plans row", () => {
+    expect(
+      parsePaywallCopy({
+        features: {
+          family_profiles: { label: "Plans in your account" },
+        },
+      }),
+    ).toEqual({
+      features: { family_profiles: { label: "Plans in your account" } },
+    });
   });
 
   it("tolerates missing or malformed metadata", () => {
@@ -285,6 +300,40 @@ describe("planLimitsFrom", () => {
     expect(limits.individual.trusted_contacts).toBe(5);
     expect(limits.free).toEqual(FALLBACK_TIERS[0].quotas);
   });
+
+  it("falls back per quota when the API leaves one out or sends no number", () => {
+    // An older API's answer, without the quota for plans in the account
+    const { family_profiles: _left_out, ...olderQuotas } = {
+      ...FALLBACK_TIERS[1].quotas,
+      trusted_contacts: 5,
+    };
+    const olderIndividual = JSON.parse(
+      JSON.stringify({ ...FALLBACK_TIERS[1], quotas: olderQuotas }),
+    );
+    const limits = planLimitsFrom([olderIndividual]);
+    expect(limits.individual.trusted_contacts).toBe(5);
+    expect(limits.individual.family_profiles).toBe(
+      FALLBACK_TIERS[1].quotas.family_profiles,
+    );
+
+    const notANumber = JSON.parse(
+      JSON.stringify({
+        ...FALLBACK_TIERS[1],
+        quotas: { ...FALLBACK_TIERS[1].quotas, family_profiles: null },
+      }),
+    );
+    expect(planLimitsFrom([notANumber]).individual.family_profiles).toBe(
+      FALLBACK_TIERS[1].quotas.family_profiles,
+    );
+  });
+
+  it("keeps -1, the API's number for no limit", () => {
+    const unlimited = {
+      ...FALLBACK_TIERS[1],
+      quotas: { ...FALLBACK_TIERS[1].quotas, family_profiles: -1 },
+    };
+    expect(planLimitsFrom([unlimited]).individual.family_profiles).toBe(-1);
+  });
 });
 
 describe("formatLimit", () => {
@@ -299,18 +348,18 @@ describe("formatLimit", () => {
 });
 
 describe("welcomePlanLine", () => {
-  it("names the plan and its renewal date", () => {
+  it("names the subscription and its renewal date", () => {
     expect(welcomePlanLine("year", "2027-12-04T18:00:00Z", true)).toBe(
-      "Your annual plan renews December 4, 2027.",
+      "Your annual subscription renews December 4, 2027.",
     );
     expect(welcomePlanLine("month", "2027-01-04T18:00:00Z", true)).toBe(
-      "Your monthly plan renews January 4, 2027.",
+      "Your monthly subscription renews January 4, 2027.",
     );
   });
 
   it("says 'active until' when it won't renew", () => {
     expect(welcomePlanLine("year", "2027-12-04T18:00:00Z", false)).toBe(
-      "Your annual plan is active until December 4, 2027.",
+      "Your annual subscription is active until December 4, 2027.",
     );
   });
 
@@ -326,9 +375,92 @@ describe("welcomeContinueLabel", () => {
     ["messages_limit_reached", "Continue to your messages"],
     ["info_limit_reached", "Continue to your information"],
     ["trusted_limit_reached", "Continue to your family"],
+    ["plan_limit_reached", "Continue to your plans"],
     ["settings_upgrade", "Continue"],
     [undefined, "Continue"],
   ])("%s → %s", (placement, label) => {
     expect(welcomeContinueLabel(placement)).toBe(label);
+  });
+});
+
+describe("placementCopy", () => {
+  it("names the person when the app knows who the plan is for", () => {
+    expect(
+      placementCopy(PLAN_LIMIT_PLACEMENT, { subjectName: " Dad " }).headline,
+    ).toBe("Add *Dad\u2019s plan* too.");
+  });
+
+  it("stays generic when no name is known", () => {
+    for (const subjectName of [undefined, null, "  "]) {
+      expect(
+        placementCopy(PLAN_LIMIT_PLACEMENT, { subjectName }).headline,
+      ).toBe("Room for *another plan.*");
+    }
+  });
+
+  it("drops asterisks from the name so the accent still parses", () => {
+    const { headline } = placementCopy(PLAN_LIMIT_PLACEMENT, {
+      subjectName: "*Dad*",
+    });
+    expect(headline).toBe("Add *Dad\u2019s plan* too.");
+    expect(
+      placementCopy(PLAN_LIMIT_PLACEMENT, { subjectName: " ** " }).headline,
+    ).toBe("Room for *another plan.*");
+  });
+
+  it("says how many plans upgrading includes, when known", () => {
+    expect(
+      placementCopy(PLAN_LIMIT_PLACEMENT, { plansIncluded: 3 }).subhead,
+    ).toContain("up to 3 plans");
+    expect(
+      placementCopy(PLAN_LIMIT_PLACEMENT, { plansIncluded: null }).subhead,
+    ).not.toMatch(/\d/);
+  });
+
+  it("marks its accent the way the headline parser expects", () => {
+    const { headline } = placementCopy(PLAN_LIMIT_PLACEMENT, {
+      subjectName: "Dad",
+    });
+    expect(parseEmphasis(headline ?? "")).toEqual([
+      { text: "Add ", emphasis: false },
+      { text: "Dad\u2019s plan", emphasis: true },
+      { text: " too.", emphasis: false },
+    ]);
+  });
+
+  it("leaves every other placement to the variant's own wording", () => {
+    expect(placementCopy("trusted_limit_reached")).toEqual({});
+    expect(placementCopy(undefined)).toEqual({});
+  });
+});
+
+describe("paywallCopyFor", () => {
+  const offeringCopy = parsePaywallCopy({
+    headline: "From the dashboard",
+    subhead: "Also from the dashboard",
+    eyebrow: "Membership",
+    plan_name: "Plus",
+  });
+
+  it("keeps the plan-limit headline and subhead over the offering's", () => {
+    const copy = paywallCopyFor(offeringCopy, PLAN_LIMIT_PLACEMENT, {
+      subjectName: "Dad",
+      plansIncluded: 3,
+    });
+    expect(copy.headline).toBe("Add *Dad\u2019s plan* too.");
+    expect(copy.subhead).toContain("up to 3 plans");
+  });
+
+  it("keeps the offering's other wording at the plan limit", () => {
+    const copy = paywallCopyFor(offeringCopy, PLAN_LIMIT_PLACEMENT);
+    expect(copy.eyebrow).toBe("Membership");
+    expect(copy.planName).toBe("Plus");
+  });
+
+  it("uses the offering's wording as it is for every other placement", () => {
+    expect(paywallCopyFor(offeringCopy, "trusted_limit_reached")).toEqual(
+      offeringCopy,
+    );
+    expect(paywallCopyFor(offeringCopy, undefined)).toEqual(offeringCopy);
   });
 });

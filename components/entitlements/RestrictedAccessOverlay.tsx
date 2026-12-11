@@ -19,6 +19,7 @@ import {
   spacing,
   typography,
 } from "@/constants/theme";
+import { getOwnedPlanName } from "@/lib/planDisplay";
 import { usePlanSwitching } from "@/hooks/usePlanSwitching";
 
 interface RestrictedAccessOverlayProps {
@@ -37,7 +38,7 @@ export function RestrictedAccessOverlay({
   tintColor,
 }: RestrictedAccessOverlayProps) {
   const insets = useSafeAreaInsets();
-  const { switchToMyPlan } = usePlanSwitching();
+  const { switchBackToOwnedPlan, activeOwnedPlan } = usePlanSwitching();
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + spacing.lg }]}>
@@ -58,14 +59,18 @@ export function RestrictedAccessOverlay({
         </Text>
 
         <Pressable
-          onPress={switchToMyPlan}
+          onPress={switchBackToOwnedPlan}
           style={({ pressed }) => [
             styles.button,
             accentColor != null && { backgroundColor: accentColor },
             pressed && styles.buttonPressed,
           ]}
         >
-          <Text style={styles.buttonText}>View My Plan</Text>
+          <Text style={styles.buttonText}>
+            {activeOwnedPlan
+              ? `Back to ${getOwnedPlanName(activeOwnedPlan)}`
+              : "Go back"}
+          </Text>
         </Pressable>
       </View>
     </View>

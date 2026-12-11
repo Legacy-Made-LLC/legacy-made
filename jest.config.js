@@ -2,7 +2,12 @@
 module.exports = {
   preset: "ts-jest",
   testEnvironment: "node",
-  roots: ["<rootDir>/lib", "<rootDir>/hooks", "<rootDir>/components"],
+  roots: [
+    "<rootDir>/lib",
+    "<rootDir>/hooks",
+    "<rootDir>/components",
+    "<rootDir>/locales",
+  ],
   moduleFileExtensions: ["ts", "tsx", "js", "jsx"],
   moduleNameMapper: {
     "^expo-secure-store$": "<rootDir>/__mocks__/expo-secure-store.ts",

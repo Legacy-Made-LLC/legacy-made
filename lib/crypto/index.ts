@@ -14,7 +14,11 @@ export {
 export type {
   EncryptedEntryMetadata,
   EncryptedPayload,
+  EscrowBackupStatus,
+  EscrowPlanStatus,
+  KeyBackupMethodStatus,
   KeyBackupStatus,
+  RecoveryDocumentStatus,
 } from "./types";
 
 // AES-256-GCM
@@ -33,13 +37,14 @@ export {
   exportPublicKey,
   generateDEK,
   generateKeyPair,
-  getDEK,
+  getLegacyDEK,
+  getPlanDEK,
   getPrivateKey,
   hasEncryptionKeys,
   importDEK,
   importPrivateKey,
   importPublicKey,
-  storeDEK,
+  storePlanDEK,
   storePrivateKey,
   unwrapDEK,
   wrapDEK,

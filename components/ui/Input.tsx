@@ -4,7 +4,7 @@ import {
   spacing,
   typography,
 } from "@/constants/theme";
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   StyleSheet,
   Text,
@@ -27,26 +27,45 @@ interface InputProps extends Omit<TextInputProps, "style"> {
   containerStyle?: StyleProp<ViewStyle>;
   /** When true, the input is non-interactive (view-only) */
   disabled?: boolean;
+  /** Message shown under the field; the border turns red while it is set */
+  errorMessage?: string | null;
 }
 
 export function Input({
   label,
   containerStyle,
   disabled,
+  errorMessage,
+  onFocus,
+  onBlur,
   ...props
 }: InputProps) {
+  const [isFocused, setIsFocused] = useState(false);
   const borderColor = useSharedValue(colors.border);
+  const hasError = Boolean(errorMessage);
 
   const animatedStyle = useAnimatedStyle(() => ({
     borderColor: borderColor.value,
   }));
 
-  const handleFocus = () => {
-    borderColor.value = withTiming(colors.primary, { duration: 200 });
+  // Fade the border whenever focus or the error state changes.
+  useEffect(() => {
+    const targetColor = hasError
+      ? colors.error
+      : isFocused
+        ? colors.primary
+        : colors.border;
+    borderColor.value = withTiming(targetColor, { duration: 200 });
+  }, [hasError, isFocused, borderColor]);
+
+  const handleFocus: NonNullable<TextInputProps["onFocus"]> = (event) => {
+    setIsFocused(true);
+    onFocus?.(event);
   };
 
-  const handleBlur = () => {
-    borderColor.value = withTiming(colors.border, { duration: 200 });
+  const handleBlur: NonNullable<TextInputProps["onBlur"]> = (event) => {
+    setIsFocused(false);
+    onBlur?.(event);
   };
 
   return (
@@ -60,6 +79,7 @@ export function Input({
         onFocus={handleFocus}
         onBlur={handleBlur}
       />
+      {errorMessage && <Text style={styles.errorText}>{errorMessage}</Text>}
     </View>
   );
 }
@@ -87,5 +107,11 @@ const styles = StyleSheet.create({
   },
   disabled: {
     backgroundColor: colors.surfaceSecondary,
+  },
+  errorText: {
+    fontSize: typography.sizes.caption,
+    fontFamily: typography.fontFamily.regular,
+    color: colors.error,
+    marginTop: spacing.xs,
   },
 });

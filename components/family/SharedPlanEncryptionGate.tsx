@@ -12,6 +12,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
 import { usePlan } from "@/data/PlanProvider";
+import { getSharedPlanName, possessive } from "@/lib/planDisplay";
 import { colors, borderRadius, spacing, typography } from "@/constants/theme";
 
 interface SharedPlanEncryptionGateProps {
@@ -22,7 +23,7 @@ export function SharedPlanEncryptionGate({
   children,
 }: SharedPlanEncryptionGateProps) {
   const crypto = useOptionalCrypto();
-  const { isViewingSharedPlan, sharedPlanInfo, returnToMyPlan } = usePlan();
+  const { isViewingSharedPlan, sharedPlanInfo, returnToOwnedPlan } = usePlan();
 
   // Not viewing a shared plan — render children directly
   if (!isViewingSharedPlan) {
@@ -41,8 +42,17 @@ export function SharedPlanEncryptionGate({
   // DEK not available — show "waiting for access" message
   if (crypto?.sharedPlanDEKUnavailable) {
     const ownerName = sharedPlanInfo
-      ? `${sharedPlanInfo.ownerFirstName} ${sharedPlanInfo.ownerLastName}`
+      ? `${sharedPlanInfo.ownerFirstName} ${sharedPlanInfo.ownerLastName}`.trim()
       : "The plan owner";
+    // A plan managed for someone else is named after that person, not its
+    // owner; the owner is still the one who shares the key.
+    const isManagedForSomeone =
+      sharedPlanInfo?.planType === "dependent" &&
+      Boolean(sharedPlanInfo.forName?.trim());
+    const description =
+      sharedPlanInfo && isManagedForSomeone
+        ? `${getSharedPlanName(sharedPlanInfo)} is encrypted. ${ownerName} needs to share its encryption key from their device before you can view this plan.`
+        : `${possessive(ownerName)} plan is encrypted. They need to share their encryption key from their device before you can view this plan.`;
 
     return (
       <View style={styles.container}>
@@ -55,18 +65,15 @@ export function SharedPlanEncryptionGate({
             />
           </View>
           <Text style={styles.title}>Waiting for access</Text>
-          <Text style={styles.description}>
-            {ownerName}&apos;s plan is encrypted. They need to share their
-            encryption key from their device before you can view this plan.
-          </Text>
+          <Text style={styles.description}>{description}</Text>
           <Pressable
-            onPress={returnToMyPlan}
+            onPress={returnToOwnedPlan}
             style={({ pressed }) => [
               styles.button,
               pressed && styles.buttonPressed,
             ]}
           >
-            <Text style={styles.buttonText}>Return to Your Plan</Text>
+            <Text style={styles.buttonText}>Go Back</Text>
           </Pressable>
         </View>
       </View>

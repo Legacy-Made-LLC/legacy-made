@@ -6,8 +6,14 @@
  * recovery before any 403 errors fire.
  *
  * Also updates the shared plans cache with fresh data so the family tab stays current.
+ *
+ * A request can answer after the person has signed out or moved to another
+ * plan. Its answer is then ignored, and the list it would have cached is
+ * kept under the user who asked for it (queryKeys.sharedPlans.forUser), so
+ * one account's shared plans never show for the next account on the device.
  */
 
+import { useAuth } from "@clerk/expo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
@@ -29,6 +35,7 @@ export function useSharedPlanStatusPolling() {
   const { isViewingSharedPlan, sharedPlanInfo } = usePlan();
   const { handleRevocation } = useRevocationHandler();
   const { sharedPlans } = useApi();
+  const { userId } = useAuth();
   const queryClient = useQueryClient();
 
   // Store callbacks in refs so the interval closure always uses the latest
@@ -42,14 +49,19 @@ export function useSharedPlanStatusPolling() {
   const planId = sharedPlanInfo?.planId;
 
   useEffect(() => {
-    if (!isViewingSharedPlan || !planId) return;
+    if (!isViewingSharedPlan || !planId || !userId) return;
+
+    // Set when this user stops viewing this plan (signed out, another plan
+    // opened, the screens unmounted). A request still out is then ignored.
+    let hasStopped = false;
 
     const intervalId = setInterval(async () => {
       try {
         const plans = await sharedPlansRef.current.list();
+        if (hasStopped) return;
 
         // Update the cache so the family tab has fresh data
-        queryClient.setQueryData(queryKeys.sharedPlans.all(), plans);
+        queryClient.setQueryData(queryKeys.sharedPlans.forUser(userId), plans);
 
         const currentPlan = plans.find((p) => p.planId === planId);
 
@@ -65,7 +77,8 @@ export function useSharedPlanStatusPolling() {
     }, POLL_INTERVAL_MS);
 
     return () => {
+      hasStopped = true;
       clearInterval(intervalId);
     };
-  }, [isViewingSharedPlan, planId, queryClient]);
+  }, [isViewingSharedPlan, planId, userId, queryClient]);
 }

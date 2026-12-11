@@ -1,7 +1,24 @@
-import React, { createContext, ReactNode, useContext, useState } from "react";
+import { useAuth } from "@clerk/expo";
+import React, {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
+import type { PlanRelationship } from "@/api/types";
 import { useGlobalStorageValue, useKeyValue } from "@/contexts/KeyValueContext";
 import { logger } from "@/lib/logger";
+import {
+  claimStoredPlanIntent,
+  PENDING_PLAN_INTENT_KEY,
+  readStoredPlanIntent,
+  serializePlanIntent,
+} from "@/lib/planIntent";
+import { signedInUserChange } from "@/lib/signedInUser";
 
 const ONBOARDING_COMPLETE_KEY = "legacy_made_onboarding_complete";
 
@@ -11,7 +28,34 @@ export interface PendingContact {
   relationship: string;
   phone?: string;
   email?: string;
+  /**
+   * "backup" when a caregiver said they take the lead themselves and named
+   * the person who steps in if they can't. Left out for the lead contact.
+   */
+  role?: "lead" | "backup";
 }
+
+/**
+ * The answer to "What brought you here?", kept until the user has signed in.
+ * - "self": the user wants their own plan.
+ * - "other": the user is helping someone; `forName` is that person's first
+ *   name.
+ * - "invited": the user came to accept an invitation and wants no plan.
+ */
+export type PlanIntent =
+  | { planningFor: "self" }
+  | {
+      planningFor: "other";
+      forName: string;
+      forRelationship: PlanRelationship;
+    }
+  | { planningFor: "invited" };
+
+/** Which way through onboarding the user chose on "What brought you here?". */
+export type PlanningFor = PlanIntent["planningFor"];
+
+/** A caregiver's answer to "Who takes the lead?". */
+export type LeadChoice = "me" | "someone_else";
 
 interface OnboardingContextType {
   // Onboarding completion state
@@ -19,10 +63,56 @@ interface OnboardingContextType {
   setHasCompletedInitialOnboarding: (value: boolean) => void;
   isOnboardingStateLoaded: boolean;
 
-  // Pending contact for after authentication
+  // The contact typed in onboarding, saved on the plan onboarding creates.
+  // Set while the account creation screen is showing. Kept in memory only:
+  // it holds someone's name, phone and email, and nothing on the device
+  // could encrypt it before the account exists.
   pendingContact: PendingContact | null;
   setPendingContact: (contact: PendingContact | null) => void;
   clearPendingContact: () => void;
+
+  // Who the first plan is for, for the code that runs after authentication.
+  // Set while the account creation screen is showing; null for someone who
+  // signs in to an existing account. Also kept in device storage for a short
+  // while (see lib/planIntent), so it survives a restart between creating
+  // the account and creating the plan.
+  pendingPlanIntent: PlanIntent | null;
+  setPendingPlanIntent: (intent: PlanIntent | null) => void;
+  clearPendingPlanIntent: () => void;
+  /**
+   * Id of the signed-in user the pending plan answer belongs to; null while
+   * nobody has claimed it (it is given while signed out). Only that user
+   * may use the answer: see isPlanIntentUsableBy in lib/planIntent.
+   */
+  pendingPlanIntentUserId: string | null;
+  /**
+   * Call with the signed-in user before the pending plan answer is used.
+   * - Unclaimed: it becomes theirs, in memory and in device storage.
+   * - Another user's: it is dropped, with the pending contact.
+   * - Theirs already, or no answer: nothing happens.
+   * @param userId the signed-in user's id
+   */
+  claimPendingPlanIntent: (userId: string) => void;
+  /**
+   * Call when a plan was created some other way than from the onboarding
+   * answer. While that answer is still waiting, it and the pending contact
+   * are dropped: the contact belongs on the plan onboarding asked for.
+   * Does nothing once the answer has been used or dropped, so a contact
+   * still on its way to the onboarding plan is left alone.
+   */
+  dropUnusedPlanAnswers: () => void;
+
+  // "What brought you here?" and "About them" state
+  planningFor: PlanningFor | null;
+  setPlanningFor: (value: PlanningFor | null) => void;
+  subjectFirstName: string;
+  setSubjectFirstName: (value: string) => void;
+  subjectRelationship: PlanRelationship | "";
+  setSubjectRelationship: (value: PlanRelationship | "") => void;
+
+  // A caregiver's answer to "Who takes the lead?"
+  leadChoice: LeadChoice | null;
+  setLeadChoice: (value: LeadChoice | null) => void;
 
   // Contact form state
   contactFirstName: string;
@@ -35,6 +125,8 @@ interface OnboardingContextType {
   setContactRelationship: (value: string) => void;
   contactEmail: string;
   setContactEmail: (value: string) => void;
+  /** Empties the contact form, for a skipped step or a change of path. */
+  clearContactAnswers: () => void;
 
   // Account creation state
   firstName: string;
@@ -60,11 +152,141 @@ interface OnboardingProviderProps {
   children: ReactNode;
 }
 
+/**
+ * Tells the provider when the signed-in user is replaced: the user id
+ * changes to another id (a different account) or to none (signed out, or
+ * the session ended some other way).
+ *
+ * Signing in (none → an id) is not reported. That is the moment sign-up
+ * completes, which is when the pending answers are needed.
+ *
+ * This only reaches a provider that is still mounted. KeyValueProvider,
+ * above it, usually unmounts the provider in the same step as the user
+ * change, and then this never runs: the answers held in memory go with the
+ * provider, and the answer in device storage is dropped by
+ * SignedInUserCacheReset (providers/QueryProvider), which sits above both.
+ *
+ * Renders nothing. It is a component of its own so that Clerk's re-renders
+ * (one for every token refresh) stay out of the provider and its consumers.
+ */
+function SignedInUserWatcher({
+  onUserReplaced,
+}: {
+  /** Called once each time the signed-in user is replaced */
+  onUserReplaced: () => void;
+}) {
+  const { isLoaded, userId } = useAuth();
+  // The user id seen last; undefined until Clerk has loaded.
+  const lastUserId = useRef<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    const previousUserId = lastUserId.current;
+    const currentUserId = userId ?? null;
+    lastUserId.current = currentUserId;
+
+    if (signedInUserChange(previousUserId, currentUserId) !== "none") {
+      onUserReplaced();
+    }
+  }, [isLoaded, userId, onUserReplaced]);
+
+  return null;
+}
+
 export function OnboardingProvider({ children }: OnboardingProviderProps) {
   const [pendingContact, setPendingContact] = useState<PendingContact | null>(
     null,
   );
   const { globalStorage } = useKeyValue();
+  // The stored answer and who it belongs to, read once when this mounts.
+  const [storedAtMount] = useState(() => {
+    try {
+      return readStoredPlanIntent(
+        globalStorage.getString(PENDING_PLAN_INTENT_KEY),
+        Date.now(),
+      );
+    } catch (error) {
+      logger.error("Couldn't read the stored onboarding answer", error);
+      return null;
+    }
+  });
+  const [pendingPlanIntent, setPendingPlanIntentState] =
+    useState<PlanIntent | null>(storedAtMount?.intent ?? null);
+  const [pendingPlanIntentUserId, setPendingPlanIntentUserIdState] = useState<
+    string | null
+  >(storedAtMount?.userId ?? null);
+
+  // The answer and its user as they stand right now, for code that runs
+  // outside a render.
+  const pendingPlanIntentRef = useRef(pendingPlanIntent);
+  const pendingPlanIntentUserIdRef = useRef(pendingPlanIntentUserId);
+
+  /** Record who the answer in memory belongs to; null for nobody yet. */
+  const setPendingPlanIntentUserId = useCallback((userId: string | null) => {
+    pendingPlanIntentUserIdRef.current = userId;
+    setPendingPlanIntentUserIdState(userId);
+  }, []);
+
+  // Keeps device storage in step with the answer held in memory. An answer
+  // set here is new, so nobody has claimed it.
+  const setPendingPlanIntent = useCallback(
+    (intent: PlanIntent | null) => {
+      pendingPlanIntentRef.current = intent;
+      setPendingPlanIntentState(intent);
+      setPendingPlanIntentUserId(null);
+      try {
+        if (intent) {
+          globalStorage.set(
+            PENDING_PLAN_INTENT_KEY,
+            serializePlanIntent(intent, Date.now()),
+          );
+        } else {
+          globalStorage.remove(PENDING_PLAN_INTENT_KEY);
+        }
+      } catch (error) {
+        // The answer still works for this run of the app.
+        logger.error("Couldn't store the onboarding answer", error);
+      }
+    },
+    [globalStorage, setPendingPlanIntentUserId],
+  );
+
+  const claimPendingPlanIntent = useCallback(
+    (userId: string) => {
+      if (!pendingPlanIntentRef.current) return;
+      const claimedBy = pendingPlanIntentUserIdRef.current;
+      if (claimedBy === userId) return;
+
+      // Step 1: tie the stored answer to this user. Skipped when the answer
+      // in memory is already known to be someone else's.
+      let isAnotherUsers = claimedBy !== null;
+      if (!isAnotherUsers) {
+        try {
+          const outcome = claimStoredPlanIntent(
+            globalStorage,
+            userId,
+            Date.now(),
+          );
+          isAnotherUsers = outcome === "removed";
+        } catch (error) {
+          // The claim still holds for this run of the app.
+          logger.error("Couldn't store whose onboarding answer this is", error);
+        }
+      }
+
+      // Step 2a: another user's answer. It, and the contact typed with it,
+      // are not for this account.
+      if (isAnotherUsers) {
+        logger.info("Onboarding answers were another user's: dropping them");
+        setPendingPlanIntent(null);
+        setPendingContact(null);
+        return;
+      }
+      // Step 2b: this user's from now on.
+      setPendingPlanIntentUserId(userId);
+    },
+    [globalStorage, setPendingPlanIntent, setPendingPlanIntentUserId],
+  );
 
   // Read from globalStorage — this is a device-level flag, not per-user.
   // Using user-scoped storage breaks because the flag is set before
@@ -72,7 +294,9 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   // after auth completes, pointing to a different storage instance.
   const hasCompletedInitialOnboarding = useGlobalStorageValue({
     key: ONBOARDING_COMPLETE_KEY,
-    get: (s) => s.getBoolean(ONBOARDING_COMPLETE_KEY) || s.getString(ONBOARDING_COMPLETE_KEY) === "true",
+    get: (s) =>
+      s.getBoolean(ONBOARDING_COMPLETE_KEY) ||
+      s.getString(ONBOARDING_COMPLETE_KEY) === "true",
   });
 
   const setHasCompletedInitialOnboarding = (value: boolean) => {
@@ -82,6 +306,14 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
       logger.error("Failed to save onboarding state", error);
     }
   };
+
+  // "What brought you here?" and "About them" state
+  const [planningFor, setPlanningFor] = useState<PlanningFor | null>(null);
+  const [subjectFirstName, setSubjectFirstName] = useState("");
+  const [subjectRelationship, setSubjectRelationship] = useState<
+    PlanRelationship | ""
+  >("");
+  const [leadChoice, setLeadChoice] = useState<LeadChoice | null>(null);
 
   // Contact form state
   const [contactFirstName, setContactFirstName] = useState("");
@@ -98,16 +330,50 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   // OTP state
   const [otpCode, setOtpCode] = useState("");
 
-  const clearPendingContact = () => {
+  const clearPendingContact = useCallback(() => {
     setPendingContact(null);
-  };
+  }, []);
 
-  const resetOnboardingState = () => {
+  const clearPendingPlanIntent = useCallback(() => {
+    setPendingPlanIntent(null);
+  }, [setPendingPlanIntent]);
+
+  const dropUnusedPlanAnswers = useCallback(() => {
+    if (!pendingPlanIntentRef.current) return;
+    logger.info("Plan created another way: dropping the onboarding answers");
+    setPendingPlanIntent(null);
+    setPendingContact(null);
+  }, [setPendingPlanIntent]);
+
+  // The pending answers belong to whoever was about to sign up. They are
+  // dropped when the signed-in user is replaced, so one account's answers
+  // can't become another account's plan or contact.
+  // - This clears the copies held in memory, when this provider is still
+  //   mounted after the change (see SignedInUserWatcher).
+  // - The stored answer is dropped above this provider, for every way a
+  //   session ends (SignedInUserCacheReset).
+  const dropPendingAnswers = useCallback(() => {
+    logger.info("Signed-in user replaced: dropping pending onboarding answers");
+    setPendingPlanIntent(null);
+    setPendingContact(null);
+  }, [setPendingPlanIntent]);
+
+  const clearContactAnswers = useCallback(() => {
     setContactFirstName("");
     setContactLastName("");
     setContactPhone("");
     setContactRelationship("");
     setContactEmail("");
+  }, []);
+
+  // Clears what the screens hold. The pending contact and pending plan intent
+  // are left alone: they are read after authentication.
+  const resetOnboardingState = () => {
+    setPlanningFor(null);
+    setSubjectFirstName("");
+    setSubjectRelationship("");
+    setLeadChoice(null);
+    clearContactAnswers();
     setFirstName("");
     setLastName("");
     setUserEmail("");
@@ -123,6 +389,20 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         pendingContact,
         setPendingContact,
         clearPendingContact,
+        pendingPlanIntent,
+        setPendingPlanIntent,
+        clearPendingPlanIntent,
+        pendingPlanIntentUserId,
+        claimPendingPlanIntent,
+        dropUnusedPlanAnswers,
+        planningFor,
+        setPlanningFor,
+        subjectFirstName,
+        setSubjectFirstName,
+        subjectRelationship,
+        setSubjectRelationship,
+        leadChoice,
+        setLeadChoice,
         contactFirstName,
         setContactFirstName,
         contactLastName,
@@ -133,6 +413,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         setContactRelationship,
         contactEmail,
         setContactEmail,
+        clearContactAnswers,
         firstName,
         setFirstName,
         lastName,
@@ -144,6 +425,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         resetOnboardingState,
       }}
     >
+      <SignedInUserWatcher onUserReplaced={dropPendingAnswers} />
       {children}
     </OnboardingContext.Provider>
   );

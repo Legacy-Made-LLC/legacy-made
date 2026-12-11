@@ -9,7 +9,11 @@ import type { FileAttachment, FutureMomentMetadata, MetadataSchema } from "@/api
 import { FilePicker, FormInput, FormTextArea } from "@/components/forms";
 import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { colors, spacing } from "@/constants/theme";
-import { getLegacySectionByTaskKey, getLegacyTaskByKey } from "@/constants/legacy";
+import {
+  useLegacySectionByTaskKey,
+  useLegacyTaskByKey,
+} from "@/constants/legacy";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { toast } from "@/hooks/useToast";
 import { setVideoRecordedCallback } from "@/lib/videoRecordingBridge";
 import { Ionicons } from "@expo/vector-icons";
@@ -43,6 +47,26 @@ const FUTURE_MOMENT_SCHEMA: MetadataSchema = {
   },
 };
 
+/** Wording that depends on whose message this is. */
+const formText = {
+  owner: {
+    recordLabel: "Record Your Message",
+    messageLabel: "Your Message",
+    messagePlaceholder: "What do you want them to know on this special day?",
+  },
+  family: {
+    recordLabel: "Record a Message",
+    messageLabel: "Their Message",
+    messagePlaceholder: "What should they hear on this special day?",
+  },
+  caregiver: {
+    recordLabel: "Record {name's} Message",
+    messageLabel: "{name's} Message",
+    messagePlaceholder:
+      "What does {name} want them to know on this special day?",
+  },
+};
+
 interface FormValues {
   occasion: string;
   recipientName: string;
@@ -73,8 +97,9 @@ export function FutureMomentForm({
   }>();
   const insets = useSafeAreaInsets();
   const isNew = !entryId;
-  const task = getLegacyTaskByKey(taskKey);
-  const section = getLegacySectionByTaskKey(taskKey);
+  const task = useLegacyTaskByKey(taskKey);
+  const section = useLegacySectionByTaskKey(taskKey);
+  const t = usePerspectiveText(formText);
 
   const initialMetadata = initialData?.metadata as
     | FutureMomentMetadata
@@ -355,7 +380,9 @@ export function FutureMomentForm({
                   />
                 ) : (
                   <>
-                    <Text style={legacyFormStyles.label}>Record Your Message</Text>
+                    <Text style={legacyFormStyles.label}>
+                      {t.recordLabel}
+                    </Text>
                     <Pressable
                       style={({ pressed }) => [
                         legacyFormStyles.recordVideoButton,
@@ -381,8 +408,8 @@ export function FutureMomentForm({
                   <View style={legacyFormStyles.fieldContainer}>
                     <FormTextArea
                       field={field}
-                      label="Your Message"
-                      placeholder="What do you want them to know on this special day?"
+                      label={t.messageLabel}
+                      placeholder={t.messagePlaceholder}
                       maxLength={5000}
                       disabled={readOnly}
                     />

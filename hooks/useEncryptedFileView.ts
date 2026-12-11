@@ -42,7 +42,7 @@ export function useEncryptedFileView(
 ): EncryptedFileViewResult {
   const { files } = useApi();
   const crypto = useOptionalCrypto();
-  const cryptoReady = !crypto || crypto.isReady;
+  const cryptoReady = !crypto || crypto.isActivePlanReady;
 
   const [localUri, setLocalUri] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);

@@ -228,6 +228,7 @@ export default function LegacyEntryScreen() {
   >({
     debounceMs: 600,
     savedDurationMs: 1500,
+    planId,
     initialId: isNew ? undefined : entryId,
     onCreate: async (data) => {
       isSavingRef.current = true;

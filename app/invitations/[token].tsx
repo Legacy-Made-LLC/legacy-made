@@ -37,13 +37,14 @@ import type { InvitationDetails } from "@/api/types";
 import Loader from "@/components/ui/Loader";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import { useKeyValue } from "@/contexts/KeyValueContext";
+import { useOnboardingContext } from "@/data/OnboardingContext";
 import {
   useAcceptAccessInvitation,
   useDeclineAccessInvitation,
   useSharedPlansQuery,
 } from "@/hooks/queries";
 import { PENDING_INVITATION_TOKEN_KEY } from "@/hooks/usePendingInvitation";
-import { usePlanSwitching } from "@/hooks/usePlanSwitching";
+import { usePlanSwitching, useShowTab } from "@/hooks/usePlanSwitching";
 import { toast } from "@/hooks/useToast";
 import { logger } from "@/lib/logger";
 
@@ -76,6 +77,31 @@ const ACCESS_LEVEL_INFO: Record<
   },
 };
 
+/**
+ * Log why accepting or declining an invitation failed.
+ *
+ * A 4xx answer is the API saying no for a reason this screen can't change
+ * (the invitation expired, was already used, or was withdrawn). That is
+ * expected, so it is logged without raising an issue. Anything else is an
+ * error.
+ * @param action what the person was doing
+ * @param error what the request rejected with
+ */
+function logInvitationFailure(action: "accept" | "decline", error: unknown) {
+  if (
+    error instanceof ApiClientError &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500
+  ) {
+    logger.info(`Invitation ${action} was refused`, {
+      statusCode: error.statusCode,
+      message: error.message,
+    });
+    return;
+  }
+  logger.error(`Couldn't ${action} the invitation`, error);
+}
+
 type ScreenState =
   | { kind: "loading" }
   | { kind: "loaded"; invitation: InvitationDetails }
@@ -93,10 +119,13 @@ export default function InvitationScreen() {
   const router = useRouter();
   const { isSignedIn, isLoaded: isAuthLoaded } = useAuth();
   const { globalStorage } = useKeyValue();
+  const { setPendingPlanIntent, clearPendingPlanIntent, clearPendingContact } =
+    useOnboardingContext();
   const acceptMutation = useAcceptAccessInvitation();
   const declineMutation = useDeclineAccessInvitation();
   const { data: sharedPlans } = useSharedPlansQuery();
   const { switchToSharedPlan } = usePlanSwitching();
+  const showTab = useShowTab();
 
   const [state, setState] = useState<ScreenState>({ kind: "loading" });
 
@@ -122,14 +151,18 @@ export default function InvitationScreen() {
       })
       .catch((err) => {
         if (err instanceof ApiClientError) {
-          if (err.statusCode === 404) {
-            setState({ kind: "expired" });
-          } else if (err.statusCode === 401) {
+          if (err.statusCode === 404 || err.statusCode === 401) {
+            // Expected: the link is old, or the invitation was withdrawn.
+            logger.info("Invitation link is no longer valid", {
+              statusCode: err.statusCode,
+            });
             setState({ kind: "expired" });
           } else {
+            logger.error("Couldn't load the invitation", err);
             setState({ kind: "error", message: err.message });
           }
         } else {
+          logger.error("Couldn't load the invitation", err);
           setState({
             kind: "error",
             message: "Something went wrong. Please try again.",
@@ -164,6 +197,12 @@ export default function InvitationScreen() {
         logger.error("Failed to save pending invitation token", err);
       }
 
+      // They came for someone else's plan. Whatever an earlier trip through
+      // onboarding asked for (a plan of their own, a contact on it) no
+      // longer applies to the account they are about to sign in to.
+      setPendingPlanIntent({ planningFor: "invited" });
+      clearPendingContact();
+
       // Push to the auth welcome screen. The invitation screen stays in
       // the back stack so the user can navigate back if they change their
       // mind. After auth completes, usePendingInvitation auto-accepts.
@@ -178,6 +217,7 @@ export default function InvitationScreen() {
       setState({ kind: "done", outcome: "accepted", invitation: inv });
       toast.success({ title: "Invitation accepted" });
     } catch (err) {
+      logInvitationFailure("accept", err);
       const message =
         err instanceof ApiClientError
           ? err.message
@@ -202,6 +242,7 @@ export default function InvitationScreen() {
               await declineMutation.mutateAsync(token);
               setState({ kind: "done", outcome: "declined" });
             } catch (err) {
+              logInvitationFailure("decline", err);
               const message =
                 err instanceof ApiClientError
                   ? err.message
@@ -216,8 +257,18 @@ export default function InvitationScreen() {
 
   const handleGoHome = () => {
     if (isSignedIn) {
-      router.replace("/(app)/(tabs)/home");
+      // Not a link: with this screen in front a link is resolved against the
+      // root stack, which can leave a second copy of the signed-in app or of
+      // the tabs under it. showTab closes this screen and whatever is open
+      // over the tabs.
+      showTab("/(app)/(tabs)/home");
     } else {
+      // Leaving for the sign-in screens without accepting anything.
+      // Whatever an earlier trip through onboarding or an earlier invitation
+      // asked for (a plan, a contact on it) is dropped, so it can't be
+      // applied to the account they sign in to next.
+      clearPendingPlanIntent();
+      clearPendingContact();
       router.replace("/(auth)");
     }
   };
@@ -232,15 +283,13 @@ export default function InvitationScreen() {
       (sp) => sp.planId === state.invitation!.planId,
     );
     if (plan) {
-      // Dismiss the modal first, then switch plans.
-      // switchToSharedPlan uses router.push, which would layer on top of
-      // this modal. By dismissing first we return to the (app) stack.
-      router.dismiss();
+      // Opens the plan on the Home tab. That closes this screen too, whether
+      // or not the signed-in app is under it (see useShowTab).
       switchToSharedPlan(plan);
     } else {
-      // Plan data hasn't loaded yet — dismiss modal and go to Family tab
-      router.dismiss();
-      router.replace("/(app)/(tabs)/family");
+      // The shared plans haven't loaded yet: show the Plans tab, where the
+      // plan appears once they have.
+      showTab("/(app)/(tabs)/plans");
     }
   };
 

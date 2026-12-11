@@ -12,14 +12,18 @@ import { usePlan } from "@/data/PlanProvider";
 import { queryKeys } from "@/lib/queryKeys";
 
 /**
- * Hook to fetch all trusted contacts for the current plan
+ * Hook to fetch all trusted contacts for a plan
  *
  * Uses a short stale time and always refetches on app focus because
  * contact statuses (pending → accepted, revoked, etc.) can change
  * at any time via actions in other apps or by the plan owner.
+ *
+ * @param forPlanId - a plan the user owns, to list its contacts without
+ *   opening it (plan detail). Omit for the plan that is open.
  */
-export function useTrustedContactsQuery() {
-  const { planId } = usePlan();
+export function useTrustedContactsQuery(forPlanId?: string) {
+  const { planId: openPlanId } = usePlan();
+  const planId = forPlanId ?? openPlanId;
   const { trustedContacts } = useApi();
 
   return useQuery({
@@ -55,9 +59,8 @@ export function useTrustedContactQuery(contactId: string | undefined) {
     },
     initialDataUpdatedAt: () => {
       if (!planId) return undefined;
-      return queryClient.getQueryState(
-        queryKeys.trustedContacts.all(planId),
-      )?.dataUpdatedAt;
+      return queryClient.getQueryState(queryKeys.trustedContacts.all(planId))
+        ?.dataUpdatedAt;
     },
   });
 }

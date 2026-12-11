@@ -12,6 +12,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import {
+  isSaveForAnotherPlan,
+  SAVE_FOR_ANOTHER_PLAN_MESSAGE,
+} from "@/lib/autoSavePlan";
+import { logger } from "@/lib/logger";
+
+import { toast } from "./useToast";
+
 export type AutoSaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 
 export interface UseAutoSaveOptions<T> {
@@ -25,10 +33,20 @@ export interface UseAutoSaveOptions<T> {
   onUpdate: (id: string, data: T) => Promise<void>;
   /** Initial record ID (if editing existing) */
   initialId?: string;
-  /** Callback when save completes successfully (with id) */
+  /**
+   * Callback when save completes successfully (with id). Not called once
+   * another plan is on screen (see planId).
+   */
   onSaveComplete?: (id: string) => void;
   /** Callback when a save is about to start (after debounce, before network call) */
   onSaveInitiated?: () => void;
+  /**
+   * The plan on screen. The first one seen is the plan the form was opened
+   * for. Once another plan is on screen no new save starts, because
+   * onCreate and onUpdate write to whichever plan is open when they run.
+   * A save already in flight still finishes, in the plan it started for.
+   */
+  planId?: string | null;
 }
 
 export interface TriggerSaveOptions {
@@ -61,6 +79,7 @@ export function useAutoSave<T>({
   initialId,
   onSaveComplete,
   onSaveInitiated,
+  planId,
 }: UseAutoSaveOptions<T>): UseAutoSaveReturn<T> {
   const [status, setStatus] = useState<AutoSaveStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string | undefined>();
@@ -75,6 +94,12 @@ export function useAutoSave<T>({
   // Keep recordId ref in sync for use in async callbacks
   const recordIdRef = useRef(recordId);
   recordIdRef.current = recordId;
+
+  // The plan the form was opened for, and the plan on screen now
+  const openedForPlanIdRef = useRef(planId);
+  if (!openedForPlanIdRef.current) openedForPlanIdRef.current = planId;
+  const planIdRef = useRef(planId);
+  planIdRef.current = planId;
 
   // Keep callbacks in refs to avoid effect dependencies
   const onCreateRef = useRef(onCreate);
@@ -102,6 +127,17 @@ export function useAutoSave<T>({
    * Perform the actual save operation
    */
   const performSave = useCallback(async (data: T): Promise<void> => {
+    // Never save to a plan the form wasn't opened for
+    if (isSaveForAnotherPlan(openedForPlanIdRef.current, planIdRef.current)) {
+      pendingDataRef.current = null;
+      logger.info("Autosave dropped: another plan is on screen");
+      setErrorMessage(SAVE_FOR_ANOTHER_PLAN_MESSAGE);
+      setStatus("error");
+      // A plan switch closes the form, so the message on it may never be seen
+      toast.error({ title: "Not saved", message: SAVE_FOR_ANOTHER_PLAN_MESSAGE });
+      return;
+    }
+
     if (isSavingRef.current) {
       // Already saving, queue this data for next save
       pendingDataRef.current = data;
@@ -127,8 +163,14 @@ export function useAutoSave<T>({
         recordIdRef.current = savedId;
       }
 
-      // Notify completion
-      onSaveCompleteRef.current?.(savedId);
+      // Notify completion. The forms upload their files here, encrypted with
+      // the key of the plan on screen, so not once that is another plan: a
+      // save that was in flight during a plan switch ends up here.
+      if (isSaveForAnotherPlan(openedForPlanIdRef.current, planIdRef.current)) {
+        logger.info("Autosave: skipped the after-save step, another plan is on screen");
+      } else {
+        onSaveCompleteRef.current?.(savedId);
+      }
 
       // Clear any pending data that was queued
       const nextData = pendingDataRef.current;
@@ -201,7 +243,10 @@ export function useAutoSave<T>({
 
       // Set debounce timer
       debounceTimerRef.current = setTimeout(() => {
+        // Take the data: left in place, it would be saved a second time as
+        // "queued" data when this save finishes
         const dataToSave = pendingDataRef.current;
+        pendingDataRef.current = null;
         debounceTimerRef.current = null;
 
         if (dataToSave) {
@@ -222,8 +267,9 @@ export function useAutoSave<T>({
       debounceTimerRef.current = null;
     }
 
-    // If there's pending data, save it now
+    // If there's pending data, take it and save it now
     const dataToSave = pendingDataRef.current;
+    pendingDataRef.current = null;
     if (dataToSave) {
       await performSave(dataToSave);
     }

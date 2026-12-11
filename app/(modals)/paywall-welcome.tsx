@@ -15,7 +15,7 @@ import Animated, { FadeIn, FadeInDown, ZoomIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EmphasisText } from "@/components/paywall/shared/EmphasisText";
-import { limitPhrase } from "@/components/paywall/shared/features";
+import { limitPhrase, plansPhrase } from "@/components/paywall/shared/features";
 import { PAYWALL_COLORS } from "@/components/paywall/shared/tokens";
 import { typography } from "@/constants/theme";
 import { useTierSummariesQuery } from "@/hooks/queries/useTierSummariesQuery";
@@ -42,7 +42,8 @@ const BADGE_ENTERING = ZoomIn.springify(600).dampingRatio(0.6).delay(100);
 /** How long the screen waits for the offering's wording before using its own. */
 const COPY_FALLBACK_MS = 1500;
 
-const MANAGE_NOTE = "You can manage your plan anytime from your account.";
+const MANAGE_NOTE =
+  "You can manage your subscription anytime from your account.";
 
 /** Built-in wording; each line can be replaced by the offering's `welcome`. */
 const DEFAULT_WELCOME: Required<WelcomeCopy> = {
@@ -126,6 +127,7 @@ export default function PaywallWelcomeScreen() {
     limitPhrase("legacy_messages", pro.legacy_messages, "legacy messages"),
     limitPhrase("trusted_contacts", pro.trusted_contacts, "trusted contacts"),
     limitPhrase("storage_mb", pro.storage_mb, "secure storage"),
+    plansPhrase(pro.family_profiles),
   ];
 
   // Hold the screen until its wording is known. Mounting the badge and card

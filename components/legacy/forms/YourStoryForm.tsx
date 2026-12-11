@@ -10,6 +10,7 @@ import type { FileAttachment, MetadataSchema, YourStoryMetadata } from "@/api/ty
 import { FilePicker, FormTextArea } from "@/components/forms";
 import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { colors, spacing } from "@/constants/theme";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { setVideoRecordedCallback } from "@/lib/videoRecordingBridge";
 import { Ionicons } from "@expo/vector-icons";
 import { useForm } from "@tanstack/react-form";
@@ -42,13 +43,60 @@ const YOUR_STORY_SCHEMA: MetadataSchema = {
   },
 };
 
-const INSPIRATION_QUESTIONS = [
-  "What shaped you into who you are?",
-  "What are you most proud of?",
-  "What do you hope is remembered about you?",
-  "What was the happiest time of your life?",
-  "What advice would you give to those you leave behind?",
-];
+/** Wording that depends on whose story this is. */
+const formText = {
+  owner: {
+    screenTitle: "Your Story",
+    shareLabel: "How would you like to share?",
+    recordLabel: "Record Your Story",
+    recordHint: "Up to 3 minutes. Share your story in your own words.",
+    storyLabel: "Your Story",
+    storyPlaceholder:
+      "Share who you are, what matters to you, and what you want your loved ones to remember...",
+    photosPlaceholder: "Add photos that tell your story",
+    inspirationQuestions: [
+      "What shaped you into who you are?",
+      "What are you most proud of?",
+      "What do you hope is remembered about you?",
+      "What was the happiest time of your life?",
+      "What advice would you give to those you leave behind?",
+    ],
+  },
+  family: {
+    screenTitle: "Their Story",
+    shareLabel: "How would they like to share?",
+    recordLabel: "Record Their Story",
+    recordHint: "Up to 3 minutes. Their story, in their own words.",
+    storyLabel: "Their Story",
+    storyPlaceholder:
+      "Who they are, what matters to them, and what they want their loved ones to remember...",
+    photosPlaceholder: "Add photos that tell their story",
+    inspirationQuestions: [
+      "What shaped them into who they are?",
+      "What are they most proud of?",
+      "What do they hope is remembered about them?",
+      "What was the happiest time of their life?",
+      "What advice would they give to those they leave behind?",
+    ],
+  },
+  caregiver: {
+    screenTitle: "{name's} Story",
+    shareLabel: "How would {name} like to share?",
+    recordLabel: "Record {name's} Story",
+    recordHint: "Up to 3 minutes. {name's} story, in their own words.",
+    storyLabel: "{name's} Story",
+    storyPlaceholder:
+      "Share who {name} is, what matters to them, and what they want their loved ones to remember...",
+    photosPlaceholder: "Add photos that tell {name's} story",
+    inspirationQuestions: [
+      "What shaped {name} into who they are?",
+      "What is {name} most proud of?",
+      "What does {name} hope is remembered about them?",
+      "What was the happiest time of {name's} life?",
+      "What advice would {name} give to those they leave behind?",
+    ],
+  },
+};
 
 interface FormValues {
   messageType: "video" | "written" | "both";
@@ -74,6 +122,7 @@ export function YourStoryForm({
     taskId: string;
   }>();
   const insets = useSafeAreaInsets();
+  const t = usePerspectiveText(formText);
 
   // Inspiration section animation
   const inspirationProgress = useSharedValue(0);
@@ -162,9 +211,9 @@ export function YourStoryForm({
 
   useEffect(() => {
     navigation.setOptions({
-      title: "Your Story",
+      title: t.screenTitle,
     });
-  }, [navigation]);
+  }, [navigation, t.screenTitle]);
 
   // Primary recorded video: any video that isn't explicitly an attachment.
   // Covers role "primary-video" (new) and no role (legacy data).
@@ -227,7 +276,7 @@ export function YourStoryForm({
       )}
 
       <View style={legacyFormStyles.fieldContainer}>
-        <Text style={legacyFormStyles.label}>How would you like to share?</Text>
+        <Text style={legacyFormStyles.label}>{t.shareLabel}</Text>
         <form.Field name="messageType">
           {(field) => (
             <View style={legacyFormStyles.typeGrid}>
@@ -324,7 +373,9 @@ export function YourStoryForm({
                   />
                 ) : (
                   <>
-                    <Text style={legacyFormStyles.label}>Record Your Story</Text>
+                    <Text style={legacyFormStyles.label}>
+                      {t.recordLabel}
+                    </Text>
                     <Pressable
                       style={({ pressed }) => [
                         legacyFormStyles.recordVideoButton,
@@ -338,7 +389,7 @@ export function YourStoryForm({
                       </Text>
                     </Pressable>
                     <Text style={legacyFormStyles.recordVideoHint}>
-                      Up to 3 minutes. Share your story in your own words.
+                      {t.recordHint}
                     </Text>
                   </>
                 )}
@@ -350,8 +401,8 @@ export function YourStoryForm({
                   <View style={legacyFormStyles.fieldContainer}>
                     <FormTextArea
                       field={field}
-                      label="Your Story"
-                      placeholder="Share who you are, what matters to you, and what you want your loved ones to remember..."
+                      label={t.storyLabel}
+                      placeholder={t.storyPlaceholder}
                       maxLength={10000}
                       disabled={readOnly}
                     />
@@ -386,7 +437,7 @@ export function YourStoryForm({
             onLayout={onInspirationContentLayout}
             style={legacyFormStyles.inspirationContent}
           >
-            {INSPIRATION_QUESTIONS.map((question) => (
+            {t.inspirationQuestions.map((question) => (
               <View key={question} style={legacyFormStyles.inspirationItem}>
                 <Text style={legacyFormStyles.inspirationBullet}>
                   {"\u2022"}
@@ -413,7 +464,7 @@ export function YourStoryForm({
           }}
           mode="all"
           maxFiles={20}
-          placeholder="Add photos that tell your story"
+          placeholder={t.photosPlaceholder}
           showStorageIndicator
           onUpgradeRequired={onStorageUpgradeRequired}
           accentColor={colors.featureLegacy}

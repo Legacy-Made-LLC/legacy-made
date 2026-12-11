@@ -1,5 +1,10 @@
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
+import { getScatteredCopy } from "@/components/onboarding/onboardingCopy";
 import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
+import {
+  useOnboardingAudience,
+  useOnboardingProgress,
+} from "@/components/onboarding/useOnboardingPath";
 import { colors, spacing, typography } from "@/constants/theme";
 import { useRouter } from "expo-router";
 import React, { useEffect, useMemo, useRef } from "react";
@@ -8,6 +13,7 @@ import {
   Dimensions,
   Easing,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -211,6 +217,8 @@ const ANIM_ORDER = shuffledOrder(PILL_LABELS.length);
 export default function ScatteredScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const progress = useOnboardingProgress("scattered");
+  const copy = getScatteredCopy(useOnboardingAudience());
   const screenWidth = Dimensions.get("window").width;
   const screenHeight = Dimensions.get("window").height;
 
@@ -256,7 +264,7 @@ export default function ScatteredScreen() {
 
   return (
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
-      <OnboardingHeader showBackButton currentStep={0} />
+      <OnboardingHeader showBackButton progress={progress} />
 
       {/* Full-width scattered pills */}
       <View style={[localStyles.pillsContainer, { height: containerHeight }]}>
@@ -292,21 +300,24 @@ export default function ScatteredScreen() {
         ))}
       </View>
 
-      {/* Text + button */}
-      <View style={localStyles.bottomSection}>
+      {/* Text + button. Scrolls if the text outgrows a small phone. */}
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={localStyles.bottomSection}
+        alwaysBounceVertical={false}
+        showsVerticalScrollIndicator={false}
+      >
         <Animated.View style={{ opacity: contentOpacity }}>
-          <Text style={styles.headingSerif}>
-            Our information is scattered everywhere.
-          </Text>
-          <Text style={styles.bodyTextSecondary}>
-            All in different places. When something happens, our loved ones are
-            left searching.
-          </Text>
+          <Text style={styles.headingSerif}>{copy.heading}</Text>
+          <Text style={styles.bodyTextSecondary}>{copy.body}</Text>
         </Animated.View>
 
         <Animated.View
           style={[styles.bottomButtonContainer, { opacity: contentOpacity }]}
         >
+          <Text style={[styles.encouragementText, localStyles.encouragement]}>
+            {copy.encouragement}
+          </Text>
           <Pressable
             style={({ pressed }) => [
               styles.primaryButton,
@@ -314,10 +325,10 @@ export default function ScatteredScreen() {
             ]}
             onPress={handleContinue}
           >
-            <Text style={styles.primaryButtonText}>Let&apos;s fix this</Text>
+            <Text style={styles.primaryButtonText}>{copy.button}</Text>
           </Pressable>
         </Animated.View>
-      </View>
+      </ScrollView>
     </View>
   );
 }
@@ -346,5 +357,8 @@ const localStyles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.lg,
     paddingBottom: spacing.xl,
+  },
+  encouragement: {
+    marginBottom: spacing.md,
   },
 });

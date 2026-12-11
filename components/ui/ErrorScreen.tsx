@@ -25,8 +25,11 @@ import {
 interface ErrorScreenProps {
   /** Whether the device is offline */
   isOffline?: boolean;
-  /** Callback to retry the failed operation */
-  onRetry: () => void | Promise<void>;
+  /**
+   * Callback to retry the failed operation. A returned promise is awaited
+   * to end the button's spinner; what it resolves to is ignored.
+   */
+  onRetry: () => unknown;
   /** Optional error detail shown in dev builds */
   errorDetail?: string;
 }

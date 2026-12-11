@@ -38,6 +38,7 @@ import {
   useWishesSectionByTaskKey,
   useWishesTask,
 } from "@/constants/wishes";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
 import { useCreateWish, useUpdateWish, useWishesQuery } from "@/hooks/queries";
@@ -64,8 +65,20 @@ import { useFormUndo } from "@/hooks/useFormUndo";
 import { UndoButton } from "@/components/ui/UndoButton";
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
 
+/** Free-tier wishes notice, worded for whose plan is open. */
+const wishesLimitDescription = {
+  owner:
+    "You've started all of them. Upgrade to fill in the rest of your wishes and guidance. Everything you've written stays just as it is.",
+  // Not shown: someone viewing a shared plan can't start a wish here.
+  family:
+    "All of them are started. Upgrade to fill in the rest of the wishes and guidance. Everything written so far stays just as it is.",
+  caregiver:
+    "You've started all of them. Upgrade to fill in the rest of {name's} wishes and guidance. Everything you've written stays just as it is.",
+};
+
 export default function WishesTaskScreen() {
   useTrackSectionActivity();
+  const limitDescription = usePerspectiveText(wishesLimitDescription);
   const { sectionId, taskId } = useLocalSearchParams<{
     sectionId: string;
     taskId: string;
@@ -183,6 +196,7 @@ export default function WishesTaskScreen() {
   const autoSave = useAutoSave<WishSaveData>({
     debounceMs: 600,
     savedDurationMs: 1500,
+    planId,
     initialId: existingWish?.id,
     onCreate: async (data) => {
       const createdWish = await createMutation.mutateAsync(data);
@@ -693,7 +707,7 @@ export default function WishesTaskScreen() {
     return (
       <QuotaReachedNotice
         title={`Your free plan includes ${limit} ${limit === 1 ? "wish" : "wishes"}`}
-        description="You've started all of them. Upgrade to fill in the rest of your wishes and guidance. Everything you've written stays just as it is."
+        description={limitDescription}
         placement="wishes_limit_reached"
         accentColor={colors.featureWishes}
       />

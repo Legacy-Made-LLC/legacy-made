@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { TextArea } from "@/components/ui/TextArea";
 import { colors, spacing } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { advanceDirectiveDocTypes } from "@/constants/wishes";
 import { Ionicons } from "@expo/vector-icons";
 import { useForm } from "@tanstack/react-form";
@@ -31,23 +31,42 @@ import { wishesFormStyles } from "./formStyles";
 const formText = {
   owner: {
     hasDirectiveLabel: "Do you have advance directive documents?",
-    uploadHelp: "Upload copies of your living will, healthcare power of attorney, or other directive documents.",
+    uploadHelp:
+      "Upload copies of your living will, healthcare power of attorney, or other directive documents.",
     proxyHeader: "Who should make healthcare decisions for you?",
     notesPlaceholder: "Anything else about your directive documents...",
+    hasDocumentsOption: "Yes, I have documents",
   },
   family: {
     hasDirectiveLabel: "Do they have advance directive documents?",
-    uploadHelp: "Copies of their living will, healthcare power of attorney, or other directive documents.",
+    uploadHelp:
+      "Copies of their living will, healthcare power of attorney, or other directive documents.",
     proxyHeader: "Who should make healthcare decisions for them?",
     notesPlaceholder: "Anything else about their directive documents...",
+    hasDocumentsOption: "Yes, they have documents",
+  },
+  caregiver: {
+    hasDirectiveLabel: "Does {name} have advance directive documents?",
+    uploadHelp:
+      "Upload copies of {name's} living will, healthcare power of attorney, or other directive documents.",
+    proxyHeader: "Who would {name} want making healthcare decisions?",
+    notesPlaceholder: "Anything else about {name's} directive documents...",
+    hasDocumentsOption: "Yes, {name} has documents",
   },
 };
 
-const hasDirectiveOptions = [
-  { value: "yes", label: "Yes, I have documents" },
-  { value: "in-progress", label: "Working on it" },
-  { value: "no", label: "Not yet" },
-];
+/**
+ * Choices for "has directive documents".
+ *
+ * @param hasDocumentsLabel wording of the "yes" choice for the current perspective
+ */
+function hasDirectiveOptionsFor(hasDocumentsLabel: string) {
+  return [
+    { value: "yes", label: hasDocumentsLabel },
+    { value: "in-progress", label: "Working on it" },
+    { value: "no", label: "Not yet" },
+  ];
+}
 
 interface AdvanceDirectiveFormValues {
   hasDirective: string;
@@ -74,12 +93,14 @@ export function AdvanceDirectiveForm({
 }: WishFormProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { perspective } = usePerspective();
-  const t = formText[perspective];
+  const t = usePerspectiveText(formText);
+  const hasDirectiveOptions = useMemo(
+    () => hasDirectiveOptionsFor(t.hasDocumentsOption),
+    [t.hasDocumentsOption],
+  );
 
   const initialMetadata = initialData?.metadata as
-    | AdvanceDirectiveMetadata
-    | undefined;
+    AdvanceDirectiveMetadata | undefined;
 
   const defaultValues = useMemo<AdvanceDirectiveFormValues>(
     () => ({
@@ -208,7 +229,9 @@ export function AdvanceDirectiveForm({
                             field.state.value.includes(docType) &&
                               wishesFormStyles.checkboxItemSelected,
                           ]}
-                          onPress={readOnly ? undefined : () => toggleDocType(docType)}
+                          onPress={
+                            readOnly ? undefined : () => toggleDocType(docType)
+                          }
                         >
                           <View
                             style={[
@@ -272,9 +295,7 @@ export function AdvanceDirectiveForm({
         }
       </form.Subscribe>
 
-      <Text style={wishesFormStyles.sectionHeader}>
-        {t.proxyHeader}
-      </Text>
+      <Text style={wishesFormStyles.sectionHeader}>{t.proxyHeader}</Text>
 
       <form.Field name="proxyName">
         {(field) => (

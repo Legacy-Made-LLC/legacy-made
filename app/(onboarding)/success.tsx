@@ -1,21 +1,37 @@
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
+import { getSuccessCopy } from "@/components/onboarding/onboardingCopy";
 import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
-import { colors, spacing, typography } from "@/constants/theme";
+import { TrustLine } from "@/components/onboarding/TrustLine";
+import {
+  useOnboardingAudience,
+  useOnboardingProgress,
+} from "@/components/onboarding/useOnboardingPath";
+import { spacing } from "@/constants/theme";
+import { useOnboardingContext } from "@/data/OnboardingContext";
 import { useRouter } from "expo-router";
 import React, { useEffect, useRef } from "react";
 import {
   Animated,
   Easing,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+/**
+ * Screen 8, the payoff after naming the first contact: what was just done,
+ * in the user's own terms, and a reminder that nothing is shared yet.
+ */
 export default function SuccessScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const progress = useOnboardingProgress("success");
+  const audience = useOnboardingAudience();
+  const { contactFirstName } = useOnboardingContext();
+  const copy = getSuccessCopy(audience, contactFirstName);
 
   const checkmarkScale = useRef(new Animated.Value(0)).current;
   const contentOpacity = useRef(new Animated.Value(0)).current;
@@ -43,10 +59,15 @@ export default function SuccessScreen() {
 
   return (
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
-      <OnboardingHeader showBackButton currentStep={5} />
+      <OnboardingHeader showBackButton progress={progress} />
 
-      <View style={styles.screenContainer}>
-        <View style={styles.centerContent}>
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={styles.screenScrollContent}
+        alwaysBounceVertical={false}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.centerContentGrow}>
           <Animated.View
             style={[
               styles.successCheckmark,
@@ -57,20 +78,9 @@ export default function SuccessScreen() {
           </Animated.View>
 
           <Animated.View style={{ opacity: contentOpacity }}>
-            <Text style={styles.headingSerif}>
-              You&apos;ve taken the first step.
-            </Text>
-
-            {/* Quote block */}
-            <View style={localStyles.quoteBlock}>
-              <View style={localStyles.quoteBorder} />
-              <View style={localStyles.quoteContent}>
-                <Text style={localStyles.quoteText}>
-                  The secret of getting ahead is getting started.
-                </Text>
-                <Text style={localStyles.quoteAttribution}>- Mark Twain</Text>
-              </View>
-            </View>
+            <Text style={styles.headingSerif}>{copy.heading}</Text>
+            <Text style={styles.bodyTextSecondary}>{copy.encouragement}</Text>
+            <TrustLine text={copy.trustLine} style={localStyles.trustLine} />
           </Animated.View>
         </View>
 
@@ -84,40 +94,16 @@ export default function SuccessScreen() {
             ]}
             onPress={handleContinue}
           >
-            <Text style={styles.primaryButtonText}>Continue</Text>
+            <Text style={styles.primaryButtonText}>{copy.button}</Text>
           </Pressable>
         </Animated.View>
-      </View>
+      </ScrollView>
     </View>
   );
 }
 
 const localStyles = StyleSheet.create({
-  quoteBlock: {
-    flexDirection: "row",
+  trustLine: {
     marginTop: spacing.lg,
-    paddingHorizontal: spacing.lg,
-  },
-  quoteBorder: {
-    width: 3,
-    backgroundColor: colors.primary,
-    borderRadius: 2,
-    marginRight: spacing.md,
-  },
-  quoteContent: {
-    flex: 1,
-  },
-  quoteText: {
-    fontFamily: typography.fontFamily.serif,
-    fontStyle: "italic",
-    fontSize: typography.sizes.titleLarge,
-    color: colors.textPrimary,
-    lineHeight: typography.sizes.titleLarge * typography.lineHeights.relaxed,
-  },
-  quoteAttribution: {
-    fontFamily: typography.fontFamily.regular,
-    fontSize: typography.sizes.body,
-    color: colors.textSecondary,
-    marginTop: spacing.sm,
   },
 });

@@ -1,5 +1,10 @@
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
+import { PLANS_PILLAR_COPY } from "@/components/onboarding/onboardingCopy";
 import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
+import {
+  useOnboardingAudience,
+  useOnboardingProgress,
+} from "@/components/onboarding/useOnboardingPath";
 import { colors, spacing, typography } from "@/constants/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -18,6 +23,8 @@ const PILLARS = [
   {
     title: "Wishes",
     description: "Record your wishes and values",
+    // On the path for someone else's plan, the wishes aren't the user's.
+    descriptionForOther: "Record their wishes and values",
     icon: "heart-outline" as const,
     color: colors.featureWishes,
     tint: colors.featureWishesTint,
@@ -30,8 +37,7 @@ const PILLARS = [
     tint: colors.featureLegacyTint,
   },
   {
-    title: "Family",
-    description: "Share access with loved ones",
+    ...PLANS_PILLAR_COPY,
     icon: "people-outline" as const,
     color: colors.featureFamily,
     tint: colors.featureFamilyTint,
@@ -41,6 +47,8 @@ const PILLARS = [
 export default function PillarsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const progress = useOnboardingProgress("pillars");
+  const isForSomeoneElse = useOnboardingAudience().planningFor === "other";
 
   const handleContinue = () => {
     router.push("/(onboarding)/security");
@@ -48,7 +56,7 @@ export default function PillarsScreen() {
 
   return (
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
-      <OnboardingHeader showBackButton currentStep={1} />
+      <OnboardingHeader showBackButton progress={progress} />
 
       <View style={styles.screenContainer}>
         <View style={styles.centerContent}>
@@ -71,7 +79,9 @@ export default function PillarsScreen() {
                 />
                 <Text style={localStyles.cardTitle}>{pillar.title}</Text>
                 <Text style={localStyles.cardDescription}>
-                  {pillar.description}
+                  {isForSomeoneElse && "descriptionForOther" in pillar
+                    ? pillar.descriptionForOther
+                    : pillar.description}
                 </Text>
               </View>
             ))}

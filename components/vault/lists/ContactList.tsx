@@ -13,7 +13,11 @@ import { ExpandableGuidanceCard } from "@/components/ui/ExpandableGuidanceCard";
 import { SkeletonList } from "@/components/ui/SkeletonCard";
 import { SortControl } from "@/components/ui/SortControl";
 import { colors, spacing } from "@/constants/theme";
-import { getSectionByTaskKey, getTaskByKey } from "@/constants/vault";
+import {
+  useVaultSectionByTaskKey,
+  useVaultTaskByKey,
+} from "@/constants/vault";
+import { useTranslations } from "@/contexts/LocaleContext";
 import { useSortedEntries } from "@/hooks/useSortedEntries";
 import { Ionicons } from "@expo/vector-icons";
 import { default as React, useCallback } from "react";
@@ -42,8 +46,15 @@ export function ContactList({
   onEmptySecondaryAction,
 }: EntryListProps) {
   const insets = useSafeAreaInsets();
-  const task = getTaskByKey(taskKey);
-  const section = getSectionByTaskKey(taskKey);
+  const task = useVaultTaskByKey(taskKey);
+  const section = useVaultSectionByTaskKey(taskKey);
+  const emptyStates = useTranslations().common.emptyStates;
+  const emptyState =
+    taskKey === "people"
+      ? emptyStates.people
+      : taskKey === "contacts.backup"
+        ? emptyStates.contactsBackup
+        : emptyStates.contacts;
 
   const getDisplayTitle = useCallback((entry: Entry) => {
     const metadata = entry.metadata as ContactMetadata;
@@ -98,18 +109,8 @@ export function ContactList({
       >
         {renderGuidanceCard()}
         <EmptyState
-          title={
-            taskKey === "people"
-              ? "No people added yet"
-              : "No contacts added yet"
-          }
-          description={
-            taskKey === "people"
-              ? "Who else plays an important role in your life?"
-              : taskKey === "contacts.backup"
-                ? "Additional people your loved ones should reach out to."
-                : "Add the first person your loved ones should reach out to."
-          }
+          title={emptyState.title}
+          description={emptyState.description}
           buttonTitle={
             readOnly
               ? undefined

@@ -1,4 +1,5 @@
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
+import { useOnboardingProgress } from "@/components/onboarding/useOnboardingPath";
 import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
 import { colors } from "@/constants/theme";
 import { useOnboardingContext } from "@/data/OnboardingContext";
@@ -26,15 +27,14 @@ export default function VerifyOtpScreen() {
     userEmail,
     otpCode,
     setOtpCode,
-    contactFirstName,
-    contactLastName,
-    contactPhone,
-    contactRelationship,
-    contactEmail,
-    setPendingContact,
     setHasCompletedInitialOnboarding,
     resetOnboardingState,
   } = useOnboardingContext();
+
+  // The dots keep their first value: the path choice is cleared just before
+  // leaving this screen, and they shouldn't jump while it is still showing.
+  const currentProgress = useOnboardingProgress("verify-otp");
+  const [progress] = useState(currentProgress);
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
@@ -46,10 +46,11 @@ export default function VerifyOtpScreen() {
     setError("");
 
     try {
-      const { error: verifyError } =
-        await signUp.verifications.verifyEmailCode({
+      const { error: verifyError } = await signUp.verifications.verifyEmailCode(
+        {
           code: otpCode,
-        });
+        },
+      );
 
       if (verifyError) {
         setError(verifyError.message || "Invalid code. Please try again.");
@@ -57,16 +58,8 @@ export default function VerifyOtpScreen() {
       }
 
       if (signUp.status === "complete") {
-        // Save the pending contact for later (only if user entered contact info)
-        if (contactFirstName.trim() && contactLastName.trim()) {
-          setPendingContact({
-            firstName: contactFirstName.trim(),
-            lastName: contactLastName.trim(),
-            relationship: contactRelationship.trim(),
-            phone: contactPhone.trim() || undefined,
-            email: contactEmail.trim() || undefined,
-          });
-        }
+        // The plan to create and the contact to put on it were handed over
+        // by the account creation screen (pendingPlanIntent, pendingContact).
 
         // Mark onboarding as complete
         setHasCompletedInitialOnboarding(true);
@@ -107,7 +100,7 @@ export default function VerifyOtpScreen() {
 
   return (
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
-      <OnboardingHeader showBackButton currentStep={6} />
+      <OnboardingHeader showBackButton progress={progress} />
 
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : "height"}

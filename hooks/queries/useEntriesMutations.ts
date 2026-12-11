@@ -18,6 +18,7 @@ import type {
   UpdateEntryRequest,
 } from "@/api/types";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
+import { dekForSave } from "@/lib/crypto/saveKey";
 import {
   encryptForCreate,
   encryptForUpdate,
@@ -29,7 +30,7 @@ import {
   isQuotaExceededFor,
   parseEntitlementError,
 } from "@/lib/entitlementHelpers";
-import { queryKeys } from "@/lib/queryKeys";
+import { mutationKeys, queryKeys } from "@/lib/queryKeys";
 
 /**
  * Custom error for quota exceeded (client-side check)
@@ -118,6 +119,7 @@ export function useCreateEntry<T = Record<string, unknown>>(
   const crypto = useOptionalCrypto();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "entries.create"),
     mutationFn: async (data: CreateEntryData<T>) => {
       if (isReadOnly) {
         throw new Error("This plan is read-only");
@@ -143,11 +145,13 @@ export function useCreateEntry<T = Record<string, unknown>>(
         completionStatus: data.completionStatus,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         const encrypted = await encryptForCreate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
-          crypto.activeDEK,
+          saveDEK,
         );
         return entries
           .create({
@@ -263,6 +267,7 @@ export function useUpdateEntry<T = Record<string, unknown>>(
   const crypto = useOptionalCrypto();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "entries.update"),
     mutationFn: async ({
       entryId,
       data,
@@ -285,8 +290,10 @@ export function useUpdateEntry<T = Record<string, unknown>>(
         completionStatus: data.completionStatus,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         // Get current entry to merge metadata for encryption
         const currentEntries = queryClient.getQueryData<Entry<T>[]>(
           queryKeys.entries.byTaskKey(planId, taskKey!),
@@ -302,7 +309,7 @@ export function useUpdateEntry<T = Record<string, unknown>>(
         const encrypted = await encryptForUpdate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
           currentMetadata,
-          crypto.activeDEK,
+          saveDEK,
         );
         return entries.update(planId, entryId, {
           ...baseRequest,
@@ -384,6 +391,7 @@ export function useDeleteEntry<T = Record<string, unknown>>(
   const { entries, progress } = useApi();
 
   return useMutation({
+    mutationKey: mutationKeys.planContent(planId, "entries.delete"),
     mutationFn: (entryId: string) => {
       if (isReadOnly) {
         throw new Error("This plan is read-only");

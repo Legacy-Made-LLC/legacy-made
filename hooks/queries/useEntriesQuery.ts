@@ -18,11 +18,13 @@ import { queryKeys } from "@/lib/queryKeys";
 /**
  * Hook to fetch entries by taskKey
  */
-export function useEntriesQuery<T = Record<string, unknown>>(taskKey: string | undefined) {
+export function useEntriesQuery<T = Record<string, unknown>>(
+  taskKey: string | undefined,
+) {
   const { planId } = usePlan();
   const { entries } = useApi();
   const crypto = useOptionalCrypto();
-  const cryptoReady = !crypto || (crypto.isReady && !crypto.isActiveDEKLoading);
+  const cryptoReady = !crypto || crypto.isActivePlanReady;
 
   return useQuery({
     queryKey: queryKeys.entries.byTaskKey(planId!, taskKey!),
@@ -58,7 +60,7 @@ export function useEntryQuery<T = Record<string, unknown>>(
   const { planId } = usePlan();
   const { entries } = useApi();
   const crypto = useOptionalCrypto();
-  const cryptoReady = !crypto || (crypto.isReady && !crypto.isActiveDEKLoading);
+  const cryptoReady = !crypto || crypto.isActivePlanReady;
 
   return useQuery({
     queryKey: queryKeys.entries.single(planId!, entryId!),
@@ -90,8 +92,7 @@ export function useEntryQuery<T = Record<string, unknown>>(
         queryKeys.entries.all(planId),
       );
       return allData?.find((entry) => entry.id === entryId) as
-        | Entry<T>
-        | undefined;
+        Entry<T> | undefined;
     },
     // Provide timestamp so query knows how stale the initial data is
     initialDataUpdatedAt: () => {
@@ -190,4 +191,3 @@ export function usePrefetchEntriesByTaskKeys(taskKeys: string[]) {
     });
   }, [planId, taskKeys, queryClient, entries, crypto]);
 }
-

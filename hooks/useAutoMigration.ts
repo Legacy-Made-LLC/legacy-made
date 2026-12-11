@@ -49,14 +49,18 @@ export interface UseAutoMigrationReturn {
  */
 export function useAutoMigration(): UseAutoMigrationReturn {
   const { isReady, dekCryptoKey } = useCrypto();
-  const { planId } = usePlan();
+  const { activeOwnedPlanId: planId, oldestOwnedPlanId } = usePlan();
   const { userStorage } = useKeyValue();
   const { startMigration, progress } = useMigration();
   const attemptedRef = useRef(false);
 
   const [dismissed, setDismissed] = useState(false);
 
-  const readyToMigrate = isReady && dekCryptoKey && planId;
+  // Only the oldest plan can hold items from before encryption (every later
+  // plan was encrypted from its first save), and the "done" flag is kept per
+  // user. So wait for the oldest plan to be the one in use.
+  const readyToMigrate =
+    isReady && dekCryptoKey && planId && planId === oldestOwnedPlanId;
   const migrationAlreadyComplete = !!userStorage.getBoolean(
     MIGRATION_COMPLETE_KEY,
   );

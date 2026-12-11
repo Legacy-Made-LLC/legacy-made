@@ -34,6 +34,7 @@ import {
 } from "@/components/vault/registry";
 import { colors, spacing, typography } from "@/constants/theme";
 import { useVaultTask } from "@/constants/vault";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { usePlan } from "@/data/PlanProvider";
 import {
@@ -76,8 +77,20 @@ function isFormNonEmpty(data: EntrySaveData): boolean {
   return false;
 }
 
+/** Entry-limit message, worded for whose plan is open. */
+const entryLimitMessage = {
+  owner:
+    "You've made great progress organizing your legacy. Upgrade your plan to add more entries and unlock additional features.",
+  // Not shown: someone viewing a shared plan gets the "contact the owner" text.
+  family:
+    "This plan has reached its entry limit. Upgrade to add more entries.",
+  caregiver:
+    "You've made great progress organizing {name's} information. Upgrade to add more entries and unlock additional features.",
+};
+
 export default function EntryScreen() {
   useTrackSectionActivity();
+  const limitMessage = usePerspectiveText(entryLimitMessage);
 
   const { sectionId, taskId, entryId, isNew: isNewParam } =
     useLocalSearchParams<{
@@ -254,6 +267,7 @@ export default function EntryScreen() {
   const autoSave = useAutoSave<EntrySaveData & { completionStatus?: EntryCompletionStatus }>({
     debounceMs: 600,
     savedDurationMs: 1500,
+    planId,
     initialId: isNew ? undefined : entryId,
     onCreate: async (data) => {
       isSavingRef.current = true;
@@ -828,7 +842,7 @@ export default function EntryScreen() {
         message={
           isViewingSharedPlan
             ? `This plan has reached its entry limit. Contact ${sharedPlanInfo?.ownerFirstName ?? "the plan owner"} for more information.`
-            : "You've made great progress organizing your legacy. Upgrade your plan to add more entries and unlock additional features."
+            : limitMessage
         }
         hideUpgradeAction={isViewingSharedPlan}
         placement="info_limit_reached"

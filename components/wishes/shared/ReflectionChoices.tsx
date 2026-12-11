@@ -4,12 +4,13 @@
  * Cards with tap-to-select behavior for expressing values/preferences.
  * Selected cards show "This matters to me" with checkmark.
  * Unselected cards show "Tap if this resonates" with dashed circle.
+ * Both lines follow the perspective (see cardText).
  *
  * Unique to the Wishes pillar for reflective value selection.
  */
 
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback } from "react";
 import {
@@ -27,6 +28,37 @@ import Animated, {
 } from "react-native-reanimated";
 
 // ============================================================================
+// Wording
+// ============================================================================
+
+/**
+ * Default wording per perspective:
+ * - `selected` / `unselected`: indicator text under each card. A form whose
+ *   cards are not "things that matter" passes its own (see selectedText).
+ * - `customLabel` / `customPlaceholder`: the optional free-text field.
+ */
+const cardText = {
+  owner: {
+    selected: "This matters to me",
+    unselected: "Tap if this resonates",
+    customLabel: "Something else on your mind?",
+    customPlaceholder: "Add your own...",
+  },
+  family: {
+    selected: "This matters to them",
+    unselected: "Tap if this resonates",
+    customLabel: "Something else?",
+    customPlaceholder: "Add another...",
+  },
+  caregiver: {
+    selected: "This matters to {name}",
+    unselected: "Tap if this matters to {name}",
+    customLabel: "Something else on {name's} mind?",
+    customPlaceholder: "Add another...",
+  },
+};
+
+// ============================================================================
 // Types
 // ============================================================================
 
@@ -35,6 +67,26 @@ export interface ReflectionChoice {
   label: string;
   description?: string;
   icon?: string;
+}
+
+/** Replacement label and/or description for some cards, keyed by card id. */
+export type CardTextOverrides = Record<
+  string,
+  { label?: string; description?: string }
+>;
+
+/**
+ * Apply per-perspective wording to a list of cards.
+ *
+ * @param choices the cards as defined for the plan's own subject
+ * @param overrides replacement text by card id; cards not listed are unchanged
+ * @returns a new list in the same order
+ */
+export function withCardText<T extends ReflectionChoice>(
+  choices: readonly T[],
+  overrides: CardTextOverrides,
+): T[] {
+  return choices.map((choice) => ({ ...choice, ...overrides[choice.id] }));
 }
 
 interface ReflectionChoicesProps {
@@ -52,10 +104,14 @@ interface ReflectionChoicesProps {
   customValue?: string;
   /** Callback when custom input changes */
   onCustomChange?: (value: string) => void;
-  /** Placeholder for custom input */
+  /** Placeholder for custom input (defaults to the perspective's wording) */
   customPlaceholder?: string;
-  /** Custom label for custom input section */
+  /** Label for custom input section (defaults to the perspective's wording) */
   customLabel?: string;
+  /** Indicator under a selected card (defaults to "This matters to …") */
+  selectedText?: string;
+  /** Indicator under an unselected card (defaults to "Tap if this …") */
+  unselectedText?: string;
   /** When true, choices are non-interactive (view-only) */
   disabled?: boolean;
   /** Container style override */
@@ -74,11 +130,15 @@ export function ReflectionChoices({
   allowCustom = false,
   customValue = "",
   onCustomChange,
-  customPlaceholder = "Add your own...",
-  customLabel = "Something else on your mind?",
+  customPlaceholder,
+  customLabel,
+  selectedText,
+  unselectedText,
   disabled,
   style,
 }: ReflectionChoicesProps) {
+  const t = usePerspectiveText(cardText);
+
   return (
     <View style={[styles.container, style]}>
       <View style={[styles.grid, columns === 2 && styles.twoColumns]}>
@@ -89,17 +149,19 @@ export function ReflectionChoices({
             isSelected={selected.includes(choice.id)}
             onPress={disabled ? undefined : () => onToggle(choice.id)}
             disabled={disabled}
+            selectedText={selectedText ?? t.selected}
+            unselectedText={unselectedText ?? t.unselected}
           />
         ))}
       </View>
 
       {allowCustom && !disabled && (
         <View style={styles.customInput}>
-          <Text style={styles.customLabel}>{customLabel}</Text>
+          <Text style={styles.customLabel}>{customLabel ?? t.customLabel}</Text>
           <TextInput
             value={customValue}
             onChangeText={onCustomChange}
-            placeholder={customPlaceholder}
+            placeholder={customPlaceholder ?? t.customPlaceholder}
             placeholderTextColor={colors.textTertiary}
             style={styles.input}
             multiline
@@ -120,10 +182,20 @@ interface ReflectionCardProps {
   isSelected: boolean;
   onPress?: () => void;
   disabled?: boolean;
+  /** Indicator shown while the card is selected */
+  selectedText: string;
+  /** Indicator shown while the card is not selected */
+  unselectedText: string;
 }
 
-function ReflectionCard({ choice, isSelected, onPress, disabled }: ReflectionCardProps) {
-  const { isFamily } = usePerspective();
+function ReflectionCard({
+  choice,
+  isSelected,
+  onPress,
+  disabled,
+  selectedText,
+  unselectedText,
+}: ReflectionCardProps) {
   const scale = useSharedValue(1);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -181,14 +253,12 @@ function ReflectionCard({ choice, isSelected, onPress, disabled }: ReflectionCar
               <View style={styles.checkCircle}>
                 <Ionicons name="checkmark" size={12} color="#fff" />
               </View>
-              <Text style={styles.selectedText}>
-                {isFamily ? "This matters to them" : "This matters to me"}
-              </Text>
+              <Text style={styles.selectedText}>{selectedText}</Text>
             </>
           ) : !disabled ? (
             <>
               <View style={styles.dashedCircle} />
-              <Text style={styles.unselectedText}>Tap if this resonates</Text>
+              <Text style={styles.unselectedText}>{unselectedText}</Text>
             </>
           ) : null}
         </View>

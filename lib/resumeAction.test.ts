@@ -70,6 +70,8 @@ describe("resumeAction", () => {
 
   it("treats only the top-level tabs as safe", () => {
     expect(RELOAD_SAFE_PATHS.has("/home")).toBe(true);
+    expect(RELOAD_SAFE_PATHS.has("/plans")).toBe(true);
+    expect(RELOAD_SAFE_PATHS.has("/plans/new")).toBe(false);
     expect(RELOAD_SAFE_PATHS.has("/family/contacts/new")).toBe(false);
     expect(RELOAD_SAFE_PATHS.has("/paywall")).toBe(false);
   });

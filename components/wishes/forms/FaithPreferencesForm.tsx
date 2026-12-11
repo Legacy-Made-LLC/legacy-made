@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { TextArea } from "@/components/ui/TextArea";
 import { colors, spacing } from "@/constants/theme";
-import { usePerspective } from "@/contexts/LocaleContext";
+import { usePerspectiveText } from "@/contexts/LocaleContext";
 import { faithTraditions } from "@/constants/wishes";
 import { Ionicons } from "@expo/vector-icons";
 import { useForm } from "@tanstack/react-form";
@@ -39,6 +39,12 @@ const formText = {
       "Prayers, ceremonies, traditions that are important to them...",
     notesPlaceholder: "Anything else about their spiritual preferences...",
   },
+  caregiver: {
+    traditionLabel: "What is {name's} faith or spiritual tradition?",
+    ritualsPlaceholder:
+      "Prayers, ceremonies, traditions that are important to {name}...",
+    notesPlaceholder: "Anything else about {name's} spiritual preferences...",
+  },
 };
 
 interface FaithPreferencesFormValues {
@@ -60,12 +66,10 @@ export function FaithPreferencesForm({
 }: WishFormProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { perspective } = usePerspective();
-  const t = formText[perspective];
+  const t = usePerspectiveText(formText);
 
   const initialMetadata = initialData?.metadata as
-    | FaithPreferencesMetadata
-    | undefined;
+    FaithPreferencesMetadata | undefined;
 
   const defaultValues = useMemo<FaithPreferencesFormValues>(
     () => ({

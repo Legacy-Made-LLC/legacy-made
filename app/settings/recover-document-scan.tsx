@@ -5,11 +5,13 @@
  * On successful scan, immediately begins recovery.
  */
 
+import { Button } from "@/components/ui/Button";
 import { colors, spacing, typography } from "@/constants/theme";
 import { useDocumentRecovery } from "@/hooks/useDocumentRecovery";
+import { useShowTab } from "@/hooks/usePlanSwitching";
 import { Ionicons } from "@expo/vector-icons";
 import { CameraView } from "expo-camera";
-import { Stack, useRouter } from "expo-router";
+import { Stack } from "expo-router";
 import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
@@ -23,8 +25,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function RecoverDocumentScanScreen() {
   const insets = useSafeAreaInsets();
-  const router = useRouter();
-  const { recoverFromMnemonic, isRecovering, error, setError, isComplete } =
+  // Leaves one copy of the app whether or not it is under this screen
+  // (the recovery prompt replaces it; My Devices opens over it).
+  const showTab = useShowTab();
+  const { recoverFromMnemonic, isRecovering, error, setError, restoreSummary } =
     useDocumentRecovery();
 
   const [scanned, setScanned] = useState(false);
@@ -45,6 +49,13 @@ export default function RecoverDocumentScanScreen() {
     [scanned, recoverFromMnemonic, setError],
   );
 
+  // A recovery that failed leaves the camera ignoring codes. This turns
+  // it back on, so the person isn't left with a screen that does nothing.
+  const handleScanAgain = useCallback(() => {
+    setError(null);
+    setScanned(false);
+  }, [setError]);
+
   return (
     <>
       <Stack.Screen options={{ title: "Scan Recovery QR Code" }} />
@@ -55,7 +66,7 @@ export default function RecoverDocumentScanScreen() {
           { paddingBottom: insets.bottom + spacing.xl },
         ]}
       >
-        {isComplete ? (
+        {restoreSummary ? (
           <View style={styles.successContainer}>
             <View style={styles.successIcon}>
               <Ionicons
@@ -64,14 +75,23 @@ export default function RecoverDocumentScanScreen() {
                 color={colors.success}
               />
             </View>
-            <Text style={styles.successTitle}>You&apos;re all set</Text>
+            <Text style={styles.successTitle}>{restoreSummary.title}</Text>
             <Text style={styles.successDescription}>
-              Your access has been restored. All of your information is unlocked
-              and ready for you.
+              {restoreSummary.restored}
             </Text>
+            {restoreSummary.notRestored ? (
+              <Text style={styles.successDescription}>
+                {restoreSummary.notRestored}
+              </Text>
+            ) : null}
+            {restoreSummary.backupMismatch ? (
+              <Text style={styles.successDescription}>
+                {restoreSummary.backupMismatch}
+              </Text>
+            ) : null}
             <Pressable
               style={styles.doneButton}
-              onPress={() => router.replace("/(app)")}
+              onPress={() => showTab("/(app)/(tabs)/home")}
             >
               <Text style={styles.doneButtonText}>Continue</Text>
             </Pressable>
@@ -99,6 +119,14 @@ export default function RecoverDocumentScanScreen() {
                 <Text style={styles.errorText}>{error}</Text>
               </View>
             )}
+
+            {error && scanned && !isRecovering ? (
+              <Button
+                title="Scan Again"
+                variant="secondary"
+                onPress={handleScanAgain}
+              />
+            ) : null}
 
             {isRecovering && (
               <View style={styles.statusCard}>

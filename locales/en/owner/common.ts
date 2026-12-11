@@ -26,43 +26,75 @@ export const ownerCommon: Translations["common"] = {
   emptyStates: {
     contacts: {
       title: "No contacts added yet",
-      description:
-        "Add the people to contact first in an emergency.",
+      description: "Add the first person your loved ones should reach out to.",
+    },
+    contactsBackup: {
+      title: "No contacts added yet",
+      description: "Additional people your loved ones should reach out to.",
     },
     people: {
       title: "No people added yet",
-      description:
-        "Add the other people in your life who matter and should be in the loop.",
+      description: "Who else plays an important role in your life?",
     },
     financial: {
       title: "No accounts added yet",
       description:
-        "Add your bank accounts, investments, and other financial accounts.",
+        "Add your first financial account so your loved ones know where everything is.",
     },
     insurance: {
       title: "No policies added yet",
       description:
-        "Add your insurance policies so others know what coverage exists.",
+        "Add your insurance policies so your loved ones know what coverage exists.",
     },
     documents: {
       title: "No documents added yet",
       description:
-        "Add important documents and note where others can find them.",
+        "Add your important legal documents so others know where to find them.",
     },
     property: {
-      title: "No property added yet",
-      description:
-        "Add your real estate, vehicles, and other physical assets.",
+      title: "Nothing added yet",
+      description: "Add your property, vehicles, and other physical assets.",
     },
     pets: {
       title: "No pets added yet",
-      description:
-        "Add your pets and include care instructions for whoever will look after them.",
+      description: "Add your pets so others know how to care for them.",
     },
     digital: {
       title: "No accounts added yet",
       description:
-        "Add digital accounts and explain how others can access them.",
+        "Add your important digital accounts and how to access them.",
+    },
+    digitalEmail: {
+      title: "No email accounts added yet",
+      description:
+        "Add your email accounts so others can access important communications.",
+    },
+    digitalPasswords: {
+      title: "No password info added yet",
+      description:
+        "Note where your passwords are stored and how to access them.",
+    },
+    digitalDevices: {
+      title: "No devices added yet",
+      description:
+        "Add your phones, computers, and tablets with access information.",
+    },
+    digitalSocial: {
+      title: "No social accounts added yet",
+      description:
+        "Add your social media accounts and any legacy settings you've configured.",
+    },
+    messages: {
+      title: "No messages yet",
+      description:
+        "Who deserves to hear your voice? Leave a personal message for someone you love.",
+      button: "Create Your First Message",
+    },
+    futureMoments: {
+      title: "No future moments yet",
+      description:
+        "Think of the milestones you want to be part of — graduations, weddings, birthdays — and leave a message for that day.",
+      button: "Add Your First Moment",
     },
   },
 

@@ -6,7 +6,7 @@ import { typography } from "@/constants/theme";
 import { DEFAULT_PLAN_NAME } from "@/lib/paywall";
 
 import { EmphasisText } from "./shared/EmphasisText";
-import { freeIncludes, limitPhrase } from "./shared/features";
+import { freeIncludes, limitPhrase, plansPhrase } from "./shared/features";
 import { PaywallChrome } from "./shared/PaywallChrome";
 import { PaywallFooter } from "./shared/PaywallFooter";
 import { PaywallScroll } from "./shared/PaywallScroll";
@@ -23,8 +23,9 @@ const DEFAULT_SUBHEAD =
   "You\u2019ve been organizing what matters. Upgrading removes the limits, so your people find everything exactly where you left it.";
 
 /**
- * The four reasons to upgrade, worded from the API's limits.
- * Titles carry the live limits; notes can be reworded per offering.
+ * The reasons to upgrade, worded from the API's limits.
+ * - Titles carry the live limits; notes can be reworded per offering.
+ * - Plans come last, and only when Individual includes more than Free.
  */
 function featuresFor(
   limits: PaywallVariantProps["limits"],
@@ -35,7 +36,7 @@ function featuresFor(
     overrides?.[feature]?.note ?? fallback;
   const withFree = (note: string, free: string | null) =>
     free ? `${note} ${free}` : note;
-  return [
+  const features: Feature[] = [
     {
       title: limitPhrase("entries", pro.entries, "important information items"),
       note: withFree(
@@ -73,6 +74,17 @@ function featuresFor(
       )}.`,
     },
   ];
+
+  if (limits.free.family_profiles !== pro.family_profiles) {
+    features.push({
+      title: plansPhrase(pro.family_profiles),
+      note: `${noteFor(
+        "family_profiles",
+        "One for you, and one for each person you\u2019re helping.",
+      )} Free includes ${plansPhrase(limits.free.family_profiles).toLowerCase()}.`,
+    });
+  }
+  return features;
 }
 
 export function PaywallEditorial(props: PaywallVariantProps) {

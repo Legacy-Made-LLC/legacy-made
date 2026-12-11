@@ -82,7 +82,10 @@ function needsMigration(item: {
  */
 export function useMigration() {
   const { entries, wishes, messages } = useApi();
-  const { planId } = usePlan();
+  // The owned plan in use and its DEK belong together. Not the plan on
+  // screen: that can be a shared plan, whose items must never be encrypted
+  // with this user's key.
+  const { activeOwnedPlanId: planId } = usePlan();
   const { dekCryptoKey } = useCrypto();
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState<MigrationProgress>(INITIAL_PROGRESS);

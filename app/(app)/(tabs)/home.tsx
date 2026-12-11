@@ -88,7 +88,7 @@ function usePillars() {
         icon: "people-outline" as const,
         totalItems: 0,
         taskKeys: [] as string[],
-        route: "/(app)/(tabs)/family" as Href,
+        route: "/(app)/(tabs)/plans" as Href,
         color: colors.featureFamily,
         tint: colors.featureFamilyTint,
         comingSoon: false,
@@ -215,6 +215,7 @@ export default function HomeScreen() {
   const {
     showModal,
     showGuidanceCard,
+    body: backupNudgeBody,
     onModalDismissed,
     onSilence,
   } = useKeyBackupNudge();
@@ -222,7 +223,10 @@ export default function HomeScreen() {
     guidance,
     isLoading: guidanceLoading,
     onDismissContactGuidance,
-  } = useHomeGuidance({ showBackupKeyGuidance: showGuidanceCard });
+  } = useHomeGuidance({
+    showBackupKeyGuidance: showGuidanceCard,
+    backupKeyBody: backupNudgeBody,
+  });
   const quickActions = useQuickActions();
 
   // Bottom sheet ref for key backup modal
@@ -328,6 +332,7 @@ export default function HomeScreen() {
       {/* Key Backup Modal (renders in overlay, outside ScrollView) */}
       <KeyBackupNudge
         ref={backupSheetRef}
+        body={backupNudgeBody}
         onModalDismissed={onModalDismissed}
         onSilence={onSilence}
       />

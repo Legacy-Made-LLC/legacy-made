@@ -53,7 +53,12 @@ export {
 } from './useMessagesMutations';
 
 // Plan
-export { usePlanQuery } from './usePlanQuery';
+export { usePlansQuery } from './usePlanQuery';
+export {
+  useCreatePlanMutation,
+  useUpdatePlanMutation,
+  type CreatePlanInput,
+} from './usePlanMutations';
 
 // Entitlements
 export { useEntitlementsQuery, usePlanEntitlementsQuery } from './useEntitlementsQuery';
@@ -110,14 +115,12 @@ export {
 export {
   useGenerateRecoveryDocumentMutation,
   useDisableRecoveryDocumentMutation,
-  useEnableEscrowMutation,
-  useRevokeEscrowMutation,
 } from './useKeyBackupMutations';
 
 // Crypto
 export {
   useHasEncryptionKeysQuery,
-  useDEKQuery,
+  useOwnedPlanDEKQuery,
   useKeyVersionQuery,
   usePlanE2EEStatusQuery,
   useBackupStatusQuery,

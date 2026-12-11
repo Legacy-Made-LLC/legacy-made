@@ -19,7 +19,7 @@ export const RELOAD_SAFE_PATHS: ReadonlySet<string> = new Set([
   "/information",
   "/wishes",
   "/legacy",
-  "/family",
+  "/plans",
 ]);
 
 export type ResumeAction = "reload" | "check" | "none";

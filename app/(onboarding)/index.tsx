@@ -1,9 +1,13 @@
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
 import {
-  INTRO_ANIMATION,
+  INTRO_COPY,
   INTRO_MESSAGES,
+} from "@/components/onboarding/onboardingCopy";
+import {
+  INTRO_ANIMATION,
   onboardingStyles as styles,
 } from "@/components/onboarding/onboardingStyles";
+import { TrustLine } from "@/components/onboarding/TrustLine";
 import { useRouter } from "expo-router";
 import React, { useEffect, useRef } from "react";
 import { Animated, Easing, Pressable, Text, View } from "react-native";
@@ -20,14 +24,14 @@ export default function IntroScreen() {
     [...Array(totalItems)].map(() => ({
       opacity: new Animated.Value(0),
       translateY: new Animated.Value(INTRO_ANIMATION.INITIAL_OFFSET),
-    }))
+    })),
   ).current;
 
   // Container starts offset and moves up as items appear
   const initialContainerOffset =
     INTRO_ANIMATION.CONTAINER_OFFSET_PER_ITEM * messageCount;
   const containerTranslateY = useRef(
-    new Animated.Value(initialContainerOffset)
+    new Animated.Value(initialContainerOffset),
   ).current;
 
   useEffect(() => {
@@ -48,7 +52,7 @@ export default function IntroScreen() {
         const remainingItems = messageCount - index;
         const containerTarget = Math.max(
           0,
-          remainingItems * CONTAINER_OFFSET_PER_ITEM
+          remainingItems * CONTAINER_OFFSET_PER_ITEM,
         );
 
         Animated.parallel([
@@ -79,7 +83,7 @@ export default function IntroScreen() {
   }, [itemAnimations, containerTranslateY, messageCount]);
 
   const handleGetStarted = () => {
-    router.push("/(onboarding)/scattered");
+    router.push("/(onboarding)/who-for");
   };
 
   return (
@@ -126,11 +130,15 @@ export default function IntroScreen() {
               ]}
               onPress={handleGetStarted}
             >
-              <Text style={styles.primaryButtonText}>Get Started</Text>
+              <Text style={styles.primaryButtonText}>{INTRO_COPY.button}</Text>
             </Pressable>
             <Text style={styles.buttonHelperText}>
-              This part only takes one minute
+              {INTRO_COPY.buttonHelper}
             </Text>
+            <TrustLine
+              text={INTRO_COPY.trustLine}
+              style={styles.introTrustLine}
+            />
           </Animated.View>
         </Animated.View>
       </View>
