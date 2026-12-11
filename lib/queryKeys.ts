@@ -130,4 +130,19 @@ export const mutationKeys = {
     // A change to one plan's Legacy Made recovery (escrow) switch
     planEscrow: (planId: string) => ['crypto', 'planEscrow', planId] as const,
   },
+  /**
+   * A save or delete of a plan's content (entries, wishes, messages).
+   *
+   * The plan is in the key so a save still running when another plan is
+   * opened keeps the plan it started for. TanStack Query gives a pending
+   * mutation its hook's latest options (the other plan's id and key) unless
+   * the mutation key changed; with a changed key it leaves the pending one
+   * alone.
+   *
+   * @param planId - The plan on screen when the hook renders.
+   * @param action - Which save this is, e.g. "wishes.create". It only labels
+   *   the mutation in Sentry breadcrumbs.
+   */
+  planContent: (planId: string | null | undefined, action: string) =>
+    ['planContent', planId ?? null, action] as const,
 } as const;
