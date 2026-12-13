@@ -40,6 +40,7 @@ import React, {
 } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 
+import { activeDEKFor } from "./activeKey";
 import { decryptString, encryptString } from "./aes";
 import { decryptDownloadedFile, encryptFileForUpload } from "./fileEncryption";
 import { getKeyVersion, getPrivateKey, unwrapDEK } from "./keys";
@@ -154,7 +155,11 @@ export function CryptoProvider({ children }: CryptoProviderProps) {
     sharedDEK === null;
 
   // The DEK to use for all encrypt/decrypt operations
-  const activeDEK = isViewingSharedPlan ? sharedDEK : dekCryptoKey;
+  const activeDEK = activeDEKFor({
+    isViewingSharedPlan,
+    ownDEK: dekCryptoKey,
+    sharedDEK,
+  });
 
   // ── Mutations ────────────────────────────────────────────────────────
 

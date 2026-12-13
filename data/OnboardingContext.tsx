@@ -1,7 +1,20 @@
-import React, { createContext, ReactNode, useContext, useState } from "react";
+import { useAuth } from "@clerk/expo";
+import React, {
+  createContext,
+  ReactNode,
+  useContext,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { useGlobalStorageValue, useKeyValue } from "@/contexts/KeyValueContext";
 import { logger } from "@/lib/logger";
+import {
+  getHeldPendingContact,
+  holdPendingContact,
+  pendingContactFor,
+  subscribeToPendingContact,
+} from "@/lib/pendingContact";
 
 const ONBOARDING_COMPLETE_KEY = "legacy_made_onboarding_complete";
 
@@ -19,10 +32,13 @@ interface OnboardingContextType {
   setHasCompletedInitialOnboarding: (value: boolean) => void;
   isOnboardingStateLoaded: boolean;
 
-  // Pending contact for after authentication
+  // The contact typed in onboarding, waiting to be saved on the signed-in
+  // account's plan. Null for any account other than the one it was typed
+  // for. Held outside this provider (see lib/pendingContact): the provider
+  // is remounted at sign-in.
   pendingContact: PendingContact | null;
-  setPendingContact: (contact: PendingContact | null) => void;
-  clearPendingContact: () => void;
+  /** Hand the contact over at sign-up, for the account just created. */
+  setPendingContact: (contact: PendingContact, userId: string) => void;
 
   // Contact form state
   contactFirstName: string;
@@ -61,9 +77,12 @@ interface OnboardingProviderProps {
 }
 
 export function OnboardingProvider({ children }: OnboardingProviderProps) {
-  const [pendingContact, setPendingContact] = useState<PendingContact | null>(
-    null,
+  const { userId } = useAuth();
+  const heldPendingContact = useSyncExternalStore(
+    subscribeToPendingContact,
+    getHeldPendingContact,
   );
+  const pendingContact = pendingContactFor(heldPendingContact, userId);
   const { globalStorage } = useKeyValue();
 
   // Read from globalStorage — this is a device-level flag, not per-user.
@@ -98,10 +117,6 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   // OTP state
   const [otpCode, setOtpCode] = useState("");
 
-  const clearPendingContact = () => {
-    setPendingContact(null);
-  };
-
   const resetOnboardingState = () => {
     setContactFirstName("");
     setContactLastName("");
@@ -121,8 +136,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         setHasCompletedInitialOnboarding,
         isOnboardingStateLoaded: true,
         pendingContact,
-        setPendingContact,
-        clearPendingContact,
+        setPendingContact: holdPendingContact,
         contactFirstName,
         setContactFirstName,
         contactLastName,

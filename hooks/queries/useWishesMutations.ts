@@ -18,6 +18,8 @@ import type {
   Wish,
 } from "@/api/types";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
+import { dekForSave } from "@/lib/crypto/saveKey";
+import { keepSaveInItsPlan, PlanChangedError } from "@/lib/savePlan";
 import {
   decryptIfEncrypted,
   encryptForCreate,
@@ -135,6 +137,8 @@ export function useCreateWish<T = Record<string, unknown>>(
       if (!planId || !taskKey) {
         throw new Error("Plan ID and task key are required");
       }
+      // A retry runs with the plan on screen by then; refuse it for another plan
+      keepSaveInItsPlan(data, planId);
 
       // Client-side quota check to provide immediate feedback
       if (!canCreate("wishes")) {
@@ -154,11 +158,13 @@ export function useCreateWish<T = Record<string, unknown>>(
         metadataSchema: data.metadataSchema,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         const encrypted = await encryptForCreate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
-          crypto.activeDEK,
+          saveDEK,
         );
         return wishes
           .create({
@@ -218,13 +224,27 @@ export function useCreateWish<T = Record<string, unknown>>(
       return { previousWishes, previousEntitlements };
     },
     onError: (
-      _err,
+      err,
       _data,
       context:
         | { previousWishes?: Wish<T>[]; previousEntitlements?: EntitlementInfo }
         | undefined,
     ) => {
       if (!planId || !taskKey) return;
+
+      // Refused after a plan switch: undo the optimistic wish in the plan
+      // the save was started for, and leave the plan on screen alone.
+      if (err instanceof PlanChangedError) {
+        const startedForKey = queryKeys.wishes.byTaskKey(
+          err.startedForPlanId,
+          taskKey,
+        );
+        if (context?.previousWishes) {
+          queryClient.setQueryData(startedForKey, context.previousWishes);
+        }
+        queryClient.invalidateQueries({ queryKey: startedForKey });
+        return;
+      }
 
       // Rollback wishes on error
       if (context?.previousWishes) {
@@ -361,8 +381,10 @@ export function useUpdateWish<T = Record<string, unknown>>(
         metadataSchema: data.metadataSchema,
       };
 
-      // Encrypt sensitive fields if crypto is available
-      if (crypto?.activeDEK) {
+      // Encrypt sensitive fields. Throws while the plan's key is loading,
+      // so nothing is ever sent unencrypted.
+      const saveDEK = dekForSave(crypto);
+      if (saveDEK) {
         const currentWishes = queryClient.getQueryData<Wish<T>[]>(
           queryKeys.wishes.byTaskKey(planId, taskKey!),
         );
@@ -377,7 +399,7 @@ export function useUpdateWish<T = Record<string, unknown>>(
         const encrypted = await encryptForUpdate(
           { title: data.title, notes: data.notes, metadata: data.metadata },
           currentMetadata,
-          crypto.activeDEK,
+          saveDEK,
         );
         return wishes.update(planId, wishId, {
           ...baseRequest,
