@@ -8,9 +8,10 @@ import { resolveOpenLink } from "@/lib/openLink";
 export function redirectSystemPath({ path }: { path: string }): string {
   try {
     return resolveOpenLink(path);
-  } catch (error) {
-    // No path in the log: it can hold an invitation token
-    logger.error("Failed to resolve incoming link", error);
+  } catch {
+    // Only `new URL` throws here, and its message repeats the URL, which can
+    // hold an invitation token, so log neither.
+    logger.warn("Unparsable incoming link");
     return path;
   }
 }

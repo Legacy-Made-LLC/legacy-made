@@ -36,8 +36,9 @@ export function KeyValueProvider({ children }: PropsWithChildren) {
     staleTime: Infinity,
   });
 
-  // Wait for Clerk too. Otherwise the app mounts before auth is known, then
-  // unmounts when userId arrives, and a cold-start deep link is lost.
+  // Wait for Clerk too. Otherwise the app mounts before auth is known; when
+  // userId arrives the migration key changes, this loader unmounts the
+  // navigator, and a cold-start deep link is lost.
   if (!isLoaded || isMigrating) {
     return <Loader branded />;
   }
