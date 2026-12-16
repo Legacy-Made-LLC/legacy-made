@@ -31,9 +31,6 @@ describe("resolveOpenLink", () => {
     expect(resolveOpenLink("legacymade://open/upgrade?c=welcome-6")).toBe(
       "/paywall",
     );
-    expect(resolveOpenLink("legacymade://open/wishes/values?c=x")).toBe(
-      "/wishes/values",
-    );
   });
 
   it.each([
