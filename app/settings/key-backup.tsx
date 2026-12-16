@@ -6,11 +6,12 @@
  */
 
 import { EncryptionBadge } from "@/components/ui/EncryptionBadge";
+import Loader from "@/components/ui/Loader";
 import { keyBackupStyles as shared } from "@/components/settings/keyBackupStyles";
 import { colors, spacing, typography } from "@/constants/theme";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { Ionicons } from "@expo/vector-icons";
-import { Stack, useRouter } from "expo-router";
+import { Redirect, Stack, useRouter } from "expo-router";
 import React from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,7 +19,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 export default function KeyBackupScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { backupStatus } = useCrypto();
+  const { backupStatus, needsRecovery, isReady } = useCrypto();
+
+  // A deep link can open this screen without passing the app's recovery check.
+  // Until the key loads, recovery status and backup status aren't known yet.
+  if (needsRecovery) {
+    return <Redirect href="/settings/recovery" />;
+  }
+  if (!isReady) {
+    return <Loader />;
+  }
 
   const hasAnyRecoveryMethod =
     backupStatus.escrow.configured || backupStatus.recoveryPhrase.configured;
