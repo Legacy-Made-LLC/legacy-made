@@ -12,7 +12,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
  * group and don't have a parent Header component.
  * Always shows a back button — uses navigation.goBack when there's a prior
  * screen in the settings stack, otherwise falls back to router.back() to
- * return to the root stack (e.g. back to the app from the menu).
+ * return to the root stack (e.g. back to the app from the menu), or to Home
+ * when the screen was opened straight from a deep link.
  */
 function SettingsHeader({ navigation, options, back }: NativeStackHeaderProps) {
   const router = useRouter();
@@ -22,8 +23,10 @@ function SettingsHeader({ navigation, options, back }: NativeStackHeaderProps) {
   const handleBack = () => {
     if (back) {
       navigation.goBack();
-    } else {
+    } else if (router.canGoBack()) {
       router.back();
+    } else {
+      router.replace("/(app)");
     }
   };
 

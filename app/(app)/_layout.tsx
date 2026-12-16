@@ -43,8 +43,14 @@ import {
   settlePendingContactSave,
 } from "@/lib/pendingContact";
 
-// A deep link straight to a nested screen (such as an email link to Backup
-// Contacts) loads the tabs beneath it, so the screen gets a back arrow.
+// Expo Router layout setting (docs: /router/advanced/router-settings).
+// - `anchor` is the screen placed at the bottom of this stack when the app
+//   opens from a deep link straight to a screen inside it.
+// - Without it, an email link to Backup Contacts opens that screen alone,
+//   with no back arrow. With it, the tabs sit underneath and back goes Home.
+// - Deep links only: normal in-app navigation is unchanged.
+// - "unstable_" is Expo's name for it; it's unsupported only with async routes,
+//   which this app doesn't use.
 export const unstable_settings = { anchor: "(tabs)" };
 
 // Custom header that doesn't add safe area inset (our parent Header handles it)

@@ -3,10 +3,20 @@ import { resolveOpenLink } from "./openLink";
 describe("resolveOpenLink", () => {
   it.each([
     ["home", "/home"],
+    ["contacts", "/vault/contacts"],
+    ["primary-contacts", "/vault/contacts/primary"],
     ["backup-contacts", "/vault/contacts/backup"],
     ["information", "/information"],
+    ["wishes", "/wishes"],
+    ["legacy", "/legacy"],
     ["family", "/family"],
+    ["add-trusted-person", "/family/contacts/new"],
     ["upgrade", "/paywall"],
+    ["reminders", "/settings/reminders"],
+    ["account-recovery", "/settings/key-backup"],
+    ["information/people", "/vault/people"],
+    ["wishes/carePrefs", "/wishes/carePrefs"],
+    ["legacy/story", "/legacy/story"],
   ])("maps https and custom-scheme links to %s", (destination, route) => {
     expect(
       resolveOpenLink(`https://app.mylegacymade.com/open/${destination}`),
@@ -21,6 +31,9 @@ describe("resolveOpenLink", () => {
     expect(resolveOpenLink("legacymade://open/upgrade?c=welcome-6")).toBe(
       "/paywall",
     );
+    expect(resolveOpenLink("legacymade://open/wishes/values?c=x")).toBe(
+      "/wishes/values",
+    );
   });
 
   it.each([
@@ -31,6 +44,16 @@ describe("resolveOpenLink", () => {
     "legacymade://open/constructor",
   ])("sends %s to Home", (url) => {
     expect(resolveOpenLink(url)).toBe("/home");
+  });
+
+  it.each([
+    ["information/not-a-section", "/information"],
+    ["wishes/not-a-section", "/wishes"],
+    ["legacy/constructor", "/legacy"],
+    ["legacy/", "/legacy"],
+    ["family/people", "/family"],
+  ])("opens the tab for a section link %s it can't match", (link, route) => {
+    expect(resolveOpenLink(`legacymade://open/${link}`)).toBe(route);
   });
 
   it("accepts a trailing slash, the triple-slash form and a bare path", () => {
