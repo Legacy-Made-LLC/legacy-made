@@ -9,7 +9,8 @@ export function redirectSystemPath({ path }: { path: string }): string {
   try {
     return resolveOpenLink(path);
   } catch (error) {
-    logger.error("Failed to resolve incoming link", { path, error });
+    // No path in the log: it can hold an invitation token
+    logger.error("Failed to resolve incoming link", error);
     return path;
   }
 }

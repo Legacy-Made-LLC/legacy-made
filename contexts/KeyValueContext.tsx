@@ -24,7 +24,7 @@ const KeyValueContext = createContext<KeyValueContextValue | undefined>(
 );
 
 export function KeyValueProvider({ children }: PropsWithChildren) {
-  const { userId } = useAuth();
+  const { userId, isLoaded } = useAuth();
 
   // This will run for both anonymous and signed-in users. This is intentional as the
   // existing AsyncStorage was not scoped, so we just migrate to both. This is a heuristic
@@ -36,7 +36,9 @@ export function KeyValueProvider({ children }: PropsWithChildren) {
     staleTime: Infinity,
   });
 
-  if (isMigrating) {
+  // Wait for Clerk too. Otherwise the app mounts before auth is known, then
+  // unmounts when userId arrives, and a cold-start deep link is lost.
+  if (!isLoaded || isMigrating) {
     return <Loader branded />;
   }
 
