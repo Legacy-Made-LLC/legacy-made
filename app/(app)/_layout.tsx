@@ -43,6 +43,10 @@ import {
   settlePendingContactSave,
 } from "@/lib/pendingContact";
 
+// A deep link straight to a nested screen (such as an email link to Backup
+// Contacts) loads the tabs beneath it, so the screen gets a back arrow.
+export const unstable_settings = { anchor: "(tabs)" };
+
 // Custom header that doesn't add safe area inset (our parent Header handles it)
 // Supports custom options: headerDescription for subtitle text
 function StackHeader({ navigation, options, back }: NativeStackHeaderProps) {
