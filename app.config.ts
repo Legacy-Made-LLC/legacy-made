@@ -49,6 +49,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
             host: "app.mylegacymade.com",
             pathPrefix: "/invitations",
           },
+          {
+            scheme: "https",
+            host: "app.mylegacymade.com",
+            pathPrefix: "/open",
+          },
         ],
         category: ["BROWSABLE", "DEFAULT"],
       },
