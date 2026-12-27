@@ -1,14 +1,50 @@
-# Legacy Guided Planning System (LGPS): logic for review
+# Legacy Guided Planning System (LGPS)
 
-**Draft. Nothing in the app imports this yet**, so it changes no screen and no saved data.
+**Draft, and off by default.** With the switch off, Home is the same as on `main`, the `/guide` routes send people back to Home, and nothing extra is requested or saved.
 
-The LGPS sorts a plan with short decks of swipe cards, compares the answers with what is already saved, and picks one next step. This folder holds only the decisions, as plain TypeScript with no React and no network calls.
+The LGPS sorts a plan with short decks of swipe cards, compares the answers with what is already saved, and picks one next step.
 
-| File                          | What it holds                                                                    |
-| ----------------------------- | -------------------------------------------------------------------------------- |
-| `lib/guidance/catalog.ts`     | The 27 existing task keys plus `family.access`, with owner and caregiver wording |
-| `lib/guidance/engine.ts`      | Evidence check, standing, decks, swipes, next step, reminder timing              |
-| `lib/guidance/engine.test.ts` | 41 tests, including 22,400 combinations and 5,000 simulated people               |
+## Trying it
+
+```bash
+EXPO_PUBLIC_GUIDED_PLANNING=1 npm run ios
+```
+
+The switch is `lib/guidance/flag.ts`. No build profile sets it.
+
+## What's here
+
+| Where                       | What it holds                                                                       |
+| --------------------------- | ----------------------------------------------------------------------------------- |
+| `lib/guidance/catalog.ts`   | The 27 existing task keys plus `family.access`, with owner and caregiver wording    |
+| `lib/guidance/engine.ts`    | Evidence check, standing, decks, swipes, next step, reminder timing                 |
+| `lib/guidance/*.ts` (rest)  | Encrypted answer format, the three-step path, which form a step opens, screen words |
+| `hooks/guidance/`           | Loads and decrypts the plan, saves answers, remembers the current steps on device   |
+| `components/guidance/`      | Home card, swipe cards, start / what's next / look / check screens, the "Done" bar  |
+| `app/(app)/guide/`          | The routes. The form routes show the app's existing form screens, unchanged         |
+| `lib/guidance/*.test.ts`    | 56 tests, including 22,400 combinations and 5,000 simulated people                  |
+
+One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and quick actions move into a `todaysGuidance` constant, and the guided card shows in their place when the switch is on, the plan is the person's own, and no backup prompt is due. If something it needs can't load, today's card shows instead.
+
+## How answers are saved
+
+- Each answer is its own progress row, `lgps.sort.<taskKey>`, holding `{ sort: { ct, iv, v } }` encrypted with the plan's key. The existing progress endpoint already accepts this, so there is no API or database change.
+- Without the key, nothing is sent. Saves go through `keepSaveInItsPlan` and run one at a time per plan.
+- "Doesn't apply to me" uses the existing `not_applicable` status.
+- "Done" flushes the form's own autosave, then marks that one entry finished. The section stays as it was unless the person ticks it.
+- The current three steps are kept in MMKV per plan, not on the server.
+
+## Not included yet
+
+- Shared and caregiver plans. They keep today's card.
+- Reminders, the whole-plan page, and the "What brought you here?" screen.
+- Analytics events.
+
+## What has been checked
+
+Type check, lint and all 225 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, and the switch off.
+
+**Not checked:** a real iPhone or Android phone, the real server, VoiceOver, large text.
 
 ## Rules
 
@@ -18,19 +54,13 @@ The LGPS sorts a plan with short decks of swipe cards, compares the answers with
 4. "Couldn't load" never looks like "nothing saved": no cards until `loaded` is true.
 5. Lock screens never show a name, a topic or what is missing.
 
-## Before connecting it to a screen
-
-- Store each answer as its own encrypted progress row, `lgps.sort.<taskKey>`. Saving a row replaces it whole. What someone knows goes in the section's own form, never in a separate note.
-- Pass every save through `keepSaveInItsPlan` (`lib/savePlan.ts`).
-- Set `loaded` only when progress, records, items, limits and the plan's key are all ready.
-
 ## How it fits with caregiver mode (1.5.0)
 
-It is based on `main` and touches no file that the 1.5.0 branches change. It also type-checks against `feat/plan-delete`, where all 27 task keys match. Plan limits, plan records, keys, onboarding and the Plans tab all follow the 1.5.0 design.
+It is based on `main`. These changes also apply cleanly on top of `feat/plan-delete` (d5db44c), including `home.tsx`, and type-check there apart from one import: `lib/savePlan.ts` came to `main` with 1.4.2 and isn't on that branch yet. Plan limits, plan records, keys, onboarding and the Plans tab all follow the 1.5.0 design.
 
 ## Where it lives: the one card on Home
 
-`homeCard()` is meant to replace the "Continue where you left off" chain in `hooks/useHomeGuidance.ts`. Onboarding doesn't change, and nothing opens by itself. The first match wins:
+`homeCard()` takes the place of the "Continue where you left off" chain in `hooks/useHomeGuidance.ts`, which is untouched and still used when the switch is off. Onboarding doesn't change, and nothing opens by itself. The first match wins:
 
 1. `backup`: the existing backup prompt, from `useKeyBackupNudge`
 2. `review`: they already use the app, so show what's saved first
