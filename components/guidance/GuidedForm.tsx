@@ -6,7 +6,12 @@
  * finished and shows what's next.
  */
 
-import { Redirect, type Href, useLocalSearchParams, useRouter } from "expo-router";
+import {
+  Redirect,
+  type Href,
+  useLocalSearchParams,
+  useRouter,
+} from "expo-router";
 import React from "react";
 import { StyleSheet, View } from "react-native";
 import {
@@ -42,9 +47,7 @@ export function GuidedForm({ children }: { children: React.ReactNode }) {
       <SafeAreaInsetsContext.Provider value={{ ...insets, bottom: 0 }}>
         <View style={styles.form}>{children}</View>
       </SafeAreaInsetsContext.Provider>
-      <View
-        style={[styles.bar, { paddingBottom: insets.bottom + spacing.sm }]}
-      >
+      <View style={[styles.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
         <GuideButton title="Done" onPress={done} />
       </View>
     </View>

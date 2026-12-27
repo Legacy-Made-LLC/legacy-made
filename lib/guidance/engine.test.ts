@@ -502,12 +502,12 @@ describe("roles and hard moments", () => {
   it("reviews finished work after about six months", () => {
     const s = plan({
       progress: {
-        pets: { status: "complete", completedAt: "2026-05-01" },
-        insurance: { status: "complete", completedAt: "2026-12-01" },
+        insurance: { status: "complete", completedAt: "2026-05-01" },
+        financial: { status: "complete", completedAt: "2026-12-01" },
       },
-      items: { pets: [GOOD.pets], insurance: [GOOD.insurance] },
+      items: { insurance: [GOOD.insurance], financial: [GOOD.financial] },
     });
-    expect(dueForReview(s)).toEqual(["pets"]);
+    expect(dueForReview(s)).toEqual(["insurance"]);
   });
 });
 

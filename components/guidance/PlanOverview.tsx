@@ -67,14 +67,19 @@ export function PlanOverview({
                 key={row.key}
                 onPress={() => onOpen(row)}
                 accessibilityRole="button"
-                accessibilityLabel={`${row.name}, ${row.label}`}
+                accessibilityLabel={[row.name, row.label, row.note]
+                  .filter(Boolean)
+                  .join(", ")}
                 style={({ pressed }) => [
                   styles.row,
                   i > 0 && styles.divided,
                   pressed && styles.pressed,
                 ]}
               >
-                <Text style={styles.name}>{row.name}</Text>
+                <View style={styles.names}>
+                  <Text style={styles.name}>{row.name}</Text>
+                  {row.note && <Text style={styles.note}>{row.note}</Text>}
+                </View>
                 <View
                   style={[
                     styles.tag,
@@ -131,8 +136,14 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   divided: { borderTopWidth: 1, borderTopColor: colors.divider },
+  names: { flexShrink: 1 },
+  note: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.bodySmall,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
   name: {
-    flexShrink: 1,
     fontFamily: typography.fontFamily.regular,
     fontSize: typography.sizes.titleSmall,
     color: colors.textPrimary,

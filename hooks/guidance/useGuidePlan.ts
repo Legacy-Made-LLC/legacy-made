@@ -152,7 +152,8 @@ export function useGuidePlan(): GuidePlan {
   const refreshItems = useCallback(async () => {
     if (!planId) return null;
     const queryKey = guideKeys.items(planId);
-    const readAt = () => queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0;
+    const readAt = () =>
+      queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0;
     const before = readAt();
     await Promise.race([
       queryClient.refetchQueries({ queryKey, exact: true }),
@@ -175,9 +176,7 @@ export function useGuidePlan(): GuidePlan {
   // Saved items and answers only ever load with the key in hand. Once they
   // have, the key being reloaded (back from the background) changes nothing.
   const loaded =
-    !limitsLoading &&
-    !failed &&
-    queries.every((q) => q.data !== undefined);
+    !limitsLoading && !failed && queries.every((q) => q.data !== undefined);
 
   // Still no key, and none on its way: stop waiting and show today's card.
   const keyMissing = useLasting(

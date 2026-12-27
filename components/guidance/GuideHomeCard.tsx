@@ -43,9 +43,11 @@ export function GuideHomeCard({ fallback }: { fallback: React.ReactNode }) {
   const view = viewPath(path, s);
   const isBetweenSteps =
     card.kind === "step" || card.kind === "finish" || card.kind === "next_deck";
-  const onPath = view.next && view.done > 0 && isBetweenSteps ? view.next : null;
+  const onPath =
+    view.next && view.done > 0 && isBetweenSteps ? view.next : null;
   const step =
-    onPath ?? (card.kind === "step" || card.kind === "finish" ? card.step : null);
+    onPath ??
+    (card.kind === "step" || card.kind === "finish" ? card.step : null);
   const shown = onPath
     ? {
         over: `${view.done} of ${view.rows.length} steps done${onPath.needsRoom ? `. Next: ${roomNote(s).toLowerCase()}` : ""}`,
@@ -61,6 +63,7 @@ export function GuideHomeCard({ fallback }: { fallback: React.ReactNode }) {
   const go = () => {
     if (step) openStep(step, s, { path, setPath });
     else if (card.kind === "review") router.push("/guide?go=check" as Href);
+    else if (card.kind === "check_in") router.push("/guide?go=checkin" as Href);
     else router.push("/guide?go=cards" as Href);
   };
 
@@ -75,7 +78,7 @@ export function GuideHomeCard({ fallback }: { fallback: React.ReactNode }) {
         {shown.cta !== "" && (
           <View style={styles.row}>
             <GuideButton title={shown.cta} onPress={go} style={styles.cta} />
-            {step && nextDeck(s) && (
+            {(step || card.kind === "check_in") && nextDeck(s) && (
               <GuideButton
                 title="Swipe a few more"
                 look="quiet"

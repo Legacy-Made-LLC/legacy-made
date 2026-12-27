@@ -14,15 +14,15 @@ The switch is `lib/guidance/flag.ts`. No build profile sets it.
 
 ## What's here
 
-| Where                       | What it holds                                                                       |
-| --------------------------- | ----------------------------------------------------------------------------------- |
-| `lib/guidance/catalog.ts`   | The 27 existing task keys plus `family.access`, with owner and caregiver wording    |
-| `lib/guidance/engine.ts`    | Evidence check, standing, decks, swipes, next step, reminder timing                 |
-| `lib/guidance/*.ts` (rest)  | Encrypted answer format, the three-step path, which form a step opens, screen words |
-| `hooks/guidance/`           | Loads and decrypts the plan, saves answers, remembers the current steps on device   |
-| `components/guidance/`      | Home card, swipe cards, start / what's next / look / check screens, whole plan, reminder question, the "Done" bar |
-| `app/(app)/guide/`          | The routes. The form routes show the app's existing form screens, unchanged         |
-| `lib/guidance/*.test.ts`    | 79 tests, including 22,400 combinations and 5,000 simulated people                  |
+| Where                      | What it holds                                                                                                     |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `lib/guidance/catalog.ts`  | The 27 existing task keys plus `family.access`, with owner and caregiver wording                                  |
+| `lib/guidance/engine.ts`   | Evidence check, standing, decks, swipes, next step, reminder timing                                               |
+| `lib/guidance/*.ts` (rest) | Encrypted answer format, the three-step path, which form a step opens, screen words                               |
+| `hooks/guidance/`          | Loads and decrypts the plan, saves answers, remembers the current steps on device                                 |
+| `components/guidance/`     | Home card, swipe cards, start / what's next / look / check screens, whole plan, reminder question, the "Done" bar |
+| `app/(app)/guide/`         | The routes. The form routes show the app's existing form screens, unchanged                                       |
+| `lib/guidance/*.test.ts`   | 95 tests, including 22,400 combinations and 5,000 simulated people                                                |
 
 One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and quick actions move into a `todaysGuidance` constant, and the guided card shows in their place when the switch is on, the person can edit the plan, and no backup prompt is due. If something it needs can't load, today's card shows instead.
 
@@ -51,17 +51,33 @@ One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and qu
 - It uses the existing preferences endpoint and scheduler. "Remind me" saves how often and asks for permission. The time of day isn't changed.
 - Reminders are on by default on the server, so "No thanks" saves them as off.
 
+## The check-in
+
+- Home asks "Is this still right?" about finished sections after a while: contacts, accounts and insurance after 180 days, other information and wishes after 365. Messages and shared access never.
+- Three at most, longest ago first, and only when no step is waiting (`dueForReview`). Never for someone who can only view.
+- "Still right" saves `checkedAt` in the encrypted answer row. "Something's changed" opens the section, and only an actual edit counts. Without one, or after "Not now", it asks again in two weeks.
+- The clock starts from the latest of: marked complete, "Still right", or an edit to anything in the section.
+- A finished section is never reopened or changed by a check-in.
+
+## Whose words a wish is in
+
+- After a wish is saved on someone else's plan, the next screen offers "Mom's own words or choices" or "My best understanding". Neither is preselected, and it can be left blank.
+- The mark is saved in the encrypted answer row with the wish's `updatedAt`. If the wish is edited later, the mark no longer counts.
+- It shows under that wish on the whole-plan page. The wish forms themselves aren't changed.
+
 ## Not included yet
 
 - Knowing that the person joining is the one the plan is about. Until an invitation can say so, they see their own name ("for Linda") instead of "you".
-- Marking whose words a wish is in, inviting the plan's subject, the handover, and what happens after a death.
+- Inviting the plan's subject, the handover, and what happens after a death.
 - Reminders that slow down when they go unopened, and new reminder wording. Both would be in the API's scheduler. The rule is written and tested here as `decideNudge()`.
 - The "What brought you here?" screen.
 - Analytics events.
 
 ## What has been checked
 
-Type check, lint and all 248 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, a helper on a shared plan, a managed plan, a full plan, view-only access, and the switch off. The iPhone and Android bundles build.
+Type check, lint and all 264 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, a helper on a shared plan, a managed plan, a full plan, view-only access, the check-in, whose words a wish is in, and the switch off. The iPhone and Android bundles build.
+
+Each new card is also announced to a screen reader.
 
 **Not checked:** a real iPhone or Android phone, the real server, VoiceOver, the system text-size setting.
 

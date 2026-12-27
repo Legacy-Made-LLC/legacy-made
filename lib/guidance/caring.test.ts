@@ -75,7 +75,11 @@ describe("whose plan it is", () => {
     // Dan manages Linda's plan and shared it with his sister
     expect(
       guidePerson(
-        shared({ ownerFirstName: "Dan", planType: "dependent", forName: "Linda" }),
+        shared({
+          ownerFirstName: "Dan",
+          planType: "dependent",
+          forName: "Linda",
+        }),
       ),
     ).toEqual({ mode: "helper", name: "Linda", owner: "Dan" });
     expect(guidePerson(shared({}, true)).mode).toBe("viewer");
@@ -132,9 +136,9 @@ describe("the words for someone helping", () => {
     expect(wish?.action).toBe("ask");
     // They said "not yet", so don't tell them they weren't sure
     if (wish)
-      expect(stepWords(wish, plan({ records: answered("not_yet") })).why).not.toContain(
-        "weren't sure",
-      );
+      expect(
+        stepWords(wish, plan({ records: answered("not_yet") })).why,
+      ).not.toContain("weren't sure");
   });
   it("has something to say about every part", () => {
     const parts = CATALOG.filter((t) => t.key !== "family.access");

@@ -6,6 +6,7 @@
  *
  * go=cards  swipe the next few cards
  * go=check  what's already saved, before asking anything
+ * go=checkin  is what was finished a while ago still right?
  * go=look   "Not sure": go and look, or bring it up with the person it's for
  * go=done   back from a form's Done button (key, item, at)
  */
@@ -19,11 +20,18 @@ import {
   useLocalSearchParams,
   useRouter,
 } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { TaskProgressData } from "@/api/types";
+import { CheckInScreen } from "@/components/guidance/CheckInScreen";
 import { ReminderQuestion } from "@/components/guidance/ReminderQuestion";
 import { SwipeCards } from "@/components/guidance/SwipeCards";
 import {
@@ -43,6 +51,7 @@ import { useStepOpener } from "@/hooks/guidance/useStepOpener";
 import { toast } from "@/hooks/useToast";
 import { isTask } from "@/lib/guidance/catalog";
 import {
+  dueForReview,
   enoughForNow,
   isCaring,
   nextDeck,
@@ -58,6 +67,7 @@ import {
 import { GUIDED_PLANNING } from "@/lib/guidance/flag";
 import { newPath, pathWith } from "@/lib/guidance/path";
 import { NO_NAME } from "@/lib/guidance/person";
+import { sectionRoute } from "@/lib/guidance/routes";
 
 const HOME: Href = "/(app)/(tabs)/home";
 
@@ -75,6 +85,7 @@ type Stage =
   | { on: "look"; key: string }
   | { on: "next"; key: string; lookingLater: boolean }
   | { on: "check" }
+  | { on: "checkin"; keys: string[]; index: number }
   | { on: "remind" };
 
 interface Undo {
@@ -160,7 +171,8 @@ function GuideScreen() {
           // A set that already stopped early is "a few we skipped": ask them all.
           stopsEarly: !enoughForNow(deck.id, now),
         });
-      else if (rankSteps(now).length > 0) setStage({ on: "start", early: false });
+      else if (rankSteps(now).length > 0)
+        setStage({ on: "start", early: false });
       else goHome();
     },
     [goHome],
@@ -182,7 +194,8 @@ function GuideScreen() {
         if (!items) {
           // No signal. What they typed is in the form's hands; don't guess.
           toast.error({
-            message: "We couldn't check your plan just now. Try again in a bit.",
+            message:
+              "We couldn't check your plan just now. Try again in a bit.",
           });
           goHome();
           return;
@@ -204,7 +217,11 @@ function GuideScreen() {
     }
     if (params.go === "look" && isTask(key)) setStage({ on: "look", key });
     else if (params.go === "check") setStage({ on: "check" });
-    else showCards(snapshot);
+    else if (params.go === "checkin") {
+      const keys = dueForReview(snapshot);
+      if (keys.length > 0) setStage({ on: "checkin", keys, index: 0 });
+      else goHome();
+    } else showCards(snapshot);
   }, [
     finishItem,
     goHome,
@@ -369,6 +386,13 @@ function GuideScreen() {
               : { status: "in_progress" },
           )
         }
+        onWords={(key, words) =>
+          saveAnswer(key, {
+            ...s.records[key],
+            words,
+            wordsFor: s.items[key]?.[0]?.updatedAt,
+          })
+        }
         onStep={startStep}
         onCards={() => showCards(s)}
         onStop={stop}
@@ -399,6 +423,49 @@ function GuideScreen() {
               ...Object.fromEntries(keys.map((key) => [key, complete])),
             },
           });
+        }}
+      />
+    );
+  } else if (stage.on === "checkin") {
+    const { keys, index } = stage;
+    const key = keys[index];
+    const isLast = index + 1 >= keys.length;
+    const putOff = (k: string) =>
+      saveAnswer(k, {
+        ...s.records[k],
+        skippedAt: new Date().toISOString(),
+      });
+    content = (
+      <CheckInScreen
+        key={key}
+        s={s}
+        stepKey={key}
+        index={index}
+        total={keys.length}
+        onRight={() => {
+          saveAnswer(key, {
+            ...s.records[key],
+            checkedAt: new Date().toISOString(),
+          });
+          if (isLast) goHome();
+          else setStage({ ...stage, index: index + 1 });
+        }}
+        onChanged={() => {
+          // The edit itself is what counts. Without one, ask again in a while.
+          putOff(key);
+          const section = sectionRoute(key) as Href;
+          if (isLast) {
+            router.replace(section);
+            return;
+          }
+          // The next one is waiting when they come back
+          isAway.current = true;
+          setStage({ ...stage, index: index + 1 });
+          router.push(section);
+        }}
+        onLater={() => {
+          keys.slice(index).forEach(putOff);
+          goHome();
         }}
       />
     );

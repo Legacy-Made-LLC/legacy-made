@@ -38,6 +38,9 @@ export type Mode =
   | "helper" // their own plan, shared with me as full_edit
   | "viewer"; // their own plan, shared with me as full_view
 
+/** Their own words or choices, or someone's best understanding of them. */
+export type WhoseWords = "theirs" | "understood";
+
 export type Answer = "in_place" | "not_yet" | "not_sure";
 
 /**
@@ -55,6 +58,12 @@ export interface GuideRecord {
   skippedAt?: string;
   /** Caregiver tapped "Ask" and hasn't come back with an answer */
   askingSince?: string;
+  /** Last time they said a finished section is still right */
+  checkedAt?: string;
+  /** Whose words a wish is in. Only ever set by the person who wrote it down. */
+  words?: WhoseWords;
+  /** The version of the wish that was marked (its updatedAt) */
+  wordsFor?: string;
 }
 
 /** The parts of an entry, wish or message the check needs, once decrypted. */
@@ -65,6 +74,7 @@ export interface SavedItem {
   notes?: string | null;
   completionStatus?: "complete" | "draft";
   files?: number;
+  updatedAt?: string;
 }
 
 export interface QuotaRoom {
@@ -648,16 +658,69 @@ export const nowHelps = (s: PlanSnapshot) =>
 export const helpsText = (t: CatalogTask, s: PlanSnapshot) =>
   isCaring(s) ? t.helps.replace("you wanted", `${s.name} wanted`) : t.helps;
 
-/** A long-finished plan gets a light check-in, not a new to-do list. */
-export function dueForReview(s: PlanSnapshot, everyDays = 180): string[] {
+/**
+ * Whose words a wish is in, or null when nobody has said. A mark belongs to
+ * the version it was made for: once the wish is edited, it no longer counts.
+ */
+export function whoseWords(key: string, s: PlanSnapshot): WhoseWords | null {
+  const r = s.records[key];
+  if (TASK[key].pillar !== "wishes" || !r?.words || !r.wordsFor) return null;
+  return s.items[key]?.[0]?.updatedAt === r.wordsFor ? r.words : null;
+}
+
+/** Things that change often are worth a look twice a year, the rest yearly. */
+const CHANGES_OFTEN = new Set([
+  "contacts.primary",
+  "contacts.backup",
+  "people",
+  "financial",
+  "insurance",
+]);
+const checkEvery = (t: CatalogTask): number | null =>
+  t.pillar === "messages" || t.pillar === "family_access"
+    ? null // a message doesn't go out of date
+    : CHANGES_OFTEN.has(t.key)
+      ? 180
+      : 365;
+
+/**
+ * When someone last looked after a finished section: finished it, said it's
+ * still right, or edited something in it. Null when it has no finish date.
+ */
+export function lastChecked(key: string, s: PlanSnapshot): string | null {
+  const done = s.progress[key]?.completedAt;
+  if (!done || Number.isNaN(Date.parse(done))) return null;
+  const others = [
+    s.records[key]?.checkedAt,
+    ...(s.items[key] ?? []).map((i) => i.updatedAt),
+  ];
+  return others.reduce<string>(
+    (latest, at) => (at && Date.parse(at) > Date.parse(latest) ? at : latest),
+    done,
+  );
+}
+
+/** Finished sections worth a second look, longest ago first. Three at most. */
+export function dueForReview(s: PlanSnapshot): string[] {
   if (!canEdit(s)) return [];
   return viewPlan(s)
     .filter((v) => v.standing === "complete" && !v.flag)
-    .filter((v) => {
-      const at = s.progress[v.task.key]?.completedAt;
-      return !!at && daysBetween(at, s.now) >= everyDays;
-    })
-    .map((v) => v.task.key);
+    .map((v) => ({
+      key: v.task.key,
+      every: checkEvery(v.task),
+      at: lastChecked(v.task.key, s),
+      putOff: s.records[v.task.key]?.skippedAt,
+    }))
+    .filter(
+      (x): x is typeof x & { at: string } =>
+        x.every !== null &&
+        x.at !== null &&
+        daysBetween(x.at, s.now) >= x.every &&
+        !(x.putOff && daysBetween(x.putOff, s.now) < 14),
+    )
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    .slice(0, MAX_CARDS)
+    .map((x) => x.key);
 }
 
 // ── 6. The one card on Home ─────────────────────────────────────────────────
@@ -674,6 +737,7 @@ export type HomeCard =
   | { kind: "resume"; deck: Deck; left: number; mine: boolean } // stopped partway through a deck
   | { kind: "finish"; step: NextStep } // something half saved
   | { kind: "step"; step: NextStep } // the best next thing from the cards so far
+  | { kind: "check_in"; keys: string[] } // finished a while ago: still right?
   | { kind: "next_deck"; deck: Deck } // that chunk is finished
   | { kind: "waiting"; count: number }; // only things they chose to put off
 
@@ -725,6 +789,8 @@ export function homeCard(s: PlanSnapshot, o: HomeCardInput = {}): HomeCard {
   const half = now.find((x) => x.action === "finish");
   if (half) return { kind: "finish", step: half };
   if (now[0]) return { kind: "step", step: now[0] };
+  const due = dueForReview(s);
+  if (due.length > 0) return { kind: "check_in", keys: due };
   if (deck) return { kind: "next_deck", deck };
   return steps.length > 0
     ? { kind: "waiting", count: steps.length }

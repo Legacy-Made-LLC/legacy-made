@@ -12,7 +12,12 @@
 import type { EncryptedPayload } from "@/lib/crypto/types";
 
 import { isTask } from "./catalog";
-import { sortRowKey, type Answer, type GuideRecord } from "./engine";
+import {
+  sortRowKey,
+  type Answer,
+  type GuideRecord,
+  type WhoseWords,
+} from "./engine";
 
 const PREFIX = sortRowKey("");
 
@@ -41,6 +46,7 @@ export function sealedAnswer(data: unknown): EncryptedPayload | null {
 }
 
 const ANSWERS: readonly Answer[] = ["in_place", "not_yet", "not_sure"];
+const WORDS: readonly WhoseWords[] = ["theirs", "understood"];
 const text = (x: unknown) => (typeof x === "string" ? x : undefined);
 
 /** Reads a decrypted answer, keeping only the fields it knows. */
@@ -59,6 +65,9 @@ export function parseAnswer(json: string): GuideRecord | null {
     skips: typeof x.skips === "number" ? x.skips : undefined,
     skippedAt: text(x.skippedAt),
     askingSince: text(x.askingSince),
+    checkedAt: text(x.checkedAt),
+    words: WORDS.find((a) => a === x.words),
+    wordsFor: text(x.wordsFor),
   };
   return Object.values(record).some((value) => value !== undefined)
     ? record

@@ -6,5 +6,4 @@
  *
  * To try it: EXPO_PUBLIC_GUIDED_PLANNING=1 npm run ios
  */
-export const GUIDED_PLANNING =
-  process.env.EXPO_PUBLIC_GUIDED_PLANNING === "1";
+export const GUIDED_PLANNING = process.env.EXPO_PUBLIC_GUIDED_PLANNING === "1";

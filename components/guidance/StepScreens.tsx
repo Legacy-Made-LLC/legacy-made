@@ -17,13 +17,22 @@ import {
   readyToComplete,
   viewPlan,
   viewTask,
+  whoseWords,
   type NextStep,
   type PlanSnapshot,
+  type WhoseWords,
 } from "@/lib/guidance/engine";
 import { viewPath } from "@/lib/guidance/path";
 import { askWords } from "@/lib/guidance/ask";
 import { stepLabel, stepWords } from "@/lib/guidance/words";
-import { GuideButton, Page, PILLAR_LOOK, textStyles, TickRow } from "./ui";
+import {
+  ChoiceRow,
+  GuideButton,
+  Page,
+  PILLAR_LOOK,
+  textStyles,
+  TickRow,
+} from "./ui";
 
 function StepCard({ step, s }: { step: NextStep; s: PlanSnapshot }) {
   const look = PILLAR_LOOK[TASK[step.key].pillar];
@@ -56,9 +65,7 @@ export function StartScreen({
   const [first, ...others] = steps;
   if (!first) return null;
   return (
-    <Page
-      footer={<GuideButton title="Later" look="quiet" onPress={onLater} />}
-    >
+    <Page footer={<GuideButton title="Later" look="quiet" onPress={onLater} />}>
       <Text style={textStyles.heading} accessibilityRole="header">
         {early
           ? "That's enough to start."
@@ -113,6 +120,7 @@ export function NextScreen({
   path,
   hasCards,
   onToggleComplete,
+  onWords,
   onStep,
   onCards,
   onStop,
@@ -125,6 +133,8 @@ export function NextScreen({
   path: string[];
   hasCards: boolean;
   onToggleComplete: (key: string, complete: boolean) => void;
+  /** Whose words the wish just written down is in */
+  onWords: (key: string, words: WhoseWords) => void;
   onStep: (step: NextStep) => void;
   onCards: () => void;
   onStop: () => void;
@@ -137,6 +147,15 @@ export function NextScreen({
     !lookingLater &&
     task.pillar !== "family_access" &&
     (complete || standing === "ready");
+
+  // Never filled in for them: a guess must not be passed on as someone's words.
+  const words = whoseWords(stepKey, s);
+  const asksWhoseWords =
+    isCaring(s) &&
+    !lookingLater &&
+    task.pillar === "wishes" &&
+    evidence.count > 0 &&
+    evidence.level !== "unreadable";
 
   const heading = lookingLater
     ? isCaring(s)
@@ -209,6 +228,26 @@ export function NextScreen({
         />
       )}
 
+      {asksWhoseWords && (
+        <View style={styles.block} accessibilityRole="radiogroup">
+          <Text style={[styles.listTitle, styles.gapBelow]}>
+            Whose words are these?
+          </Text>
+          <View style={styles.stack}>
+            <ChoiceRow
+              title={`${s.name}'s own words or choices`}
+              on={words === "theirs"}
+              onPress={() => onWords(stepKey, "theirs")}
+            />
+            <ChoiceRow
+              title="My best understanding"
+              on={words === "understood"}
+              onPress={() => onWords(stepKey, "understood")}
+            />
+          </View>
+        </View>
+      )}
+
       {rows.length > 1 && (
         <View style={styles.block}>
           <View style={styles.listHead}>
@@ -243,9 +282,7 @@ export function NextScreen({
                       />
                     )}
                   </View>
-                  <Text
-                    style={[styles.listName, row.isNext && styles.strong]}
-                  >
+                  <Text style={[styles.listName, row.isNext && styles.strong]}>
                     {TASK[row.key].name}
                   </Text>
                   <Text style={[styles.count, row.isNext && styles.strong]}>
@@ -283,11 +320,7 @@ export function LookScreen({
       footer={
         <>
           <GuideButton title="I found it. Write it down" onPress={onFound} />
-          <GuideButton
-            title="I'll look later"
-            look="quiet"
-            onPress={onLater}
-          />
+          <GuideButton title="I'll look later" look="quiet" onPress={onLater} />
         </>
       }
     >

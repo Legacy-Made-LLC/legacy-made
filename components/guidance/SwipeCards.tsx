@@ -7,8 +7,15 @@
  */
 
 import { Ionicons } from "@expo/vector-icons";
-import React, { useRef } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useRef } from "react";
+import {
+  AccessibilityInfo,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -125,6 +132,12 @@ function OneCard({
 }) {
   const task = TASK[taskKey];
   const words = voice(taskKey, s);
+  // A screen reader stays on the button that was tapped, so say the new card.
+  const spoken = `${task.name}. ${words.q} ${words.hint}`;
+  useEffect(() => {
+    AccessibilityInfo.announceForAccessibility(spoken);
+  }, [spoken]);
+
   const look = PILLAR_LOOK[task.pillar];
   const stillMotion = useReducedMotion();
   const x = useSharedValue(0);

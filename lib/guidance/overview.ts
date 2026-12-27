@@ -3,7 +3,9 @@
 import type { Pillar } from "./catalog";
 import {
   blockedByRole,
+  isCaring,
   viewPlan,
+  whoseWords,
   type PlanSnapshot,
   type Standing,
 } from "./engine";
@@ -14,6 +16,8 @@ export interface OverviewRow {
   name: string;
   standing: Standing;
   label: string;
+  /** Whose words a wish is in, when someone has said */
+  note?: string;
   route: string;
 }
 
@@ -50,6 +54,13 @@ const LABEL: Record<Standing, string> = {
   unsorted: "Not sorted",
 };
 
+function wordsNote(key: string, s: PlanSnapshot): string | undefined {
+  const words = whoseWords(key, s);
+  if (!words) return undefined;
+  if (words === "understood") return "A best understanding";
+  return isCaring(s) ? `In ${s.name}'s own words` : "In your own words";
+}
+
 export function planOverview(s: PlanSnapshot): Overview {
   // A helper can't invite people, so that part isn't theirs to look after.
   const views = viewPlan(s).filter((v) => !blockedByRole(v.task, s));
@@ -72,6 +83,7 @@ export function planOverview(s: PlanSnapshot): Overview {
             task.key === "family.access" && standing === "started"
               ? "Invited"
               : LABEL[standing],
+          note: wordsNote(task.key, s),
           route: sectionRoute(task.key),
         })),
     })).filter((group) => group.rows.length > 0),

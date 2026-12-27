@@ -42,7 +42,9 @@ export function stepWords(step: NextStep, s: PlanSnapshot): StepWords {
   const task = TASK[step.key];
   const caring = isCaring(s);
   const words = voice(step.key, s);
-  const reason = step.needsRoom ? `${step.reason}. ${roomNote(s)}` : step.reason;
+  const reason = step.needsRoom
+    ? `${step.reason}. ${roomNote(s)}`
+    : step.reason;
   switch (step.action) {
     case "finish": {
       const missing = viewTask(step.key, s).evidence.missing;
@@ -144,6 +146,20 @@ export function homeWords(card: HomeCard, s: PlanSnapshot): HomeWords | null {
     case "step": {
       const w = stepWords(card.step, s);
       return { over: w.reason, title: w.title, body: w.why, cta: "Start" };
+    }
+    case "check_in": {
+      const n = card.keys.length;
+      return {
+        over: "A quick check-in",
+        title: isCaring(s)
+          ? `Is this still right for ${s.name}?`
+          : "Is this still right?",
+        body:
+          n === 1
+            ? "It's been a while since one section was finished. Take a glance."
+            : `It's been a while since ${lower(n)} sections were finished. Take a glance.`,
+        cta: "Take a look",
+      };
     }
     case "next_deck": {
       const n = card.deck.keys.length;

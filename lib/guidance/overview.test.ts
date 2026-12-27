@@ -85,7 +85,16 @@ describe("the whole plan", () => {
   });
   it("shows what it can't open as locked, not empty", () => {
     const s = plan({
-      items: { financial: [{ metadata: { isEncrypted: true, encrypted: { ct: "a", iv: "b", v: 1 } } }] },
+      items: {
+        financial: [
+          {
+            metadata: {
+              isEncrypted: true,
+              encrypted: { ct: "a", iv: "b", v: 1 },
+            },
+          },
+        ],
+      },
     });
     expect(label("financial", s)).toBe("Locked on this phone");
   });

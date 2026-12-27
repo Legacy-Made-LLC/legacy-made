@@ -145,6 +145,33 @@ export function TickRow({
   );
 }
 
+/** One of a few answers, where only one can be picked. */
+export function ChoiceRow({
+  title,
+  on,
+  onPress,
+}: {
+  title: string;
+  on: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: on }}
+      style={({ pressed }) => [
+        styles.choice,
+        on && styles.choiceOn,
+        pressed && styles.pressed,
+      ]}
+    >
+      <Text style={styles.choiceText}>{title}</Text>
+      <View style={[styles.ring, on && styles.ringOn]} />
+    </Pressable>
+  );
+}
+
 export const textStyles = StyleSheet.create({
   heading: {
     fontFamily: typography.fontFamily.serif,
@@ -195,6 +222,38 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   solidLabel: { color: colors.surface },
+  choice: {
+    minHeight: 56,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: borderRadius.lg,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  choiceOn: {
+    borderColor: colors.primaryStrong,
+    backgroundColor: colors.featureInformationTint,
+  },
+  choiceText: {
+    flex: 1,
+    fontFamily: typography.fontFamily.medium,
+    fontSize: typography.sizes.body,
+    color: colors.textPrimary,
+  },
+  ring: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: colors.controlTrackOff,
+    backgroundColor: colors.surface,
+  },
+  ringOn: { borderWidth: 6, borderColor: colors.primaryStrong },
   tickRow: {
     minHeight: 60,
     flexDirection: "row",
