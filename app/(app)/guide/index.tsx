@@ -37,6 +37,7 @@ import { useGuideMemory } from "@/hooks/guidance/useGuideMemory";
 import { useGuidePlan } from "@/hooks/guidance/useGuidePlan";
 import { useGuideSave } from "@/hooks/guidance/useGuideSave";
 import { useStepOpener } from "@/hooks/guidance/useStepOpener";
+import { toast } from "@/hooks/useToast";
 import { isTask } from "@/lib/guidance/catalog";
 import {
   enoughForNow,
@@ -161,10 +162,18 @@ function GuideScreen() {
       setStage({ on: "waiting" });
       void (async () => {
         let items = await refreshItems();
+        if (!items) {
+          // No signal. What they typed is in the form's hands; don't guess.
+          toast.error({
+            message: "We couldn't check your plan just now. Try again in a bit.",
+          });
+          goHome();
+          return;
+        }
         const item = items[key]?.find((i) => i.id === params.item);
         if (item?.completionStatus === "draft") {
           await finishItem(key, item.id);
-          items = await refreshItems();
+          items = (await refreshItems()) ?? items;
         }
         setRecent(NOTHING_RECENT);
         // They tapped Done without writing anything: nothing to celebrate.
@@ -181,6 +190,7 @@ function GuideScreen() {
     else showCards(snapshot);
   }, [
     finishItem,
+    goHome,
     link,
     params.go,
     params.item,
@@ -345,6 +355,7 @@ function GuideScreen() {
     content = (
       <CheckScreen
         s={s}
+        onLater={goHome}
         onReopen={(key) =>
           saveStatus(
             key,
@@ -378,7 +389,13 @@ function GuideScreen() {
     <View
       style={[styles.screen, { paddingBottom: insets.bottom + spacing.sm }]}
     >
-      <Stack.Screen options={{ headerShown: false }} />
+      {/* Swiping a card right must not also swipe the whole screen away */}
+      <Stack.Screen
+        options={{
+          headerShown: false,
+          gestureEnabled: stage.on !== "cards" && stage.on !== "waiting",
+        }}
+      />
       {content}
     </View>
   );

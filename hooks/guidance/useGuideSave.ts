@@ -99,8 +99,6 @@ export function useGuideSave() {
         );
       return { queryKey, before };
     },
-    // A moment without signal shouldn't lose an answer.
-    retry: 2,
     onError: (error, change, context) => {
       logger.error("Couldn't save a guided planning change", error);
       if (!context) return;

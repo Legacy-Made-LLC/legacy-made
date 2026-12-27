@@ -1,7 +1,7 @@
 /** Shared pieces of the guided screens. */
 
 import { Ionicons } from "@expo/vector-icons";
-import React from "react";
+import React, { useRef } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -46,6 +46,8 @@ export const PILLAR_LOOK: Record<
   },
 };
 
+const DOUBLE_TAP_MS = 600;
+
 interface GuideButtonProps {
   title: string;
   onPress: () => void;
@@ -62,9 +64,17 @@ export function GuideButton({
   disabled = false,
   style,
 }: GuideButtonProps) {
+  // A double tap would open the next screen twice
+  const lastPress = useRef(0);
+  const handlePress = () => {
+    const now = Date.now();
+    if (now - lastPress.current < DOUBLE_TAP_MS) return;
+    lastPress.current = now;
+    onPress();
+  };
   return (
     <Pressable
-      onPress={onPress}
+      onPress={handlePress}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityState={{ disabled }}

@@ -54,7 +54,7 @@ export function GuideHomeCard({ fallback }: { fallback: React.ReactNode }) {
     onPath ?? (card.kind === "step" || card.kind === "finish" ? card.step : null);
   const shown = onPath
     ? {
-        over: `${view.done} of ${view.rows.length} steps done`,
+        over: `${view.done} of ${view.rows.length} steps done${onPath.needsRoom ? ". Next is included with a paid plan" : ""}`,
         title: `Next: ${stepWords(onPath, s).title}`,
         body: stepWords(onPath, s).why,
         cta: "Keep going",

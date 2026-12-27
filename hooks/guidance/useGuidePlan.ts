@@ -43,9 +43,15 @@ export interface GuidePlan {
   status: "loading" | "ready" | "error";
   snapshot: PlanSnapshot;
   items: Items;
-  /** Reads saved items again. Call when coming back from a form. */
-  refreshItems: () => Promise<Items>;
+  /**
+   * Reads saved items again. Call when coming back from a form.
+   * Null when they couldn't be read, which never means nothing is saved.
+   */
+  refreshItems: () => Promise<Items | null>;
 }
+
+/** Without signal a read can wait forever. Stop waiting after this long. */
+const REFRESH_LIMIT_MS = 8_000;
 
 const NO_ITEMS: Items = {};
 const NO_ANSWERS: Answers = {};
@@ -125,10 +131,17 @@ export function useGuidePlan(): GuidePlan {
   });
 
   const refreshItems = useCallback(async () => {
-    if (!planId) return NO_ITEMS;
+    if (!planId) return null;
     const queryKey = guideKeys.items(planId);
-    await queryClient.refetchQueries({ queryKey, exact: true });
-    return queryClient.getQueryData<Items>(queryKey) ?? NO_ITEMS;
+    const readAt = () => queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0;
+    const before = readAt();
+    await Promise.race([
+      queryClient.refetchQueries({ queryKey, exact: true }),
+      new Promise((resolve) => setTimeout(resolve, REFRESH_LIMIT_MS)),
+    ]);
+    return readAt() > before
+      ? (queryClient.getQueryData<Items>(queryKey) ?? null)
+      : null;
   }, [planId, queryClient]);
 
   // A failed refresh keeps what was already loaded, so a moment without
@@ -137,11 +150,18 @@ export function useGuidePlan(): GuidePlan {
   const failed =
     queries.some((q) => q.isError && q.data === undefined) ||
     (!!limitsError && entitlements === DEFAULT_ENTITLEMENTS);
+  // Saved items and answers only ever load with the key in hand. Once they
+  // have, the key being reloaded (back from the background) changes nothing.
   const loaded =
-    keyReady &&
     !limitsLoading &&
     !failed &&
     queries.every((q) => q.data !== undefined);
+
+  // No key and none on its way: wait for nothing, show today's card.
+  const keyMissing =
+    !!planId &&
+    !keyReady &&
+    (!crypto || (!crypto.isLoading && !crypto.isActiveDEKLoading));
 
   const progressRows = progressQuery.data;
   const contacts = contactsQuery.data;
@@ -188,7 +208,7 @@ export function useGuidePlan(): GuidePlan {
   ]);
 
   return {
-    status: loaded ? "ready" : failed ? "error" : "loading",
+    status: loaded ? "ready" : failed || keyMissing ? "error" : "loading",
     snapshot,
     items,
     refreshItems,

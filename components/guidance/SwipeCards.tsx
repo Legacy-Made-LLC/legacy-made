@@ -123,6 +123,8 @@ function OneCard({
   const x = useSharedValue(0);
   const fade = useSharedValue(1);
   const leaving = useRef<Swipe | null>(null);
+  // Same thing for the gesture: once a card is on its way, a finger can't stop it
+  const isLeaving = useSharedValue(false);
 
   const finish = () => {
     const answer = leaving.current;
@@ -135,9 +137,11 @@ function OneCard({
   const leave = (answer: Swipe) => {
     if (leaving.current) return;
     leaving.current = answer;
+    isLeaving.value = true;
     undoSlide.current = () => {
       if (!leaving.current) return false;
       leaving.current = null;
+      isLeaving.value = false;
       undoSlide.current = null;
       cancelAnimation(x);
       cancelAnimation(fade);
@@ -149,9 +153,11 @@ function OneCard({
       finish();
       return;
     }
-    const done = (finished?: boolean) => {
+    // Runs even if the slide was cut short, so an answer is never left hanging.
+    // Undo clears `leaving` first, which makes this do nothing.
+    const done = () => {
       "worklet";
-      if (finished) runOnJS(finish)();
+      runOnJS(finish)();
     };
     if (answer === "right" || answer === "left")
       x.value = withTiming(
@@ -174,10 +180,11 @@ function OneCard({
     .activeOffsetX([-12, 12])
     .failOffsetY([-16, 16])
     .onUpdate((e) => {
-      x.value = e.translationX;
+      if (!isLeaving.value) x.value = e.translationX;
     })
-    .onEnd((e) => {
-      runOnJS(release)(e.translationX);
+    .onEnd((e, finished) => {
+      // Interrupted, by a call for example: put the card back, answer nothing
+      runOnJS(release)(finished ? e.translationX : 0);
     });
 
   const cardStyle = useAnimatedStyle(() => ({

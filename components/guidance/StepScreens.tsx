@@ -314,10 +314,12 @@ export function CheckScreen({
   s,
   onReopen,
   onContinue,
+  onLater,
 }: {
   s: PlanSnapshot;
   onReopen: (key: string) => void;
   onContinue: (markComplete: string[]) => void;
+  onLater: () => void;
 }) {
   const [left, setLeft] = useState<string[]>([]);
   const ready = readyToComplete(s);
@@ -328,14 +330,17 @@ export function CheckScreen({
   return (
     <Page
       footer={
-        <GuideButton
-          title={
-            marking.length > 0
-              ? `Mark ${marking.length} complete and continue`
-              : "Continue"
-          }
-          onPress={() => onContinue(marking)}
-        />
+        <>
+          <GuideButton
+            title={
+              marking.length > 0
+                ? `Mark ${marking.length} complete and continue`
+                : "Continue"
+            }
+            onPress={() => onContinue(marking)}
+          />
+          <GuideButton title="Not now" look="quiet" onPress={onLater} />
+        </>
       }
     >
       <Text style={styles.heading} accessibilityRole="header">

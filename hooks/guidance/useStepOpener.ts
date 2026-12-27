@@ -2,7 +2,7 @@
 
 import { randomUUID } from "expo-crypto";
 import { type Href, useRouter } from "expo-router";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 
 import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import { TASK, type QuotaKey } from "@/lib/guidance/catalog";
@@ -25,6 +25,7 @@ const isOpenable = (item: object): item is GuideItem =>
 export function useStepOpener() {
   const router = useRouter();
   const { showUpgradePrompt } = useUpgradePrompt();
+  const lastOpened = useRef(0);
 
   return useCallback(
     (
@@ -32,6 +33,11 @@ export function useStepOpener() {
       s: PlanSnapshot,
       memory: { path: string[]; setPath: (path: string[]) => void },
     ) => {
+      // A double tap would open two forms, one on top of the other
+      const now = Date.now();
+      if (now - lastOpened.current < 600) return;
+      lastOpened.current = now;
+
       const { key, action } = step;
       memory.setPath(pathWith(memory.path, key, s));
 
