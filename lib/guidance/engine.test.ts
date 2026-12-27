@@ -7,6 +7,7 @@ import {
   decideNudge,
   dueForReview,
   guideStatus,
+  homeCard,
   nextDeck,
   nowHelps,
   rankSteps,
@@ -503,6 +504,112 @@ describe("reminders", () => {
   });
 });
 
+describe("the one card on Home", () => {
+  const first = CATALOG.filter((t) => t.deck === "first").map((t) => t.key);
+  const answers = (
+    keys: string[],
+    answer: GuideRecord["answer"] = "not_yet",
+    answeredBy = "dan",
+  ) =>
+    Object.fromEntries(
+      keys.map((k) => [k, { answer, answeredAt: NOW, answeredBy }]),
+    );
+  const DRAFT = {
+    ...GOOD["contacts.primary"],
+    completionStatus: "draft" as const,
+  };
+  it("starts a new person with the first deck, even when onboarding left a half-filled contact", () => {
+    expect(
+      homeCard(plan({ items: { "contacts.primary": [DRAFT] } })),
+    ).toMatchObject({ kind: "begin", deck: { id: "first" } });
+  });
+  it("shows a longtime user what they've done before asking anything", () => {
+    const s = plan({
+      items: { pets: [GOOD.pets], financial: [GOOD.financial] },
+    });
+    expect(homeCard(s)).toEqual({ kind: "review", ready: 2 });
+    expect(homeCard(s, { reviewed: true }).kind).toBe("begin");
+  });
+  it("picks up where they left off, before anything else they could do", () => {
+    const s = plan({
+      records: answers(first.slice(0, 4)),
+      items: { "contacts.primary": [DRAFT] },
+    });
+    expect(homeCard(s, { viewer: "dan" })).toMatchObject({
+      kind: "resume",
+      left: first.length - 4,
+      mine: true,
+    });
+    expect(homeCard(s, { viewer: "linda" })).toMatchObject({
+      kind: "resume",
+      mine: false,
+    });
+  });
+  it("then finishes what's half done, then gives one step, then the next chunk", () => {
+    const s = plan({
+      records: answers(first),
+      items: { insurance: [{ metadata: { provider: "Co" } }] },
+    });
+    expect(homeCard(s)).toMatchObject({
+      kind: "finish",
+      step: { key: "insurance" },
+    });
+    s.items.insurance = [GOOD.insurance];
+    expect(homeCard(s)).toMatchObject({
+      kind: "step",
+      step: { key: "contacts.primary" },
+    });
+    for (const k of first) s.items[k] = [GOOD[k]];
+    expect(homeCard(s)).toMatchObject({
+      kind: "next_deck",
+      deck: { id: "access" },
+    });
+  });
+  it("moves on from things they put off, and is honest when that's all that's left", () => {
+    const later = { answer: "not_yet" as const, skips: 1, skippedAt: NOW };
+    const s = plan({
+      records: { ...answers(first), "contacts.primary": later },
+    });
+    expect(homeCard(s)).toMatchObject({ kind: "step" });
+    expect((homeCard(s) as { step: { key: string } }).step.key).not.toBe(
+      "contacts.primary",
+    );
+    const all = plan({
+      records: Object.fromEntries(CATALOG.map((t) => [t.key, later])),
+    });
+    expect(homeCard(all)).toMatchObject({ kind: "waiting" });
+    expect(homeCard({ ...all, now: "2027-01-20T00:00:00Z" }).kind).toBe("step"); // comes back
+  });
+  it("keeps the backup prompt first, but never in front of a loss, a viewer or a loading plan", () => {
+    const o = { backupDue: true };
+    expect(
+      homeCard(plan({ records: answers(first.slice(0, 2)) }), o).kind,
+    ).toBe("backup");
+    expect(homeCard(plan({ passed: true }), o).kind).toBe("resting");
+    expect(homeCard(plan({ mode: "viewer" }), o).kind).toBe("view_only");
+    expect(homeCard(plan({ loaded: false }), o).kind).toBe("loading");
+  });
+  it("never says done while a card is still unseen", () => {
+    // Someone who set aside everything they could still gets offered the heavier decks
+    const s = plan({
+      progress: Object.fromEntries(
+        CATALOG.filter((t) => t.skippable && !DECKS[t.deck].sensitive).map(
+          (t) => [t.key, { status: "not_applicable" as const }],
+        ),
+      ),
+      items: {
+        "contacts.primary": [GOOD["contacts.primary"]],
+        "contacts.backup": [GOOD["contacts.backup"]],
+        "family.access": [GOOD["family.access"]],
+      },
+    });
+    expect(homeCard(s)).toMatchObject({
+      kind: "next_deck",
+      deck: { id: "care" },
+    });
+  });
+});
+
 describe("5,000 simulated people", () => {
   it("everyone can finish, nobody gets stuck, nothing completes by itself", () => {
     let seed = 7;
@@ -525,6 +632,11 @@ describe("5,000 simulated people", () => {
         hitLimit = false;
       for (;;) {
         if (++turns > 400) throw new Error("stuck");
+        const card = p % 25 < 8 ? homeCard(s, { reviewed: true }) : null;
+        if (card?.kind === "done") {
+          expect(nextDeck(s)).toBeNull();
+          expect(rankSteps(s)).toEqual([]);
+        }
         const deck = nextDeck(s);
         if (deck) {
           for (const key of deck.keys) {
@@ -576,5 +688,5 @@ describe("5,000 simulated people", () => {
     }
     expect(longest).toBeLessThan(60);
     expect(paywalled).toBeGreaterThan(2000); // nearly everyone on Free meets it before finishing
-  });
+  }, 30_000);
 });

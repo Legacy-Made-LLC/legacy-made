@@ -8,7 +8,7 @@ The LGPS sorts a plan with short decks of swipe cards, compares the answers with
 | ----------------------------- | -------------------------------------------------------------------------------- |
 | `lib/guidance/catalog.ts`     | The 27 existing task keys plus `family.access`, with owner and caregiver wording |
 | `lib/guidance/engine.ts`      | Evidence check, standing, decks, swipes, next step, reminder timing              |
-| `lib/guidance/engine.test.ts` | 28 tests, including 22,400 combinations and 5,000 simulated people               |
+| `lib/guidance/engine.test.ts` | 35 tests, including 22,400 combinations and 5,000 simulated people               |
 
 ## Rules
 
@@ -27,6 +27,22 @@ The LGPS sorts a plan with short decks of swipe cards, compares the answers with
 ## How it fits with caregiver mode (1.5.0)
 
 It is based on `main` and touches no file that the 1.5.0 branches change. It also type-checks against `feat/plan-delete`, where all 27 task keys match. Plan limits, plan records, keys, onboarding and the Plans tab all follow the 1.5.0 design.
+
+## Where it lives: the one card on Home
+
+`homeCard()` is meant to replace the "Continue where you left off" chain in `hooks/useHomeGuidance.ts`. Onboarding doesn't change, and nothing opens by itself. The first match wins:
+
+1. `backup`: the existing backup prompt, from `useKeyBackupNudge`
+2. `review`: they already use the app, so show what's saved first
+3. `begin`: nothing sorted yet
+4. `resume`: stopped partway through a deck
+5. `finish`: something half saved
+6. `step`: the best next thing from their answers
+7. `next_deck`: that chunk is finished
+8. `waiting`: only things they put off are left
+9. `done`
+
+"Add a trusted contact" becomes an ordinary step (`family.access`) instead of its own card. How far someone got in a deck is worked out from their answers, so there is nothing extra to store. Loading, view-only and after-a-death states come before all of these.
 
 ## Proposed: the person a plan is about doesn't use a contact spot (L14)
 

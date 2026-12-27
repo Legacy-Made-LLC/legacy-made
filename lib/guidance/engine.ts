@@ -383,6 +383,12 @@ export function nextDeck(s: PlanSnapshot): Deck | null {
     if (deck.sensitive && helpful < TRUST_BEFORE_SENSITIVE) continue;
     return deck;
   }
+  // Nothing lighter is left to do or to ask, so offer a heavier deck rather than claim it's all done.
+  if (rankSteps(s).length === 0)
+    for (const id of DECK_ORDER) {
+      const deck = buildDeck(id, s);
+      if (deck.keys.length > 0) return deck;
+    }
   return null;
 }
 
@@ -565,6 +571,15 @@ export function rankSteps(s: PlanSnapshot): NextStep[] {
   return steps.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
 }
 
+/** Put off for now: skipped in the last two weeks, or a conversation started this week. */
+export function isSnoozed(step: NextStep, s: PlanSnapshot): boolean {
+  const r = s.records[step.key];
+  return (
+    (!!r?.skippedAt && daysBetween(r.skippedAt, s.now) < 14) ||
+    (!!r?.askingSince && daysBetween(r.askingSince, s.now) < 7)
+  );
+}
+
 /** Saved info looks usable. Offer "Mark complete"; never do it silently. */
 export const readyToComplete = (s: PlanSnapshot) =>
   canEdit(s)
@@ -594,7 +609,76 @@ export function dueForReview(s: PlanSnapshot, everyDays = 180): string[] {
     .map((v) => v.task.key);
 }
 
-// ── 6. Who counts toward the trusted-contact limit ─────────────────────────
+// ── 6. The one card on Home ─────────────────────────────────────────────────
+
+/**
+ * Replaces "Continue where you left off". Always the same spot, always one
+ * thing to do. Opens nothing by itself: the person taps when they're ready.
+ */
+export type HomeCard =
+  | { kind: "loading" | "resting" | "view_only" | "done" }
+  | { kind: "backup" } // the app's existing prompt; losing access is worse than losing your place
+  | { kind: "review"; ready: number } // already used the app: show what's here before asking anything
+  | { kind: "begin"; deck: Deck } // nothing sorted yet
+  | { kind: "resume"; deck: Deck; left: number; mine: boolean } // stopped partway through a deck
+  | { kind: "finish"; step: NextStep } // something half saved
+  | { kind: "step"; step: NextStep } // the best next thing from the cards so far
+  | { kind: "next_deck"; deck: Deck } // that chunk is finished
+  | { kind: "waiting"; count: number }; // only things they chose to put off
+
+export interface HomeCardInput {
+  /** From the app's existing useKeyBackupNudge */
+  backupDue?: boolean;
+  /** They've been shown what was already saved */
+  reviewed?: boolean;
+  /** Who is looking, so nobody is told they left off where someone else did */
+  viewer?: string;
+}
+
+export function homeCard(s: PlanSnapshot, o: HomeCardInput = {}): HomeCard {
+  const status = guideStatus(s);
+  if (status !== "active") return { kind: status };
+  if (o.backupDue) return { kind: "backup" };
+
+  const sorted = (key: string) =>
+    !!s.records[key]?.answer || s.progress[key]?.status === "not_applicable";
+  const deck = nextDeck(s);
+  const steps = rankSteps(s);
+
+  if (!CATALOG.some((t) => sorted(t.key))) {
+    const ready = readyToComplete(s).length;
+    if (!o.reviewed && (ready >= 2 || conflicts(s).length > 0))
+      return { kind: "review", ready };
+    if (deck) return { kind: "begin", deck };
+  }
+  if (deck) {
+    const done = CATALOG.filter((t) => t.deck === deck.id && sorted(t.key));
+    if (done.length > 0) {
+      const last = done
+        .map((t) => s.records[t.key])
+        .filter((r) => r?.answeredAt)
+        .sort(
+          (a, b) => Date.parse(b!.answeredAt!) - Date.parse(a!.answeredAt!),
+        )[0];
+      return {
+        kind: "resume",
+        deck,
+        left: deck.keys.length,
+        mine: !last?.answeredBy || !o.viewer || last.answeredBy === o.viewer,
+      };
+    }
+  }
+  const now = steps.filter((x) => !isSnoozed(x, s));
+  const half = now.find((x) => x.action === "finish");
+  if (half) return { kind: "finish", step: half };
+  if (now[0]) return { kind: "step", step: now[0] };
+  if (deck) return { kind: "next_deck", deck };
+  return steps.length > 0
+    ? { kind: "waiting", count: steps.length }
+    : { kind: "done" };
+}
+
+// ── 7. Who counts toward the trusted-contact limit ─────────────────────────
 
 /** The parts of a trusted_contacts row the limit needs. */
 export interface PlanContact {
@@ -619,7 +703,7 @@ export const canInviteSubject = (
     (c) => c.isPlanSubject && ["pending", "accepted"].includes(c.accessStatus),
   );
 
-// ── 7. Whether to send a reminder ───────────────────────────────────────────
+// ── 8. Whether to send a reminder ───────────────────────────────────────────
 
 export interface NudgeInput {
   enabled: boolean;
