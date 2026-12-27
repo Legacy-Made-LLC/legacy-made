@@ -20,6 +20,7 @@ import {
   CATALOG,
   DECKS,
   DECK_ORDER,
+  MAX_CARDS,
   TASK,
   type CatalogTask,
   type DeckId,
@@ -345,7 +346,7 @@ export interface Deck {
   keys: string[];
 }
 
-/** Helpful things in place before a sensitive deck is suggested unasked. */
+/** Same bar as the sensitive sets, for suggesting a sensitive step. */
 export const TRUST_BEFORE_SENSITIVE = 5;
 
 export type GuideStatus = "loading" | "view_only" | "resting" | "active";
@@ -362,17 +363,40 @@ export const guideStatus = (s: PlanSnapshot): GuideStatus =>
 
 const canEdit = (s: PlanSnapshot) => guideStatus(s) === "active";
 
+/**
+ * Which set a card belongs to for this person. Sign-up may already have a
+ * first contact, so that card is never asked and email takes its place:
+ * everyone's first set is three cards.
+ */
+const deckOf = (t: CatalogTask, s: PlanSnapshot): DeckId =>
+  t.key === "digital.email" &&
+  !s.records["contacts.primary"]?.answer &&
+  readEvidence("contacts.primary", s.items["contacts.primary"]).count > 0
+    ? "first"
+    : t.deck;
+
 /** Only unanswered cards. Anything saved, sorted, complete or set aside is left out. */
 export function buildDeck(id: DeckId, s: PlanSnapshot): Deck {
   const keys = canEdit(s)
     ? CATALOG.filter(
         (t) =>
-          t.deck === id &&
+          deckOf(t, s) === id &&
           viewTask(t.key, s).standing === "unsorted" &&
           !blockedByRole(t, s),
       ).map((t) => t.key)
     : [];
   return { id, title: DECKS[id].title, sensitive: DECKS[id].sensitive, keys };
+}
+
+/**
+ * Two "Not yet" answers in a set and nothing else: stop asking and offer one
+ * step. More questions wouldn't change the suggestion, only how it feels.
+ */
+export function enoughForNow(id: DeckId, s: PlanSnapshot): boolean {
+  const answers = CATALOG.filter((t) => deckOf(t, s) === id)
+    .map((t) => s.records[t.key]?.answer)
+    .filter(Boolean);
+  return answers.length >= 2 && answers.every((a) => a === "not_yet");
 }
 
 /** Only the owner can invite people (API rule today). */
@@ -381,19 +405,30 @@ const blockedByRole = (t: CatalogTask, s: PlanSnapshot) =>
 
 export function nextDeck(s: PlanSnapshot): Deck | null {
   const helpful = viewPlan(s).filter(isHelpful).length;
-  for (const id of DECK_ORDER) {
-    const deck = buildDeck(id, s);
-    if (deck.keys.length === 0) continue;
-    if (deck.sensitive && helpful < TRUST_BEFORE_SENSITIVE) continue;
-    return deck;
-  }
-  // Nothing lighter is left to do or to ask, so offer a heavier deck rather than claim it's all done.
-  if (rankSteps(s).length === 0)
+  const pick = (ready: (id: DeckId) => boolean): Deck | null => {
+    const skipped: Deck[] = [];
     for (const id of DECK_ORDER) {
       const deck = buildDeck(id, s);
-      if (deck.keys.length > 0) return deck;
+      if (deck.keys.length === 0 || !ready(id)) continue;
+      if (!enoughForNow(id, s)) return deck;
+      skipped.push(deck);
     }
-  return null;
+    // Cards left behind by stopping early come back together, once the rest are done.
+    const same = skipped.filter((d) => d.sensitive === skipped[0].sensitive);
+    return skipped.length > 0
+      ? {
+          id: same[0].id,
+          title: "A few we skipped",
+          sensitive: same[0].sensitive,
+          keys: same.flatMap((d) => d.keys).slice(0, MAX_CARDS),
+        }
+      : null;
+  };
+  // Nothing lighter is left to do or to ask, so offer a heavier deck rather than claim it's all done.
+  return (
+    pick((id) => helpful >= DECKS[id].after) ??
+    (rankSteps(s).length === 0 ? pick(() => true) : null)
+  );
 }
 
 // ── 4. What a swipe does ────────────────────────────────────────────────────
@@ -655,8 +690,10 @@ export function homeCard(s: PlanSnapshot, o: HomeCardInput = {}): HomeCard {
       return { kind: "review", ready };
     if (deck) return { kind: "begin", deck };
   }
-  if (deck) {
-    const done = CATALOG.filter((t) => t.deck === deck.id && sorted(t.key));
+  if (deck && !enoughForNow(deck.id, s)) {
+    const done = CATALOG.filter(
+      (t) => deckOf(t, s) === deck.id && sorted(t.key),
+    );
     if (done.length > 0) {
       const last = done
         .map((t) => s.records[t.key])

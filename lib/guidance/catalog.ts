@@ -16,7 +16,16 @@ export type QuotaKey =
 export type Need = "emergency" | "hours" | "days" | "weeks" | "lasting";
 
 export type DeckId =
-  "first" | "access" | "home" | "care" | "farewell" | "words";
+  | "first"
+  | "access"
+  | "home"
+  | "people"
+  | "papers"
+  | "care"
+  | "final"
+  | "farewell"
+  | "heart"
+  | "words";
 
 export interface Voice {
   /** The question on the card */
@@ -44,21 +53,39 @@ export interface CatalogTask {
   care: Voice;
 }
 
-export const DECKS: Record<DeckId, { title: string; sensitive: boolean }> = {
-  first: { title: "The essentials", sensitive: false },
-  access: { title: "Getting in", sensitive: false },
-  home: { title: "People and home", sensitive: false },
-  care: { title: "Care wishes", sensitive: true },
-  farewell: { title: "Saying goodbye", sensitive: true },
-  words: { title: "In your words", sensitive: true },
+/** Small on purpose: a couple of minutes, then one real step. */
+export const MAX_CARDS = 3;
+
+/**
+ * `after`: how many helpful things should be in place before a set is offered.
+ * Wills and "what matters most" wait for one win; the hardest topics for five.
+ */
+export const DECKS: Record<
+  DeckId,
+  { title: string; sensitive: boolean; after: number }
+> = {
+  first: { title: "The essentials", sensitive: false, after: 0 },
+  access: { title: "Getting in", sensitive: false, after: 0 },
+  home: { title: "Home and pets", sensitive: false, after: 0 },
+  people: { title: "People to know", sensitive: false, after: 0 },
+  papers: { title: "Papers and priorities", sensitive: false, after: 1 },
+  care: { title: "Care wishes", sensitive: true, after: 5 },
+  final: { title: "Final wishes", sensitive: true, after: 5 },
+  farewell: { title: "Saying goodbye", sensitive: true, after: 5 },
+  heart: { title: "For your people", sensitive: true, after: 5 },
+  words: { title: "In your words", sensitive: true, after: 5 },
 };
 
 export const DECK_ORDER: DeckId[] = [
   "first",
   "access",
   "home",
+  "people",
+  "papers",
   "care",
+  "final",
   "farewell",
+  "heart",
   "words",
 ];
 
@@ -138,7 +165,7 @@ export const CATALOG: CatalogTask[] = [
     key: "digital.email",
     name: "Email",
     need: "days",
-    deck: "first",
+    deck: "access",
     minutes: 1,
     helps: "how to reach the main email",
     self: v(
@@ -178,7 +205,7 @@ export const CATALOG: CatalogTask[] = [
     key: "pets",
     name: "Pets",
     need: "hours",
-    deck: "first",
+    deck: "home",
     minutes: 2,
     helps: "who will care for the pets",
     self: v(
@@ -198,7 +225,7 @@ export const CATALOG: CatalogTask[] = [
     key: "wishes.carePrefs.whatMatters",
     name: "What Matters Most",
     need: "emergency",
-    deck: "first",
+    deck: "papers",
     minutes: 2,
     helps: "what matters most",
     self: v(
@@ -218,7 +245,7 @@ export const CATALOG: CatalogTask[] = [
     key: "documents.legal",
     name: "Legal Documents",
     need: "days",
-    deck: "first",
+    deck: "papers",
     minutes: 3,
     helps: "where the legal documents are",
     self: v(
@@ -279,7 +306,7 @@ export const CATALOG: CatalogTask[] = [
     key: "digital.social",
     name: "Social Media",
     need: "weeks",
-    deck: "access",
+    deck: "people",
     minutes: 2,
     helps: "what to do with social accounts",
     self: v(
@@ -302,7 +329,7 @@ export const CATALOG: CatalogTask[] = [
     quota: "trusted_contacts",
     skippable: true,
     need: "hours",
-    deck: "access",
+    deck: "people",
     minutes: 2,
     helps: "how to open this plan",
     self: v(
@@ -344,7 +371,7 @@ export const CATALOG: CatalogTask[] = [
     key: "people",
     name: "Important People",
     need: "days",
-    deck: "home",
+    deck: "people",
     minutes: 3,
     helps: "who else should hear",
     self: v(
@@ -384,7 +411,7 @@ export const CATALOG: CatalogTask[] = [
     key: "documents.other",
     name: "Other Documents",
     need: "weeks",
-    deck: "home",
+    deck: "papers",
     minutes: 3,
     helps: "where the other papers are",
     self: v(
@@ -465,7 +492,7 @@ export const CATALOG: CatalogTask[] = [
     key: "wishes.endOfLife.organDonation",
     name: "Organ Donation",
     need: "hours",
-    deck: "care",
+    deck: "final",
     minutes: 1,
     helps: "the organ donation decision",
     self: v(
@@ -486,7 +513,7 @@ export const CATALOG: CatalogTask[] = [
     key: "wishes.endOfLife.setting",
     name: "End-of-Life Setting",
     need: "emergency",
-    deck: "farewell",
+    deck: "final",
     minutes: 2,
     helps: "where care should happen",
     self: v(
@@ -506,7 +533,7 @@ export const CATALOG: CatalogTask[] = [
     key: "wishes.endOfLife.afterDeath",
     name: "After-Death Preferences",
     need: "days",
-    deck: "farewell",
+    deck: "final",
     minutes: 2,
     helps: "burial or cremation wishes",
     self: v(
@@ -567,7 +594,7 @@ export const CATALOG: CatalogTask[] = [
     key: "wishes.values.hardSituations",
     name: "Hard Situations",
     need: "days",
-    deck: "words",
+    deck: "heart",
     minutes: 4,
     helps: "how to handle disagreements",
     self: v(
@@ -587,7 +614,7 @@ export const CATALOG: CatalogTask[] = [
     key: "wishes.values.lovedOnesKnow",
     name: "What Loved Ones Should Know",
     need: "lasting",
-    deck: "words",
+    deck: "heart",
     minutes: 4,
     helps: "what you wanted them to know",
     self: v(

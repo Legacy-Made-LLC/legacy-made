@@ -6,6 +6,7 @@ import {
   contactsCounted,
   decideNudge,
   dueForReview,
+  enoughForNow,
   guideStatus,
   homeCard,
   nextDeck,
@@ -95,9 +96,9 @@ describe("catalog covers the app", () => {
     expect(CATALOG).toHaveLength(28);
     expect(new Set(CATALOG.map((t) => t.key)).size).toBe(28);
   });
-  it("puts every task in a deck of 7 or fewer", () => {
+  it("puts every task in a set of three cards or fewer", () => {
     for (const d of DECK_ORDER)
-      expect(CATALOG.filter((t) => t.deck === d).length).toBeLessThanOrEqual(7);
+      expect(CATALOG.filter((t) => t.deck === d).length).toBeLessThanOrEqual(3);
   });
   it("names the person in every caregiver question and never says 'your'", () => {
     for (const t of CATALOG) {
@@ -569,13 +570,10 @@ describe("the one card on Home", () => {
     expect(homeCard(s, { reviewed: true }).kind).toBe("begin");
   });
   it("picks up where they left off, before anything else they could do", () => {
-    const s = plan({
-      records: answers(first.slice(0, 4)),
-      items: { "contacts.primary": [DRAFT] },
-    });
+    const s = plan({ records: answers(first.slice(0, 1)) });
     expect(homeCard(s, { viewer: "dan" })).toMatchObject({
       kind: "resume",
-      left: first.length - 4,
+      left: 2,
       mine: true,
     });
     expect(homeCard(s, { viewer: "linda" })).toMatchObject({
@@ -648,6 +646,74 @@ describe("the one card on Home", () => {
   });
 });
 
+describe("small sets that stop early", () => {
+  const no = { answer: "not_yet" as const },
+    yes = { answer: "in_place" as const };
+  it("asks everyone three cards first, with or without a contact from sign-up", () => {
+    expect(nextDeck(plan())?.keys).toEqual([
+      "contacts.primary",
+      "financial",
+      "insurance",
+    ]);
+    expect(
+      nextDeck(
+        plan({
+          items: {
+            "contacts.primary": [
+              {
+                title: "Alex",
+                metadata: { firstName: "Alex" },
+                completionStatus: "draft",
+              },
+            ],
+          },
+        }),
+      )?.keys.sort(),
+    ).toEqual(["digital.email", "financial", "insurance"]);
+  });
+  it("two Not yet answers end the set, and Home offers a step, not the leftover card", () => {
+    const s = plan({ records: { "contacts.primary": no, financial: no } });
+    expect(enoughForNow("first", s)).toBe(true);
+    expect(homeCard(s)).toMatchObject({
+      kind: "step",
+      step: { key: "contacts.primary" },
+    });
+    expect(nextDeck(s)?.id).toBe("access");
+  });
+  it("keeps going when anything is in place or unsure", () => {
+    expect(
+      enoughForNow(
+        "first",
+        plan({ records: { "contacts.primary": yes, financial: no } }),
+      ),
+    ).toBe(false);
+    expect(
+      enoughForNow("first", plan({ records: { "contacts.primary": no } })),
+    ).toBe(false);
+  });
+  it("never asks about a will before something is saved, and always comes back for skipped cards", () => {
+    const light = CATALOG.filter(
+      (t) => !DECKS[t.deck].sensitive && t.deck !== "papers",
+    );
+    const records = Object.fromEntries(
+      light
+        .filter((t) => !["insurance", "digital.devices"].includes(t.key))
+        .map((t) => [t.key, no]),
+    );
+    expect(nextDeck(plan({ records }))).toMatchObject({
+      title: "A few we skipped",
+      keys: ["insurance", "digital.devices"].sort(
+        (a, b) =>
+          CATALOG.findIndex((t) => t.key === a) -
+          CATALOG.findIndex((t) => t.key === b),
+      ),
+    });
+    expect(nextDeck(plan({ records, items: { pets: [GOOD.pets] } }))?.id).toBe(
+      "papers",
+    );
+  });
+});
+
 describe("5,000 simulated people", () => {
   it("everyone can finish, nobody gets stuck, nothing completes by itself", () => {
     let seed = 7;
@@ -676,8 +742,12 @@ describe("5,000 simulated people", () => {
           expect(rankSteps(s)).toEqual([]);
         }
         const deck = nextDeck(s);
+        if (deck) expect(deck.keys.length).toBeLessThanOrEqual(3);
         if (deck) {
           for (const key of deck.keys) {
+            if (enoughForNow(deck.id, s)) {
+              if (deck.title !== "A few we skipped") break;
+            }
             const x = rnd();
             const r = swipe(
               key,

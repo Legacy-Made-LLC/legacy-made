@@ -8,7 +8,7 @@ The LGPS sorts a plan with short decks of swipe cards, compares the answers with
 | ----------------------------- | -------------------------------------------------------------------------------- |
 | `lib/guidance/catalog.ts`     | The 27 existing task keys plus `family.access`, with owner and caregiver wording |
 | `lib/guidance/engine.ts`      | Evidence check, standing, decks, swipes, next step, reminder timing              |
-| `lib/guidance/engine.test.ts` | 37 tests, including 22,400 combinations and 5,000 simulated people               |
+| `lib/guidance/engine.test.ts` | 41 tests, including 22,400 combinations and 5,000 simulated people               |
 
 ## Rules
 
@@ -43,6 +43,13 @@ It is based on `main` and touches no file that the 1.5.0 branches change. It als
 9. `done`
 
 "Add a trusted contact" becomes an ordinary step (`family.access`) instead of its own card. How far someone got in a deck is worked out from their answers, so there is nothing extra to store. Loading, view-only and after-a-death states come before all of these.
+
+## Three cards at a time
+
+- No set has more than three cards (`MAX_CARDS`). The first one asks who would step in first, then main accounts and insurance. If sign-up already has a contact, email takes that card's place.
+- Two "Not yet" answers with nothing else in the set end it early (`enoughForNow`), because another question wouldn't change the suggestion. The person goes straight to one step.
+- Cards left behind that way come back together as "A few we skipped", after the other sets.
+- Wills and "What Matters Most" wait until one thing is saved. The hardest topics wait for five (`after` in `DECKS`).
 
 ## Matching what the forms save
 
