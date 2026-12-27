@@ -530,6 +530,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   listRow: {
+    paddingVertical: spacing.sm,
     minHeight: 48,
     flexDirection: "row",
     alignItems: "center",

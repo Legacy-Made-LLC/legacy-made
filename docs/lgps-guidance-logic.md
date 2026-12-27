@@ -42,9 +42,9 @@ One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and qu
 
 ## What has been checked
 
-Type check, lint and all 225 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, and the switch off.
+Type check, lint and all 225 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, and the switch off. The iPhone and Android bundles build.
 
-**Not checked:** a real iPhone or Android phone, the real server, VoiceOver, large text.
+**Not checked:** a real iPhone or Android phone, the real server, VoiceOver, the system text-size setting.
 
 ## Rules
 

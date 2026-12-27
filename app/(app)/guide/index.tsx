@@ -393,7 +393,7 @@ function GuideScreen() {
       <Stack.Screen
         options={{
           headerShown: false,
-          gestureEnabled: stage.on !== "cards" && stage.on !== "waiting",
+          gestureEnabled: stage.on !== "cards",
         }}
       />
       {content}

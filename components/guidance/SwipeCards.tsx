@@ -8,7 +8,7 @@
 
 import { Ionicons } from "@expo/vector-icons";
 import React, { useRef } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -212,7 +212,12 @@ function OneCard({
                 Not yet
               </Animated.Text>
             </View>
-            <View style={styles.middle}>
+            {/* Scrolls up and down when large text needs more room */}
+            <ScrollView
+              contentContainerStyle={styles.middle}
+              alwaysBounceVertical={false}
+              showsVerticalScrollIndicator={false}
+            >
               <View style={[styles.icon, { backgroundColor: look.tint }]}>
                 <Ionicons name={look.icon} size={30} color={look.dark} />
               </View>
@@ -223,7 +228,7 @@ function OneCard({
                 {task.self.q}
               </Text>
               <Text style={styles.hint}>{task.self.hint}</Text>
-            </View>
+            </ScrollView>
           </Animated.View>
         </GestureDetector>
       </View>
@@ -333,7 +338,7 @@ const styles = StyleSheet.create({
   },
   yes: { backgroundColor: colors.primaryStrong, color: colors.surface },
   no: { backgroundColor: colors.divider, color: colors.featureInformationDark },
-  middle: { flex: 1, alignItems: "center", justifyContent: "center" },
+  middle: { flexGrow: 1, alignItems: "center", justifyContent: "center" },
   icon: {
     width: 64,
     height: 64,
