@@ -1,0 +1,178 @@
+/** Shared pieces of the guided screens. */
+
+import { Ionicons } from "@expo/vector-icons";
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
+
+import {
+  borderRadius,
+  colors,
+  componentStyles,
+  spacing,
+  typography,
+} from "@/constants/theme";
+import type { Pillar } from "@/lib/guidance/catalog";
+
+export const PILLAR_LOOK: Record<
+  Pillar,
+  { tint: string; dark: string; icon: keyof typeof Ionicons.glyphMap }
+> = {
+  important_info: {
+    tint: colors.featureInformationTint,
+    dark: colors.featureInformationDark,
+    icon: "document-text-outline",
+  },
+  wishes: {
+    tint: colors.featureWishesTint,
+    dark: colors.featureWishesDark,
+    icon: "heart-outline",
+  },
+  messages: {
+    tint: colors.featureLegacyTint,
+    dark: colors.featureLegacyDark,
+    icon: "videocam-outline",
+  },
+  family_access: {
+    tint: colors.featureFamilyTint,
+    dark: colors.featureFamilyDark,
+    icon: "people-outline",
+  },
+};
+
+interface GuideButtonProps {
+  title: string;
+  onPress: () => void;
+  /** solid: the one thing to do. outline: an equal choice. quiet: a way out. */
+  look?: "solid" | "outline" | "quiet";
+  disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
+}
+
+export function GuideButton({
+  title,
+  onPress,
+  look = "solid",
+  disabled = false,
+  style,
+}: GuideButtonProps) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      style={({ pressed }) => [
+        styles.button,
+        look === "solid" && styles.solid,
+        look === "outline" && styles.outline,
+        look === "quiet" && styles.quiet,
+        pressed && styles.pressed,
+        disabled && styles.disabled,
+        style,
+      ]}
+    >
+      <Text style={[styles.label, look === "solid" && styles.solidLabel]}>
+        {title}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** A tap target with a tick box. */
+export function TickRow({
+  title,
+  detail,
+  on,
+  onPress,
+}: {
+  title: string;
+  detail?: string;
+  on: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: on }}
+      style={({ pressed }) => [styles.tickRow, pressed && styles.pressed]}
+    >
+      <View style={[styles.box, on && styles.boxOn]}>
+        {on && <Ionicons name="checkmark" size={16} color={colors.surface} />}
+      </View>
+      <View style={styles.grow}>
+        <Text style={styles.tickTitle}>{title}</Text>
+        {detail ? <Text style={styles.tickDetail}>{detail}</Text> : null}
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  grow: { flex: 1 },
+  button: {
+    minHeight: componentStyles.button.height,
+    borderRadius: componentStyles.button.height / 2,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: spacing.lg,
+  },
+  solid: { backgroundColor: colors.primaryStrong },
+  outline: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.primaryStrong,
+  },
+  quiet: { minHeight: 48 },
+  pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
+  disabled: { opacity: 0.5 },
+  label: {
+    fontFamily: typography.fontFamily.semibold,
+    fontSize: typography.sizes.body,
+    color: colors.primaryStrong,
+    textAlign: "center",
+  },
+  solidLabel: { color: colors.surface },
+  tickRow: {
+    minHeight: 60,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: borderRadius.lg,
+  },
+  box: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    borderColor: colors.controlTrackOff,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  boxOn: {
+    backgroundColor: colors.primaryStrong,
+    borderColor: colors.primaryStrong,
+  },
+  tickTitle: {
+    fontFamily: typography.fontFamily.semibold,
+    fontSize: typography.sizes.titleSmall,
+    color: colors.textPrimary,
+  },
+  tickDetail: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.bodySmall,
+    color: colors.textSecondary,
+  },
+});
