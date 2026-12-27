@@ -695,3 +695,7 @@ export const CATALOG: CatalogTask[] = [
 export const TASK: Record<string, CatalogTask> = Object.fromEntries(
   CATALOG.map((t) => [t.key, t]),
 );
+
+/** Whether a key read from storage or the server names a real task. */
+export const isTask = (key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(TASK, key);

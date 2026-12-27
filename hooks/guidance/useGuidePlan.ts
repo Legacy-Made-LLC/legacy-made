@@ -1,0 +1,196 @@
+/**
+ * Everything the guidance logic needs about the plan on screen, decrypted on
+ * this device: status, swipe answers, saved items and room left.
+ *
+ * It says "ready" only when all of it has loaded and the plan's key is here.
+ * Anything less must never look like an empty plan.
+ */
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+
+import { useApi } from "@/api";
+import type { QuotaFeature } from "@/api/types";
+import { useEntitlements } from "@/data/EntitlementsProvider";
+import { usePlan } from "@/data/PlanProvider";
+import { useAllProgressQuery, useTrustedContactsQuery } from "@/hooks/queries";
+import { decryptString } from "@/lib/crypto/aes";
+import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
+import { decryptIfEncrypted } from "@/lib/crypto/entryEncryption";
+import { parseAnswer, sealedAnswer, taskOfRow } from "@/lib/guidance/answers";
+import type { GuideRecord, PlanSnapshot } from "@/lib/guidance/engine";
+import type { GuideItem } from "@/lib/guidance/routes";
+import { logger } from "@/lib/logger";
+import { DEFAULT_ENTITLEMENTS } from "@/lib/quota";
+import { guideKeys } from "./guideKeys";
+
+type Items = Record<string, GuideItem[]>;
+type Answers = Record<string, GuideRecord>;
+
+/** The parts of an entry, wish or message that are used here. */
+interface SavedRow {
+  id: string;
+  taskKey: string;
+  title: string | null;
+  notes: string | null;
+  metadata: Record<string, unknown>;
+  completionStatus?: string | null;
+  files?: unknown[];
+  updatedAt: string;
+}
+
+export interface GuidePlan {
+  status: "loading" | "ready" | "error";
+  snapshot: PlanSnapshot;
+  items: Items;
+  /** Reads saved items again. Call when coming back from a form. */
+  refreshItems: () => Promise<Items>;
+}
+
+const NO_ITEMS: Items = {};
+const NO_ANSWERS: Answers = {};
+
+export function useGuidePlan(): GuidePlan {
+  const queryClient = useQueryClient();
+  const { planId, isViewingSharedPlan, isReadOnly } = usePlan();
+  const { entries, wishes, messages, progress } = useApi();
+  const crypto = useOptionalCrypto();
+  const dek = crypto?.activeDEK ?? null;
+  const keyReady =
+    !!crypto && crypto.isReady && !crypto.isActiveDEKLoading && !!dek;
+
+  const progressQuery = useAllProgressQuery();
+  const contactsQuery = useTrustedContactsQuery();
+  const {
+    entitlements,
+    getRemainingQuota,
+    isLoading: limitsLoading,
+    error: limitsError,
+  } = useEntitlements();
+
+  const answersQuery = useQuery({
+    queryKey: guideKeys.answers(planId ?? ""),
+    queryFn: async (): Promise<Answers> => {
+      if (!planId || !dek) throw new Error("The plan isn't ready");
+      const answers: Answers = {};
+      for (const row of await progress.listAll(planId)) {
+        const task = taskOfRow(row.key);
+        const sealed = task ? sealedAnswer(row.data) : null;
+        if (!task || !sealed) continue;
+        try {
+          const record = parseAnswer(await decryptString(sealed, dek));
+          if (record) answers[task] = record;
+        } catch (error) {
+          // The worst case is being asked this card again.
+          logger.error("Couldn't read a guided planning answer", error);
+        }
+      }
+      return answers;
+    },
+    enabled: !!planId && keyReady,
+  });
+
+  const itemsQuery = useQuery({
+    queryKey: guideKeys.items(planId ?? ""),
+    queryFn: async (): Promise<Items> => {
+      if (!planId || !dek) throw new Error("The plan isn't ready");
+      const lists: SavedRow[][] = await Promise.all([
+        entries.listAll(planId),
+        wishes.listAll(planId),
+        messages.listAll(planId),
+      ]);
+      const items: Items = {};
+      for (const row of lists.flat()) {
+        let open = row;
+        try {
+          open = await decryptIfEncrypted(row, dek);
+        } catch (error) {
+          // Left encrypted: the logic treats it as locked, never as missing.
+          logger.error("Couldn't open a saved item for guidance", error);
+        }
+        (items[row.taskKey] ??= []).push({
+          id: open.id,
+          updatedAt: open.updatedAt,
+          title: open.title,
+          notes: open.notes,
+          metadata: open.metadata,
+          completionStatus:
+            open.completionStatus === "draft" ? "draft" : "complete",
+          files: open.files?.length ?? 0,
+        });
+      }
+      return items;
+    },
+    enabled: !!planId && keyReady,
+  });
+
+  const refreshItems = useCallback(async () => {
+    if (!planId) return NO_ITEMS;
+    const queryKey = guideKeys.items(planId);
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    return queryClient.getQueryData<Items>(queryKey) ?? NO_ITEMS;
+  }, [planId, queryClient]);
+
+  // A failed refresh keeps what was already loaded, so a moment without
+  // signal doesn't interrupt anyone. Only a failed first load is an error.
+  const queries = [progressQuery, contactsQuery, answersQuery, itemsQuery];
+  const failed =
+    queries.some((q) => q.isError && q.data === undefined) ||
+    (!!limitsError && entitlements === DEFAULT_ENTITLEMENTS);
+  const loaded =
+    keyReady &&
+    !limitsLoading &&
+    !failed &&
+    queries.every((q) => q.data !== undefined);
+
+  const progressRows = progressQuery.data;
+  const contacts = contactsQuery.data;
+  const answers = answersQuery.data ?? NO_ANSWERS;
+  const saved = itemsQuery.data ?? NO_ITEMS;
+
+  const items = useMemo<Items>(() => {
+    const people = (contacts ?? [])
+      .filter((c) => ["pending", "accepted"].includes(c.accessStatus))
+      .map((c) => ({
+        id: c.id,
+        updatedAt: c.updatedAt,
+        metadata: { accessStatus: c.accessStatus },
+      }));
+    return people.length > 0 ? { ...saved, "family.access": people } : saved;
+  }, [contacts, saved]);
+
+  const snapshot = useMemo<PlanSnapshot>(() => {
+    const room = (feature: QuotaFeature) => ({
+      left: getRemainingQuota(feature),
+    });
+    return {
+      mode: !isViewingSharedPlan ? "self" : isReadOnly ? "viewer" : "helper",
+      progress: progressRows ?? {},
+      records: answers,
+      items,
+      room: {
+        entries: room("entries"),
+        wishes: room("wishes"),
+        legacy_messages: room("legacy_messages"),
+        trusted_contacts: room("trusted_contacts"),
+      },
+      loaded,
+      now: new Date().toISOString(),
+    };
+  }, [
+    answers,
+    getRemainingQuota,
+    isReadOnly,
+    isViewingSharedPlan,
+    items,
+    loaded,
+    progressRows,
+  ]);
+
+  return {
+    status: loaded ? "ready" : failed ? "error" : "loading",
+    snapshot,
+    items,
+    refreshItems,
+  };
+}
