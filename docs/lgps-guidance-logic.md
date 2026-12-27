@@ -20,9 +20,9 @@ The switch is `lib/guidance/flag.ts`. No build profile sets it.
 | `lib/guidance/engine.ts`    | Evidence check, standing, decks, swipes, next step, reminder timing                 |
 | `lib/guidance/*.ts` (rest)  | Encrypted answer format, the three-step path, which form a step opens, screen words |
 | `hooks/guidance/`           | Loads and decrypts the plan, saves answers, remembers the current steps on device   |
-| `components/guidance/`      | Home card, swipe cards, start / what's next / look / check screens, the "Done" bar  |
+| `components/guidance/`      | Home card, swipe cards, start / what's next / look / check screens, whole plan, reminder question, the "Done" bar |
 | `app/(app)/guide/`          | The routes. The form routes show the app's existing form screens, unchanged         |
-| `lib/guidance/*.test.ts`    | 56 tests, including 22,400 combinations and 5,000 simulated people                  |
+| `lib/guidance/*.test.ts`    | 66 tests, including 22,400 combinations and 5,000 simulated people                  |
 
 One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and quick actions move into a `todaysGuidance` constant, and the guided card shows in their place when the switch is on, the plan is the person's own, and no backup prompt is due. If something it needs can't load, today's card shows instead.
 
@@ -34,15 +34,26 @@ One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and qu
 - "Done" flushes the form's own autosave, then marks that one entry finished. The section stays as it was unless the person ticks it.
 - The current three steps are kept in MMKV per plan, not on the server.
 
+## The whole plan
+
+`/guide/plan`, opened from Home. It lists all 28 parts with where each one stands, in the app's own order. It only shows and opens: each row leads to that section's normal screen.
+
+## The reminder question
+
+- Asked once, the first time someone taps "That's enough for today". It is skipped when reminders already arrive, were turned off, or were already asked about by the existing pop-up. Showing it also keeps that pop-up away.
+- It uses the existing preferences endpoint and scheduler. "Remind me" saves how often and asks for permission. The time of day isn't changed.
+- Reminders are on by default on the server, so "No thanks" saves them as off.
+
 ## Not included yet
 
 - Shared and caregiver plans. They keep today's card.
-- Reminders, the whole-plan page, and the "What brought you here?" screen.
+- Reminders that slow down when they go unopened, and new reminder wording. Both would be in the API's scheduler. The rule is written and tested here as `decideNudge()`.
+- The "What brought you here?" screen.
 - Analytics events.
 
 ## What has been checked
 
-Type check, lint and all 225 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, and the switch off. The iPhone and Android bundles build.
+Type check, lint and all 235 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, and the switch off. The iPhone and Android bundles build.
 
 **Not checked:** a real iPhone or Android phone, the real server, VoiceOver, the system text-size setting.
 
