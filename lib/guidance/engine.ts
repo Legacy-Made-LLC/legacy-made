@@ -58,6 +58,8 @@ export interface GuideRecord {
 
 /** The parts of an entry, wish or message the check needs, once decrypted. */
 export interface SavedItem {
+  /** Pets, devices and messages keep their name here, not in metadata */
+  title?: string | null;
   metadata: Record<string, unknown>;
   notes?: string | null;
   completionStatus?: "complete" | "draft";
@@ -108,6 +110,13 @@ const has = (m: Record<string, unknown>, ...keys: string[]) =>
         : x != null && x !== false;
   });
 
+/** The forms save a blank name as "Draft", so that isn't a name. */
+const named = (i: SavedItem) => !!i.title?.trim() && i.title.trim() !== "Draft";
+
+/** "How to Access" is saved as `notes`, in metadata and on the entry itself. */
+const hasAccess = (i: SavedItem) =>
+  has(i.metadata, "notes") || !!i.notes?.trim();
+
 /**
  * "Could someone act on this?" per task. Deliberately looser than "every
  * field is filled in", and sometimes stricter than what a form requires.
@@ -157,24 +166,19 @@ const CHECK: Record<
     missing: "an address or description",
   },
   pets: {
-    ok: (i) =>
-      has(i.metadata, "name") && has(i.metadata, "designatedCaretaker"),
+    ok: (i) => named(i) && has(i.metadata, "designatedCaretaker"),
     missing: "who would care for them",
   },
   "digital.email": {
-    ok: (i) =>
-      has(i.metadata, "username", "accountName") &&
-      has(i.metadata, "accessNotes"),
+    ok: (i) => (named(i) || has(i.metadata, "username")) && hasAccess(i),
     missing: "how someone would get in",
   },
   "digital.passwords": {
-    ok: (i) => has(i.metadata, "accessNotes"),
+    ok: (i) => hasAccess(i),
     missing: "where passwords are kept",
   },
   "digital.devices": {
-    ok: (i) =>
-      has(i.metadata, "service", "accountName") &&
-      has(i.metadata, "accessNotes"),
+    ok: (i) => (named(i) || has(i.metadata, "service")) && hasAccess(i),
     missing: "how someone would get in",
   },
   "digital.social": {

@@ -29,6 +29,7 @@ export interface Voice {
 
 export interface CatalogTask {
   key: string;
+  /** The section's own title in the app (locales/en/owner) */
   name: string;
   pillar: Pillar;
   quota: QuotaKey;
@@ -94,7 +95,7 @@ const msg = (r: Row): CatalogTask => ({
 export const CATALOG: CatalogTask[] = [
   info({
     key: "contacts.primary",
-    name: "First contact",
+    name: "Primary Contacts",
     need: "hours",
     deck: "first",
     minutes: 2,
@@ -115,7 +116,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   info({
     key: "financial",
-    name: "Financial accounts",
+    name: "Financial Accounts",
     need: "weeks",
     deck: "first",
     minutes: 2,
@@ -155,7 +156,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   info({
     key: "insurance",
-    name: "Insurance",
+    name: "Insurance Policies",
     need: "weeks",
     deck: "first",
     minutes: 3,
@@ -195,7 +196,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   wish({
     key: "wishes.carePrefs.whatMatters",
-    name: "What matters most",
+    name: "What Matters Most",
     need: "emergency",
     deck: "first",
     minutes: 2,
@@ -215,7 +216,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   info({
     key: "documents.legal",
-    name: "Legal documents",
+    name: "Legal Documents",
     need: "days",
     deck: "first",
     minutes: 3,
@@ -236,7 +237,7 @@ export const CATALOG: CatalogTask[] = [
 
   info({
     key: "digital.passwords",
-    name: "Passwords and access",
+    name: "Passwords & Access",
     need: "days",
     deck: "access",
     minutes: 2,
@@ -276,7 +277,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   info({
     key: "digital.social",
-    name: "Social media",
+    name: "Social Media",
     need: "weeks",
     deck: "access",
     minutes: 2,
@@ -320,7 +321,7 @@ export const CATALOG: CatalogTask[] = [
 
   info({
     key: "contacts.backup",
-    name: "Backup contacts",
+    name: "Backup Contacts",
     need: "hours",
     deck: "home",
     minutes: 2,
@@ -341,7 +342,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   info({
     key: "people",
-    name: "Important people",
+    name: "Important People",
     need: "days",
     deck: "home",
     minutes: 3,
@@ -361,7 +362,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   info({
     key: "property",
-    name: "Property and vehicles",
+    name: "Property & Vehicles",
     need: "days",
     deck: "home",
     minutes: 3,
@@ -381,7 +382,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   info({
     key: "documents.other",
-    name: "Other documents",
+    name: "Other Documents",
     need: "weeks",
     deck: "home",
     minutes: 3,
@@ -402,7 +403,7 @@ export const CATALOG: CatalogTask[] = [
 
   wish({
     key: "wishes.carePrefs.advanceDirective",
-    name: "Advance directive",
+    name: "Advance Directive",
     need: "emergency",
     deck: "care",
     minutes: 4,
@@ -422,7 +423,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   wish({
     key: "wishes.carePrefs.comfortVsTreatment",
-    name: "Comfort and treatment",
+    name: "Comfort vs Treatment",
     need: "emergency",
     deck: "care",
     minutes: 3,
@@ -442,7 +443,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   wish({
     key: "wishes.carePrefs.qualityOfLife",
-    name: "Quality of life",
+    name: "Quality of Life",
     need: "emergency",
     deck: "care",
     minutes: 3,
@@ -462,7 +463,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   wish({
     key: "wishes.endOfLife.organDonation",
-    name: "Organ donation",
+    name: "Organ Donation",
     need: "hours",
     deck: "care",
     minutes: 1,
@@ -483,7 +484,7 @@ export const CATALOG: CatalogTask[] = [
 
   wish({
     key: "wishes.endOfLife.setting",
-    name: "Where to be cared for",
+    name: "End-of-Life Setting",
     need: "emergency",
     deck: "farewell",
     minutes: 2,
@@ -503,7 +504,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   wish({
     key: "wishes.endOfLife.afterDeath",
-    name: "After-death wishes",
+    name: "After-Death Preferences",
     need: "days",
     deck: "farewell",
     minutes: 2,
@@ -523,7 +524,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   wish({
     key: "wishes.endOfLife.service",
-    name: "Service",
+    name: "Service or Remembrance",
     need: "days",
     deck: "farewell",
     minutes: 3,
@@ -543,7 +544,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   wish({
     key: "wishes.values.faith",
-    name: "Faith and traditions",
+    name: "Faith & Spiritual Preferences",
     need: "days",
     deck: "farewell",
     minutes: 2,
@@ -564,7 +565,7 @@ export const CATALOG: CatalogTask[] = [
 
   wish({
     key: "wishes.values.hardSituations",
-    name: "Hard situations",
+    name: "Hard Situations",
     need: "days",
     deck: "words",
     minutes: 4,
@@ -584,7 +585,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   wish({
     key: "wishes.values.lovedOnesKnow",
-    name: "What to know",
+    name: "What Loved Ones Should Know",
     need: "lasting",
     deck: "words",
     minutes: 4,
@@ -604,7 +605,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   msg({
     key: "messages.people",
-    name: "Messages to people",
+    name: "Messages to People",
     need: "lasting",
     deck: "words",
     minutes: 5,
@@ -624,7 +625,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   msg({
     key: "messages.story",
-    name: "Life story",
+    name: "Your Story",
     need: "lasting",
     deck: "words",
     minutes: 5,
@@ -644,7 +645,7 @@ export const CATALOG: CatalogTask[] = [
   }),
   msg({
     key: "messages.future",
-    name: "Future moments",
+    name: "Future Moments",
     need: "lasting",
     deck: "words",
     minutes: 5,

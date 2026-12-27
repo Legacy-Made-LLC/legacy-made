@@ -8,7 +8,7 @@ The LGPS sorts a plan with short decks of swipe cards, compares the answers with
 | ----------------------------- | -------------------------------------------------------------------------------- |
 | `lib/guidance/catalog.ts`     | The 27 existing task keys plus `family.access`, with owner and caregiver wording |
 | `lib/guidance/engine.ts`      | Evidence check, standing, decks, swipes, next step, reminder timing              |
-| `lib/guidance/engine.test.ts` | 35 tests, including 22,400 combinations and 5,000 simulated people               |
+| `lib/guidance/engine.test.ts` | 37 tests, including 22,400 combinations and 5,000 simulated people               |
 
 ## Rules
 
@@ -43,6 +43,13 @@ It is based on `main` and touches no file that the 1.5.0 branches change. It als
 9. `done`
 
 "Add a trusted contact" becomes an ordinary step (`family.access`) instead of its own card. How far someone got in a deck is worked out from their answers, so there is nothing extra to store. Loading, view-only and after-a-death states come before all of these.
+
+## Matching what the forms save
+
+- A pet, device or message keeps its name in the entry's `title`, not in `metadata`. A blank name is saved as "Draft", so "Draft" never counts as a name.
+- "How to Access" on email, passwords and devices is saved as `notes`.
+- A new entry starts as a draft. A guided step ends with a "Done" button that marks that entry finished. It never marks the section complete.
+- Section names in `catalog.ts` are the app's own titles from `locales/en/owner`.
 
 ## Proposed: the person a plan is about doesn't use a contact spot (L14)
 

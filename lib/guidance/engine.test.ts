@@ -52,6 +52,8 @@ const GOOD: Record<string, SavedItem> = Object.fromEntries(
   CATALOG.map((t) => [
     t.key,
     {
+      title: "Rex",
+      notes: "Notebook in the desk",
       metadata: {
         firstName: "A",
         phone: "8015550100",
@@ -60,10 +62,8 @@ const GOOD: Record<string, SavedItem> = Object.fromEntries(
         policyNumber: "1",
         location: "Safe",
         addressDescription: "Home",
-        name: "Rex",
         designatedCaretaker: "Alex",
         username: "a@b.c",
-        accessNotes: "Notebook",
         service: "iPhone",
         values: ["x"],
         conditions: ["x"],
@@ -105,6 +105,44 @@ describe("catalog covers the app", () => {
         true,
       );
       expect(/\byour\b/i.test(t.care.q + t.care.step)).toBe(false);
+    }
+  });
+});
+
+describe("reads what the app's forms really save", () => {
+  it("finds a pet's name in the title, and never counts the word Draft as a name", () => {
+    const metadata = {
+      species: "Dog",
+      breed: null,
+      designatedCaretaker: "Alex",
+    };
+    expect(readEvidence("pets", [{ title: "Rex", metadata }]).level).toBe(
+      "usable",
+    );
+    expect(readEvidence("pets", [{ title: "Draft", metadata }]).level).toBe(
+      "started",
+    );
+  });
+  it("finds How to Access in notes for email, passwords and devices", () => {
+    for (const key of [
+      "digital.email",
+      "digital.passwords",
+      "digital.devices",
+    ]) {
+      const metadata = {
+        service: "Gmail",
+        username: null,
+        importance: "Medium",
+        notes: "Notebook in the desk",
+      };
+      expect(readEvidence(key, [{ title: "Main", metadata }]).level).toBe(
+        "usable",
+      );
+      expect(
+        readEvidence(key, [
+          { title: "Main", metadata: { ...metadata, notes: null } },
+        ]).level,
+      ).toBe("started");
     }
   });
 });
