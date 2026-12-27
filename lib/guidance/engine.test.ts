@@ -100,11 +100,10 @@ describe("catalog covers the app", () => {
   });
   it("names the person in every caregiver question and never says 'your'", () => {
     for (const t of CATALOG) {
-      expect(
-        t.care.step.includes("{n}") || t.care.q.includes("{n}"),
-        t.key,
-      ).toBe(true);
-      expect(/\byour\b/i.test(t.care.q + t.care.step), t.key).toBe(false);
+      expect(t.care.step.includes("{n}") || t.care.q.includes("{n}")).toBe(
+        true,
+      );
+      expect(/\byour\b/i.test(t.care.q + t.care.step)).toBe(false);
     }
   });
 });
