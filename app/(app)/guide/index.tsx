@@ -6,7 +6,7 @@
  *
  * go=cards  swipe the next few cards
  * go=check  what's already saved, before asking anything
- * go=look   "Not sure" on your own plan: go and look
+ * go=look   "Not sure": go and look, or bring it up with the person it's for
  * go=done   back from a form's Done button (key, item, at)
  */
 
@@ -27,6 +27,7 @@ import type { TaskProgressData } from "@/api/types";
 import { ReminderQuestion } from "@/components/guidance/ReminderQuestion";
 import { SwipeCards } from "@/components/guidance/SwipeCards";
 import {
+  AskScreen,
   CheckScreen,
   LookScreen,
   NextScreen,
@@ -43,6 +44,7 @@ import { toast } from "@/hooks/useToast";
 import { isTask } from "@/lib/guidance/catalog";
 import {
   enoughForNow,
+  isCaring,
   nextDeck,
   rankSteps,
   swipe,
@@ -55,13 +57,14 @@ import {
 } from "@/lib/guidance/engine";
 import { GUIDED_PLANNING } from "@/lib/guidance/flag";
 import { newPath, pathWith } from "@/lib/guidance/path";
+import { NO_NAME } from "@/lib/guidance/person";
 
 const HOME: Href = "/(app)/(tabs)/home";
 
 export default function GuideRoute() {
-  const { isViewingSharedPlan, planId } = usePlan();
-  // Someone else's plan has no cards yet: that part waits for 1.5.0.
-  if (!GUIDED_PLANNING || isViewingSharedPlan) return <Redirect href={HOME} />;
+  const { isReadOnly, planId } = usePlan();
+  // People who can only view are never asked anything.
+  if (!GUIDED_PLANNING || isReadOnly) return <Redirect href={HOME} />;
   return <GuideScreen key={planId} />;
 }
 
@@ -233,7 +236,7 @@ function GuideScreen() {
   }, [contacts, contactsBefore]);
 
   const startStep = (step: Pick<NextStep, "key" | "action">) => {
-    if (step.action === "check") {
+    if (step.action === "check" || step.action === "ask") {
       setPath(pathWith(path, step.key, s));
       setStage({ on: "look", key: step.key });
       return;
@@ -301,6 +304,7 @@ function GuideScreen() {
   if (stage.on === "cards") {
     content = (
       <SwipeCards
+        s={s}
         title={stage.deck.title}
         keys={stage.deck.keys}
         index={stage.index}
@@ -331,18 +335,23 @@ function GuideScreen() {
     );
   } else if (stage.on === "look") {
     const { key } = stage;
-    content = (
-      <LookScreen
+    const writeItDown = () => startStep({ key, action: "add" });
+    const later = () => {
+      saveAnswer(key, {
+        ...s.records[key],
+        askingSince: new Date().toISOString(),
+      });
+      setStage({ on: "next", key, lookingLater: true });
+    };
+    content = isCaring(s) ? (
+      <AskScreen
         stepKey={key}
-        onFound={() => startStep({ key, action: "add" })}
-        onLater={() => {
-          saveAnswer(key, {
-            ...s.records[key],
-            askingSince: new Date().toISOString(),
-          });
-          setStage({ on: "next", key, lookingLater: true });
-        }}
+        name={s.name ?? NO_NAME}
+        onTalked={writeItDown}
+        onLater={later}
       />
+    ) : (
+      <LookScreen stepKey={key} onFound={writeItDown} onLater={later} />
     );
   } else if (stage.on === "next") {
     content = (

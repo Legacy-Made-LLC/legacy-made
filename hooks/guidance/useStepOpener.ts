@@ -4,6 +4,7 @@ import { randomUUID } from "expo-crypto";
 import { type Href, useRouter } from "expo-router";
 import { useCallback, useRef } from "react";
 
+import { toast } from "@/hooks/useToast";
 import { useUpgradePrompt } from "@/data/UpgradePromptContext";
 import { TASK, type QuotaKey } from "@/lib/guidance/catalog";
 import type { NextStep, PlanSnapshot } from "@/lib/guidance/engine";
@@ -41,13 +42,21 @@ export function useStepOpener() {
       const { key, action } = step;
       memory.setPath(pathWith(memory.path, key, s));
 
-      if (action === "check") {
+      if (action === "check" || action === "ask") {
         router.push(`/guide?go=look&key=${key}` as Href);
         return;
       }
       const items = (s.items[key] ?? []).filter(isOpenable);
       const { quota } = TASK[key];
       if (action !== "finish" && s.room[quota].left <= 0) {
+        // Paying for their own account wouldn't make room on someone else's.
+        if (s.owner) {
+          toast.info({
+            title: "This plan is full",
+            message: `${s.owner} can make room for more. Everything saved is still here.`,
+          });
+          return;
+        }
         showUpgradePrompt({ placement: PLACEMENT[quota] });
         return;
       }

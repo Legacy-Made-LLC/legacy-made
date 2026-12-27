@@ -19,6 +19,7 @@ import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
 import { decryptIfEncrypted } from "@/lib/crypto/entryEncryption";
 import { parseAnswer, sealedAnswer, taskOfRow } from "@/lib/guidance/answers";
 import type { GuideRecord, PlanSnapshot } from "@/lib/guidance/engine";
+import { guidePerson } from "@/lib/guidance/person";
 import type { GuideItem } from "@/lib/guidance/routes";
 import { logger } from "@/lib/logger";
 import { DEFAULT_ENTITLEMENTS } from "@/lib/quota";
@@ -75,7 +76,8 @@ function useLasting(on: boolean, ms: number): boolean {
 
 export function useGuidePlan(): GuidePlan {
   const queryClient = useQueryClient();
-  const { planId, isViewingSharedPlan, isReadOnly } = usePlan();
+  const { plan, planId, isViewingSharedPlan, sharedPlanInfo, isReadOnly } =
+    usePlan();
   const { entries, wishes, messages, progress } = useApi();
   const crypto = useOptionalCrypto();
   const dek = crypto?.activeDEK ?? null;
@@ -163,7 +165,10 @@ export function useGuidePlan(): GuidePlan {
 
   // A failed refresh keeps what was already loaded, so a moment without
   // signal doesn't interrupt anyone. Only a failed first load is an error.
-  const queries = [progressQuery, contactsQuery, answersQuery, itemsQuery];
+  // Only the owner sees the full list of people, so only their plan needs it.
+  const queries = isViewingSharedPlan
+    ? [progressQuery, answersQuery, itemsQuery]
+    : [progressQuery, contactsQuery, answersQuery, itemsQuery];
   const failed =
     queries.some((q) => q.isError && q.data === undefined) ||
     (!!limitsError && entitlements === DEFAULT_ENTITLEMENTS);
@@ -183,7 +188,7 @@ export function useGuidePlan(): GuidePlan {
   );
 
   const progressRows = progressQuery.data;
-  const contacts = contactsQuery.data;
+  const contacts = isViewingSharedPlan ? undefined : contactsQuery.data;
   const answers = answersQuery.data ?? NO_ANSWERS;
   const saved = itemsQuery.data ?? NO_ITEMS;
 
@@ -203,7 +208,7 @@ export function useGuidePlan(): GuidePlan {
       left: getRemainingQuota(feature),
     });
     return {
-      mode: !isViewingSharedPlan ? "self" : isReadOnly ? "viewer" : "helper",
+      ...guidePerson({ plan, sharedPlanInfo, isViewingSharedPlan, isReadOnly }),
       progress: progressRows ?? {},
       records: answers,
       items,
@@ -223,7 +228,9 @@ export function useGuidePlan(): GuidePlan {
     isViewingSharedPlan,
     items,
     loaded,
+    plan,
     progressRows,
+    sharedPlanInfo,
   ]);
 
   return {

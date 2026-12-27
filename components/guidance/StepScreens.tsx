@@ -11,6 +11,8 @@ import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import { TASK } from "@/lib/guidance/catalog";
 import {
   conflicts,
+  helpsText,
+  isCaring,
   nowHelps,
   readyToComplete,
   viewPlan,
@@ -19,7 +21,8 @@ import {
   type PlanSnapshot,
 } from "@/lib/guidance/engine";
 import { viewPath } from "@/lib/guidance/path";
-import { STEP_LABEL, stepWords } from "@/lib/guidance/words";
+import { askWords } from "@/lib/guidance/ask";
+import { stepLabel, stepWords } from "@/lib/guidance/words";
 import { GuideButton, Page, PILLAR_LOOK, textStyles, TickRow } from "./ui";
 
 function StepCard({ step, s }: { step: NextStep; s: PlanSnapshot }) {
@@ -57,7 +60,11 @@ export function StartScreen({
       footer={<GuideButton title="Later" look="quiet" onPress={onLater} />}
     >
       <Text style={textStyles.heading} accessibilityRole="header">
-        {early ? "That's enough to start." : "Here's your starting point."}
+        {early
+          ? "That's enough to start."
+          : isCaring(s)
+            ? `Here's where to start for ${s.name}.`
+            : "Here's your starting point."}
       </Text>
       <Text style={textStyles.lead}>
         {early
@@ -132,7 +139,9 @@ export function NextScreen({
     (complete || standing === "ready");
 
   const heading = lookingLater
-    ? "Look when you get a chance."
+    ? isCaring(s)
+      ? "Ask when it feels right."
+      : "Look when you get a chance."
     : task.pillar === "family_access"
       ? "The invitation is on its way."
       : standing === "started"
@@ -148,7 +157,9 @@ export function NextScreen({
       ? "They can open the plan once they accept."
       : standing === "started"
         ? `It still needs ${evidence.missing}. You can finish any time.`
-        : `Someone you trust would now know ${task.helps}.`;
+        : isCaring(s)
+          ? `Someone else would now know ${helpsText(task, s)}.`
+          : `Someone you trust would now know ${helpsText(task, s)}.`;
 
   return (
     <Page
@@ -201,7 +212,9 @@ export function NextScreen({
       {rows.length > 1 && (
         <View style={styles.block}>
           <View style={styles.listHead}>
-            <Text style={styles.listTitle}>Your next steps</Text>
+            <Text style={[styles.listTitle, styles.listTitleText]}>
+              {isCaring(s) ? `Next steps for ${s.name}` : "Your next steps"}
+            </Text>
             <Text style={styles.count}>
               {done} of {rows.length} done
             </Text>
@@ -236,7 +249,7 @@ export function NextScreen({
                     {TASK[row.key].name}
                   </Text>
                   <Text style={[styles.count, row.isNext && styles.strong]}>
-                    {row.isNext ? "Next" : STEP_LABEL[row.state]}
+                    {row.isNext ? "Next" : stepLabel(row.state, s)}
                   </Text>
                 </View>
               );
@@ -289,6 +302,50 @@ export function LookScreen({
   );
 }
 
+// ── "Not sure" on someone else's plan ───────────────────────────────────────
+
+export function AskScreen({
+  stepKey,
+  name,
+  onTalked,
+  onLater,
+}: {
+  stepKey: string;
+  name: string;
+  onTalked: () => void;
+  onLater: () => void;
+}) {
+  return (
+    <Page
+      footer={
+        <>
+          <GuideButton title="We talked. Write it down" onPress={onTalked} />
+          <GuideButton title="I'll ask soon" look="quiet" onPress={onLater} />
+        </>
+      }
+    >
+      <Text style={styles.overline}>{TASK[stepKey].name}</Text>
+      <Text style={textStyles.heading} accessibilityRole="header">
+        Bring it up with {name}
+      </Text>
+      <Text style={textStyles.lead}>
+        Short and ordinary works best. Change the words however you like.
+      </Text>
+      <View style={styles.panel}>
+        <Text style={styles.overline}>One way to say it</Text>
+        <Text style={styles.quote}>
+          {"\u201C"}
+          {askWords(stepKey, name)}
+          {"\u201D"}
+        </Text>
+      </View>
+      <Text style={[styles.body, styles.block]}>
+        If {name} can{"\u2019"}t talk about it, someone close to them may know.
+      </Text>
+    </Page>
+  );
+}
+
 // ── What's already saved ────────────────────────────────────────────────────
 
 export function CheckScreen({
@@ -325,7 +382,9 @@ export function CheckScreen({
       }
     >
       <Text style={textStyles.heading} accessibilityRole="header">
-        You&apos;ve already done more than you think.
+        {isCaring(s)
+          ? "A good start is already here."
+          : "You've already done more than you think."}
       </Text>
       <Text style={textStyles.lead}>
         We looked at what&apos;s saved here, on your phone only, so we
@@ -470,6 +529,13 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "baseline",
     marginBottom: spacing.sm,
+  },
+  listTitleText: { flexShrink: 1 },
+  quote: {
+    fontFamily: typography.fontFamily.serif,
+    fontSize: 17,
+    lineHeight: 17 * 1.65,
+    color: colors.textPrimary,
   },
   listTitle: {
     fontFamily: typography.fontFamily.semibold,

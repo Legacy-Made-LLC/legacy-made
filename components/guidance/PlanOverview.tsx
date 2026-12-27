@@ -22,10 +22,13 @@ const TAG: Record<Standing, { text: string; back: string }> = {
 };
 
 export function PlanOverview({
+  name,
   overview,
   onOpen,
   onBack,
 }: {
+  /** Who the plan is for, on someone else's */
+  name?: string;
   /** Null while the plan loads: never shown as an empty plan */
   overview: Overview | null;
   onOpen: (row: OverviewRow) => void;
@@ -42,7 +45,7 @@ export function PlanOverview({
         <Ionicons name="arrow-back" size={24} color={colors.textPrimary} />
       </Pressable>
       <Text style={textStyles.heading} accessibilityRole="header">
-        The whole plan
+        {name ? `${name}'s whole plan` : "The whole plan"}
       </Text>
       <Text style={styles.line}>
         {overview

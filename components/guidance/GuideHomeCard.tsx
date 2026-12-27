@@ -1,6 +1,6 @@
 /**
  * The one guided card on Home. It takes the place of the "Continue where you
- * left off" card and the quick actions on a person's own plan.
+ * left off" card and the quick actions on any plan the person can edit.
  *
  * If anything it needs can't load, it shows today's card instead.
  */
@@ -17,9 +17,9 @@ import { useGuidePlan } from "@/hooks/guidance/useGuidePlan";
 import { useRefreshOnReturn } from "@/hooks/guidance/useRefreshOnReturn";
 import { useStepOpener } from "@/hooks/guidance/useStepOpener";
 import { TASK } from "@/lib/guidance/catalog";
-import { homeCard, nextDeck, nowHelps } from "@/lib/guidance/engine";
+import { homeCard, isCaring, nextDeck, nowHelps } from "@/lib/guidance/engine";
 import { viewPath } from "@/lib/guidance/path";
-import { homeWords, stepWords } from "@/lib/guidance/words";
+import { homeWords, roomNote, stepWords } from "@/lib/guidance/words";
 import { GuideButton, PILLAR_LOOK } from "./ui";
 
 const MOST_SHOWN = 4;
@@ -48,7 +48,7 @@ export function GuideHomeCard({ fallback }: { fallback: React.ReactNode }) {
     onPath ?? (card.kind === "step" || card.kind === "finish" ? card.step : null);
   const shown = onPath
     ? {
-        over: `${view.done} of ${view.rows.length} steps done${onPath.needsRoom ? ". Next is included with a paid plan" : ""}`,
+        over: `${view.done} of ${view.rows.length} steps done${onPath.needsRoom ? `. Next: ${roomNote(s).toLowerCase()}` : ""}`,
         title: `Next: ${stepWords(onPath, s).title}`,
         body: stepWords(onPath, s).why,
         cta: "Keep going",
@@ -97,7 +97,9 @@ export function GuideHomeCard({ fallback }: { fallback: React.ReactNode }) {
       {helps.length > 0 && (
         <View style={styles.helps}>
           <Text style={styles.helpsTitle}>
-            The people you trust would now know
+            {isCaring(s)
+              ? `The people around ${s.name} would now know`
+              : "The people you trust would now know"}
           </Text>
           {helps.slice(0, MOST_SHOWN).map((text) => (
             <View key={text} style={styles.help}>

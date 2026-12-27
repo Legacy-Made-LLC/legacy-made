@@ -212,7 +212,7 @@ export default function HomeScreen() {
   const { user } = useUser();
   const pillars = usePillars();
   const { data: progress = {} } = useAllProgressQuery();
-  const { isViewingSharedPlan } = usePlan();
+  const { isViewingSharedPlan, isReadOnly } = usePlan();
   const t = useTranslations();
   const {
     showModal,
@@ -260,10 +260,9 @@ export default function HomeScreen() {
     return g;
   }, [t.pages.home.greeting]);
   const showQuickActions = quickActions.length > 0 && !isViewingSharedPlan;
-  // Guided planning (off by default): your own plan only, and the backup
-  // prompt still comes first.
-  const showGuide =
-    GUIDED_PLANNING && !isViewingSharedPlan && !showGuidanceCard;
+  // Guided planning (off by default): any plan this person can edit, and the
+  // backup prompt still comes first.
+  const showGuide = GUIDED_PLANNING && !isReadOnly && !showGuidanceCard;
 
   // Get completed task count for each pillar
   const getPillarProgress = (pillar: PillarDef) => {

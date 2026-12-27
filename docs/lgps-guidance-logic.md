@@ -22,9 +22,9 @@ The switch is `lib/guidance/flag.ts`. No build profile sets it.
 | `hooks/guidance/`           | Loads and decrypts the plan, saves answers, remembers the current steps on device   |
 | `components/guidance/`      | Home card, swipe cards, start / what's next / look / check screens, whole plan, reminder question, the "Done" bar |
 | `app/(app)/guide/`          | The routes. The form routes show the app's existing form screens, unchanged         |
-| `lib/guidance/*.test.ts`    | 66 tests, including 22,400 combinations and 5,000 simulated people                  |
+| `lib/guidance/*.test.ts`    | 79 tests, including 22,400 combinations and 5,000 simulated people                  |
 
-One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and quick actions move into a `todaysGuidance` constant, and the guided card shows in their place when the switch is on, the plan is the person's own, and no backup prompt is due. If something it needs can't load, today's card shows instead.
+One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and quick actions move into a `todaysGuidance` constant, and the guided card shows in their place when the switch is on, the person can edit the plan, and no backup prompt is due. If something it needs can't load, today's card shows instead.
 
 ## How answers are saved
 
@@ -34,9 +34,16 @@ One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and qu
 - "Done" flushes the form's own autosave, then marks that one entry finished. The section stays as it was unless the person ticks it.
 - The current three steps are kept in MMKV per plan, not on the server.
 
+## Planning for someone else
+
+- `lib/guidance/person.ts` works out whose plan it is. On `main` that means a shared plan the person can edit. It also reads the 1.5.0 plan fields (`planType`, `forName`, `forCalledName`), so a managed plan is recognised once those exist, with no change here.
+- Cards, steps and headings use the person's name. "Not sure", and any wish, opens a conversation starter (`ask.ts`) before the form.
+- A helper isn't offered "Shared access", because only an owner can invite. On a full plan they are told it's full and never see a paywall.
+- People who can only view keep today's Home, with no cards.
+
 ## The whole plan
 
-`/guide/plan`, opened from Home. It lists all 28 parts with where each one stands, in the app's own order. It only shows and opens: each row leads to that section's normal screen.
+`/guide/plan`, opened from Home. It lists all 28 parts (27 for a helper) with where each one stands, in the app's own order. It only shows and opens: each row leads to that section's normal screen.
 
 ## The reminder question
 
@@ -46,14 +53,15 @@ One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and qu
 
 ## Not included yet
 
-- Shared and caregiver plans. They keep today's card.
+- Knowing that the person joining is the one the plan is about. Until an invitation can say so, they see their own name ("for Linda") instead of "you".
+- Marking whose words a wish is in, inviting the plan's subject, the handover, and what happens after a death.
 - Reminders that slow down when they go unopened, and new reminder wording. Both would be in the API's scheduler. The rule is written and tested here as `decideNudge()`.
 - The "What brought you here?" screen.
 - Analytics events.
 
 ## What has been checked
 
-Type check, lint and all 235 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, and the switch off. The iPhone and Android bundles build.
+Type check, lint and all 248 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, a helper on a shared plan, a managed plan, a full plan, view-only access, and the switch off. The iPhone and Android bundles build.
 
 **Not checked:** a real iPhone or Android phone, the real server, VoiceOver, the system text-size setting.
 
@@ -67,7 +75,7 @@ Type check, lint and all 235 tests pass. The real screens were also run in a bro
 
 ## How it fits with caregiver mode (1.5.0)
 
-It is based on `main`. These changes also apply cleanly on top of `feat/plan-delete` (d5db44c), including `home.tsx`, and type-check there apart from one import: `lib/savePlan.ts` came to `main` with 1.4.2 and isn't on that branch yet. Plan limits, plan records, keys, onboarding and the Plans tab all follow the 1.5.0 design.
+It is based on `main`. These changes also apply cleanly on top of `feat/plan-delete` (d5db44c), including `home.tsx`. They type-check there and pass with that branch's own tests, once one file is added: `lib/savePlan.ts` came to `main` with 1.4.2 and isn't on that branch yet. Plan limits, plan records, keys, onboarding and the Plans tab all follow the 1.5.0 design.
 
 ## Where it lives: the one card on Home
 

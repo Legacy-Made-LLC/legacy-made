@@ -1,16 +1,36 @@
-/** The words on the guided screens, for someone planning for themselves. */
+/**
+ * The words on the guided screens. Two written versions, one for your own
+ * plan and one that uses the name of the person you're helping.
+ */
 
-import { TASK } from "./catalog";
+import { TASK, type Voice } from "./catalog";
 import {
+  isCaring,
+  say,
   viewTask,
   type HomeCard,
   type NextStep,
   type PlanSnapshot,
 } from "./engine";
 import type { StepState } from "./path";
+import { NO_NAME } from "./person";
 
 const NUMBER = ["No", "One", "Two", "Three"];
 const lower = (n: number) => (NUMBER[n] ?? String(n)).toLowerCase();
+
+/** A section's card and step, worded for whoever is looking. */
+export function voice(key: string, s: PlanSnapshot): Voice {
+  const task = TASK[key];
+  if (!isCaring(s)) return task.self;
+  const { q, hint, step, why } = task.care;
+  const name = s.name ?? NO_NAME;
+  return {
+    q: say(q, name),
+    hint: say(hint, name),
+    step: say(step, name),
+    why: say(why, name),
+  };
+}
 
 export interface StepWords {
   title: string;
@@ -20,18 +40,30 @@ export interface StepWords {
 
 export function stepWords(step: NextStep, s: PlanSnapshot): StepWords {
   const task = TASK[step.key];
-  const reason = step.needsRoom
-    ? `${step.reason}. Included with a paid plan`
-    : step.reason;
+  const caring = isCaring(s);
+  const words = voice(step.key, s);
+  const reason = step.needsRoom ? `${step.reason}. ${roomNote(s)}` : step.reason;
   switch (step.action) {
     case "finish": {
       const missing = viewTask(step.key, s).evidence.missing;
       return {
         title: `Finish ${task.name}`,
-        why: missing ? `It just needs ${missing}.` : task.self.why,
+        why: missing ? `It just needs ${missing}.` : words.why,
         reason,
       };
     }
+    case "ask":
+      return {
+        title:
+          task.pillar === "important_info"
+            ? `Ask ${s.name} about ${task.name.toLowerCase()}`
+            : words.step,
+        why:
+          s.records[step.key]?.answer === "not_sure"
+            ? "Not being sure is normal. We'll help you bring it up."
+            : words.why,
+        reason,
+      };
     case "check":
       return {
         title: `Check on ${task.name}`,
@@ -40,15 +72,21 @@ export function stepWords(step: NextStep, s: PlanSnapshot): StepWords {
       };
     default:
       return {
-        title: task.self.step,
+        title: words.step,
         why:
           s.records[step.key]?.answer === "in_place"
-            ? "You have this handled. A line or two means someone else could find it."
-            : task.self.why,
+            ? caring
+              ? "This is taken care of. A line or two means someone else could find it."
+              : "You have this handled. A line or two means someone else could find it."
+            : words.why,
         reason,
       };
   }
 }
+
+/** Why a step can't be saved yet. Only an owner can do anything about it. */
+export const roomNote = (s: PlanSnapshot) =>
+  s.owner ? "This plan is full" : "Included with a paid plan";
 
 export interface HomeWords {
   over: string;
@@ -60,6 +98,14 @@ export interface HomeWords {
 export function homeWords(card: HomeCard, s: PlanSnapshot): HomeWords | null {
   switch (card.kind) {
     case "review":
+      // The person it's for may have done all of it
+      if (isCaring(s))
+        return {
+          over: `${s.name}'s plan so far`,
+          title: "A good start is already here",
+          body: "See what's saved before we ask anything.",
+          cta: "Take a look",
+        };
       return {
         over: "Welcome back",
         title: "You've already done more than you think",
@@ -70,7 +116,9 @@ export function homeWords(card: HomeCard, s: PlanSnapshot): HomeWords | null {
       const n = card.deck.keys.length;
       return {
         over: "A place to begin",
-        title: "Find your starting point",
+        title: isCaring(s)
+          ? `Find where to start for ${s.name}`
+          : "Find your starting point",
         body: `${NUMBER[n] ?? n} quick question${n === 1 ? "" : "s"}, about a minute. There's nothing to fill in.`,
         cta: "Let's begin",
       };
@@ -128,7 +176,7 @@ export function homeWords(card: HomeCard, s: PlanSnapshot): HomeWords | null {
   }
 }
 
-export const STEP_LABEL: Record<StepState, string> = {
+const STEP_LABEL: Record<StepState, string> = {
   done: "Done",
   set_aside: "Set aside",
   invited: "Invited",
@@ -136,3 +184,6 @@ export const STEP_LABEL: Record<StepState, string> = {
   started: "Started",
   open: "Later",
 };
+
+export const stepLabel = (state: StepState, s: PlanSnapshot) =>
+  state === "asking" && isCaring(s) ? "Asking" : STEP_LABEL[state];

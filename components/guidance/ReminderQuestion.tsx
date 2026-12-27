@@ -61,7 +61,7 @@ export function ReminderQuestion({
       </View>
       <Text style={styles.note}>
         {reminderTime(saved)} Reminders never show a name or what{"\u2019"}s in
-        your plan. You can change this in Settings.
+        a plan. You can change this in Settings.
       </Text>
       {opensSettings && (
         <Text style={styles.note}>

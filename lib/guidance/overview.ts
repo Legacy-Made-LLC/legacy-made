@@ -1,7 +1,12 @@
 /** "See the whole plan": every part, where it stands, and where it opens. */
 
-import { CATALOG, type Pillar } from "./catalog";
-import { viewPlan, type PlanSnapshot, type Standing } from "./engine";
+import type { Pillar } from "./catalog";
+import {
+  blockedByRole,
+  viewPlan,
+  type PlanSnapshot,
+  type Standing,
+} from "./engine";
 import { sectionRoute, sectionRank } from "./routes";
 
 export interface OverviewRow {
@@ -46,12 +51,13 @@ const LABEL: Record<Standing, string> = {
 };
 
 export function planOverview(s: PlanSnapshot): Overview {
-  const views = viewPlan(s);
+  // A helper can't invite people, so that part isn't theirs to look after.
+  const views = viewPlan(s).filter((v) => !blockedByRole(v.task, s));
   return {
     settled: views.filter(
       (v) => v.standing === "complete" || v.standing === "set_aside",
     ).length,
-    total: CATALOG.length,
+    total: views.length,
     groups: PILLARS.map(({ pillar, title }) => ({
       pillar,
       title,
@@ -68,6 +74,6 @@ export function planOverview(s: PlanSnapshot): Overview {
               : LABEL[standing],
           route: sectionRoute(task.key),
         })),
-    })),
+    })).filter((group) => group.rows.length > 0),
   };
 }

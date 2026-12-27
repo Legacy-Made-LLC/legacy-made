@@ -1,5 +1,5 @@
 /**
- * "See the whole plan": every part of a person's own plan on one page.
+ * "See the whole plan": every part of the plan on screen, on one page.
  *
  * It only shows and opens. Each row leads to that section's normal screen.
  */
@@ -14,14 +14,15 @@ import { colors, spacing } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
 import { useGuidePlan } from "@/hooks/guidance/useGuidePlan";
 import { useRefreshOnReturn } from "@/hooks/guidance/useRefreshOnReturn";
+import { isCaring } from "@/lib/guidance/engine";
 import { GUIDED_PLANNING } from "@/lib/guidance/flag";
 import { planOverview, type OverviewRow } from "@/lib/guidance/overview";
 
 const HOME: Href = "/(app)/(tabs)/home";
 
 export default function PlanRoute() {
-  const { isViewingSharedPlan, planId } = usePlan();
-  if (!GUIDED_PLANNING || isViewingSharedPlan) return <Redirect href={HOME} />;
+  const { isReadOnly, planId } = usePlan();
+  if (!GUIDED_PLANNING || isReadOnly) return <Redirect href={HOME} />;
   return <PlanScreen key={planId} />;
 }
 
@@ -58,7 +59,12 @@ function PlanScreen() {
   return (
     <View style={[styles.screen, { paddingBottom: insets.bottom }]}>
       <Stack.Screen options={{ headerShown: false }} />
-      <PlanOverview overview={overview} onOpen={open} onBack={goBack} />
+      <PlanOverview
+        name={isCaring(snapshot) ? snapshot.name : undefined}
+        overview={overview}
+        onOpen={open}
+        onBack={goBack}
+      />
     </View>
   );
 }

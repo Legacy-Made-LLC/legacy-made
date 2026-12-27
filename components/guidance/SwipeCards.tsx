@@ -21,7 +21,8 @@ import Animated, {
 
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import { TASK } from "@/lib/guidance/catalog";
-import type { Swipe } from "@/lib/guidance/engine";
+import { isCaring, type PlanSnapshot, type Swipe } from "@/lib/guidance/engine";
+import { voice } from "@/lib/guidance/words";
 import { GuideButton, PILLAR_LOOK } from "./ui";
 
 const MOTION = {
@@ -34,6 +35,7 @@ const MOTION = {
 };
 
 interface SwipeCardsProps {
+  s: PlanSnapshot;
   title: string;
   keys: string[];
   index: number;
@@ -44,6 +46,7 @@ interface SwipeCardsProps {
 }
 
 export function SwipeCards({
+  s,
   title,
   keys,
   index,
@@ -97,6 +100,7 @@ export function SwipeCards({
       {/* Keyed by task, so every card starts in the middle */}
       <OneCard
         key={task.key}
+        s={s}
         taskKey={task.key}
         hasMore={index < keys.length - 1}
         onAnswer={onAnswer}
@@ -107,17 +111,20 @@ export function SwipeCards({
 }
 
 function OneCard({
+  s,
   taskKey,
   hasMore,
   onAnswer,
   undoSlide,
 }: {
+  s: PlanSnapshot;
   taskKey: string;
   hasMore: boolean;
   onAnswer: (key: string, answer: Swipe) => void;
   undoSlide: React.RefObject<(() => boolean) | null>;
 }) {
   const task = TASK[taskKey];
+  const words = voice(taskKey, s);
   const look = PILLAR_LOOK[task.pillar];
   const stillMotion = useReducedMotion();
   const x = useSharedValue(0);
@@ -225,9 +232,9 @@ function OneCard({
                 {task.name}
               </Text>
               <Text style={styles.question} accessibilityRole="header">
-                {task.self.q}
+                {words.q}
               </Text>
-              <Text style={styles.hint}>{task.self.hint}</Text>
+              <Text style={styles.hint}>{words.hint}</Text>
             </ScrollView>
           </Animated.View>
         </GestureDetector>
@@ -250,7 +257,7 @@ function OneCard({
         <QuietAnswer title="Not sure" onPress={() => leave("unsure")} />
         {task.skippable && (
           <QuietAnswer
-            title="Doesn't apply to me"
+            title={isCaring(s) ? "Doesn't apply" : "Doesn't apply to me"}
             onPress={() => leave("aside")}
           />
         )}

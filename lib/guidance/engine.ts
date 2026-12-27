@@ -74,6 +74,10 @@ export interface QuotaRoom {
 
 export interface PlanSnapshot {
   mode: Mode;
+  /** Who the plan is for, on a plan that isn't your own */
+  name?: string;
+  /** Who can make room on a full plan, when that isn't you */
+  owner?: string;
   progress: Record<string, TaskProgressData | undefined>;
   records: Record<string, GuideRecord | undefined>;
   items: Record<string, SavedItem[] | undefined>;
@@ -361,6 +365,10 @@ export const guideStatus = (s: PlanSnapshot): GuideStatus =>
         ? "active"
         : "loading";
 
+/** Planning for someone else, so the cards use that person's name. */
+export const isCaring = (s: PlanSnapshot) =>
+  s.mode === "dependent" || s.mode === "helper" || s.mode === "viewer";
+
 const canEdit = (s: PlanSnapshot) => guideStatus(s) === "active";
 
 /**
@@ -400,7 +408,7 @@ export function enoughForNow(id: DeckId, s: PlanSnapshot): boolean {
 }
 
 /** Only the owner can invite people (API rule today). */
-const blockedByRole = (t: CatalogTask, s: PlanSnapshot) =>
+export const blockedByRole = (t: CatalogTask, s: PlanSnapshot) =>
   (s.mode === "helper" || s.mode === "subject") && t.pillar === "family_access";
 
 export function nextDeck(s: PlanSnapshot): Deck | null {
@@ -633,8 +641,12 @@ export const conflicts = (s: PlanSnapshot) =>
 
 export const nowHelps = (s: PlanSnapshot) =>
   viewPlan(s)
-    .filter(isHelpful)
-    .map((v) => v.task.helps);
+    .filter((v) => isHelpful(v) && !blockedByRole(v.task, s))
+    .map((v) => helpsText(v.task, s));
+
+/** Finishes "...would now know". */
+export const helpsText = (t: CatalogTask, s: PlanSnapshot) =>
+  isCaring(s) ? t.helps.replace("you wanted", `${s.name} wanted`) : t.helps;
 
 /** A long-finished plan gets a light check-in, not a new to-do list. */
 export function dueForReview(s: PlanSnapshot, everyDays = 180): string[] {
