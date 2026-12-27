@@ -55,6 +55,21 @@ export function formTarget(key: string): FormTarget {
   }
 }
 
+/** The section's normal screen in the app, not the guided one. */
+export function sectionRoute(key: string): string {
+  const at = formTarget(key);
+  return at.area === "family"
+    ? "/(app)/(tabs)/family"
+    : `/${at.area}/${at.section}/${at.task}`;
+}
+
+const SECTION_ORDER = [vaultSections, wishesSections, legacySections]
+  .flatMap((sections) => sections.flatMap((section) => [...section.tasks]))
+  .map((task) => task.taskKey);
+
+/** Where a section comes in the app's own lists. */
+export const sectionRank = (key: string) => SECTION_ORDER.indexOf(key);
+
 /** The item to finish: a draft first, then anything missing the basics. */
 export function itemToFinish(
   key: string,

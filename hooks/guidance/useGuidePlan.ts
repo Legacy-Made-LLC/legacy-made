@@ -7,7 +7,7 @@
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useApi } from "@/api";
 import type { QuotaFeature } from "@/api/types";
@@ -53,8 +53,25 @@ export interface GuidePlan {
 /** Without signal a read can wait forever. Stop waiting after this long. */
 const REFRESH_LIMIT_MS = 8_000;
 
+/** A new account's key takes a moment to be made. Don't give up on it early. */
+const KEY_GRACE_MS = 5_000;
+
 const NO_ITEMS: Items = {};
 const NO_ANSWERS: Answers = {};
+
+/** True once `on` has been true for a while without a break. */
+function useLasting(on: boolean, ms: number): boolean {
+  const [lasted, setLasted] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const timer = setTimeout(() => setLasted(true), ms);
+    return () => {
+      clearTimeout(timer);
+      setLasted(false);
+    };
+  }, [on, ms]);
+  return on && lasted;
+}
 
 export function useGuidePlan(): GuidePlan {
   const queryClient = useQueryClient();
@@ -157,11 +174,13 @@ export function useGuidePlan(): GuidePlan {
     !failed &&
     queries.every((q) => q.data !== undefined);
 
-  // No key and none on its way: wait for nothing, show today's card.
-  const keyMissing =
+  // Still no key, and none on its way: stop waiting and show today's card.
+  const keyMissing = useLasting(
     !!planId &&
-    !keyReady &&
-    (!crypto || (!crypto.isLoading && !crypto.isActiveDEKLoading));
+      !keyReady &&
+      (!crypto || (!crypto.isLoading && !crypto.isActiveDEKLoading)),
+    KEY_GRACE_MS,
+  );
 
   const progressRows = progressQuery.data;
   const contacts = contactsQuery.data;

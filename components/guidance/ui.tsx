@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import React, { useRef } from "react";
 import {
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -45,6 +46,25 @@ export const PILLAR_LOOK: Record<
     icon: "people-outline",
   },
 };
+
+/** Fills the screen, and scrolls when text is large. */
+export function Page({
+  children,
+  footer,
+}: {
+  children: React.ReactNode;
+  footer: React.ReactNode;
+}) {
+  return (
+    <ScrollView
+      contentContainerStyle={styles.page}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.grow}>{children}</View>
+      <View style={styles.footer}>{footer}</View>
+    </ScrollView>
+  );
+}
 
 const DOUBLE_TAP_MS = 600;
 
@@ -117,7 +137,7 @@ export function TickRow({
       <View style={[styles.box, on && styles.boxOn]}>
         {on && <Ionicons name="checkmark" size={16} color={colors.surface} />}
       </View>
-      <View style={styles.grow}>
+      <View style={styles.fill}>
         <Text style={styles.tickTitle}>{title}</Text>
         {detail ? <Text style={styles.tickDetail}>{detail}</Text> : null}
       </View>
@@ -125,8 +145,33 @@ export function TickRow({
   );
 }
 
+export const textStyles = StyleSheet.create({
+  heading: {
+    fontFamily: typography.fontFamily.serif,
+    fontSize: 26,
+    lineHeight: 26 * 1.4,
+    color: colors.textPrimary,
+    marginBottom: spacing.sm,
+  },
+  lead: {
+    fontFamily: typography.fontFamily.regular,
+    fontSize: typography.sizes.body,
+    lineHeight: typography.sizes.body * typography.lineHeights.normal,
+    color: colors.textSecondary,
+    marginBottom: spacing.lg,
+  },
+});
+
 const styles = StyleSheet.create({
-  grow: { flex: 1 },
+  page: {
+    flexGrow: 1,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.sm,
+  },
+  grow: { flexGrow: 1 },
+  footer: { paddingTop: spacing.lg },
+  fill: { flex: 1 },
   button: {
     minHeight: componentStyles.button.height,
     borderRadius: componentStyles.button.height / 2,

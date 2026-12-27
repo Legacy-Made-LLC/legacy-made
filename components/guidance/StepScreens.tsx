@@ -5,7 +5,7 @@
 
 import { Ionicons } from "@expo/vector-icons";
 import React, { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import { TASK } from "@/lib/guidance/catalog";
@@ -20,26 +20,7 @@ import {
 } from "@/lib/guidance/engine";
 import { viewPath } from "@/lib/guidance/path";
 import { STEP_LABEL, stepWords } from "@/lib/guidance/words";
-import { GuideButton, PILLAR_LOOK, TickRow } from "./ui";
-
-/** Fills the screen, and scrolls when text is large. */
-function Page({
-  children,
-  footer,
-}: {
-  children: React.ReactNode;
-  footer: React.ReactNode;
-}) {
-  return (
-    <ScrollView
-      contentContainerStyle={styles.page}
-      showsVerticalScrollIndicator={false}
-    >
-      <View style={styles.grow}>{children}</View>
-      <View style={styles.footer}>{footer}</View>
-    </ScrollView>
-  );
-}
+import { GuideButton, Page, PILLAR_LOOK, textStyles, TickRow } from "./ui";
 
 function StepCard({ step, s }: { step: NextStep; s: PlanSnapshot }) {
   const look = PILLAR_LOOK[TASK[step.key].pillar];
@@ -75,10 +56,10 @@ export function StartScreen({
     <Page
       footer={<GuideButton title="Later" look="quiet" onPress={onLater} />}
     >
-      <Text style={styles.heading} accessibilityRole="header">
+      <Text style={textStyles.heading} accessibilityRole="header">
         {early ? "That's enough to start." : "Here's your starting point."}
       </Text>
-      <Text style={styles.lead}>
+      <Text style={textStyles.lead}>
         {early
           ? "Nothing has to be in place yet. One small step is plenty for today."
           : "One small step is enough for today."}
@@ -194,7 +175,7 @@ export function NextScreen({
           <Ionicons name="checkmark" size={28} color={colors.surface} />
         </View>
         <Text
-          style={[styles.heading, styles.centerText]}
+          style={[textStyles.heading, styles.centerText]}
           accessibilityRole="header"
         >
           {heading}
@@ -298,10 +279,10 @@ export function LookScreen({
       }
     >
       <Text style={styles.overline}>{TASK[stepKey].name}</Text>
-      <Text style={styles.heading} accessibilityRole="header">
+      <Text style={textStyles.heading} accessibilityRole="header">
         Take a quick look
       </Text>
-      <Text style={styles.lead}>
+      <Text style={textStyles.lead}>
         A drawer, a recent bill or your email is often enough to find out.
       </Text>
     </Page>
@@ -343,10 +324,10 @@ export function CheckScreen({
         </>
       }
     >
-      <Text style={styles.heading} accessibilityRole="header">
+      <Text style={textStyles.heading} accessibilityRole="header">
         You&apos;ve already done more than you think.
       </Text>
-      <Text style={styles.lead}>
+      <Text style={textStyles.lead}>
         We looked at what&apos;s saved here, on your phone only, so we
         won&apos;t ask twice.
       </Text>
@@ -415,30 +396,8 @@ export function CheckScreen({
 }
 
 const styles = StyleSheet.create({
-  page: {
-    flexGrow: 1,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.sm,
-  },
-  grow: { flexGrow: 1 },
-  footer: { paddingTop: spacing.lg },
   center: { alignItems: "center", marginBottom: spacing.md },
   centerText: { textAlign: "center" },
-  heading: {
-    fontFamily: typography.fontFamily.serif,
-    fontSize: 26,
-    lineHeight: 26 * 1.4,
-    color: colors.textPrimary,
-    marginBottom: spacing.sm,
-  },
-  lead: {
-    fontFamily: typography.fontFamily.regular,
-    fontSize: typography.sizes.body,
-    lineHeight: typography.sizes.body * typography.lineHeights.normal,
-    color: colors.textSecondary,
-    marginBottom: spacing.lg,
-  },
   body: {
     fontFamily: typography.fontFamily.regular,
     fontSize: typography.sizes.titleSmall,

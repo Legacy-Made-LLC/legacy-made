@@ -24,6 +24,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { TaskProgressData } from "@/api/types";
+import { ReminderQuestion } from "@/components/guidance/ReminderQuestion";
 import { SwipeCards } from "@/components/guidance/SwipeCards";
 import {
   CheckScreen,
@@ -36,6 +37,7 @@ import { usePlan } from "@/data/PlanProvider";
 import { useGuideMemory } from "@/hooks/guidance/useGuideMemory";
 import { useGuidePlan } from "@/hooks/guidance/useGuidePlan";
 import { useGuideSave } from "@/hooks/guidance/useGuideSave";
+import { useReminderQuestion } from "@/hooks/guidance/useReminderQuestion";
 import { useStepOpener } from "@/hooks/guidance/useStepOpener";
 import { toast } from "@/hooks/useToast";
 import { isTask } from "@/lib/guidance/catalog";
@@ -69,7 +71,8 @@ type Stage =
   | { on: "start"; early: boolean }
   | { on: "look"; key: string }
   | { on: "next"; key: string; lookingLater: boolean }
-  | { on: "check" };
+  | { on: "check" }
+  | { on: "remind" };
 
 interface Undo {
   key: string;
@@ -99,6 +102,7 @@ function GuideScreen() {
   const { save, finishItem } = useGuideSave();
   const { path, setPath, setReviewed } = useGuideMemory();
   const openStep = useStepOpener();
+  const reminders = useReminderQuestion();
 
   const [stage, setStage] = useState<Stage>({ on: "waiting" });
   const [history, setHistory] = useState<Undo[]>([]);
@@ -117,6 +121,16 @@ function GuideScreen() {
     if (router.canDismiss()) router.dismissTo(HOME);
     else router.replace(HOME);
   }, [router]);
+
+  /** Stopping for the day. The reminder question comes here, once. */
+  const stop = () => {
+    if (!reminders.shouldAsk) {
+      goHome();
+      return;
+    }
+    reminders.markAsked();
+    setStage({ on: "remind" });
+  };
 
   // ── Saving ────────────────────────────────────────────────────────────────
 
@@ -348,7 +362,7 @@ function GuideScreen() {
         }
         onStep={startStep}
         onCards={() => showCards(s)}
-        onStop={goHome}
+        onStop={stop}
       />
     );
   } else if (stage.on === "check") {
@@ -376,6 +390,20 @@ function GuideScreen() {
               ...Object.fromEntries(keys.map((key) => [key, complete])),
             },
           });
+        }}
+      />
+    );
+  } else if (stage.on === "remind") {
+    content = (
+      <ReminderQuestion
+        saved={reminders.saved}
+        opensSettings={reminders.opensSettings}
+        onAccept={(frequency) => {
+          void reminders.accept(frequency).then(goHome);
+        }}
+        onDecline={() => {
+          reminders.decline();
+          goHome();
         }}
       />
     );

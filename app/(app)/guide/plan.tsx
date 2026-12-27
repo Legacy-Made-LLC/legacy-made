@@ -1,0 +1,72 @@
+/**
+ * "See the whole plan": every part of a person's own plan on one page.
+ *
+ * It only shows and opens. Each row leads to that section's normal screen.
+ */
+
+import { Redirect, Stack, type Href, useRouter } from "expo-router";
+import React, { useMemo, useRef } from "react";
+import { StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { PlanOverview } from "@/components/guidance/PlanOverview";
+import { colors, spacing } from "@/constants/theme";
+import { usePlan } from "@/data/PlanProvider";
+import { useGuidePlan } from "@/hooks/guidance/useGuidePlan";
+import { useRefreshOnReturn } from "@/hooks/guidance/useRefreshOnReturn";
+import { GUIDED_PLANNING } from "@/lib/guidance/flag";
+import { planOverview, type OverviewRow } from "@/lib/guidance/overview";
+
+const HOME: Href = "/(app)/(tabs)/home";
+
+export default function PlanRoute() {
+  const { isViewingSharedPlan, planId } = usePlan();
+  if (!GUIDED_PLANNING || isViewingSharedPlan) return <Redirect href={HOME} />;
+  return <PlanScreen key={planId} />;
+}
+
+function PlanScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { status, snapshot, refreshItems } = useGuidePlan();
+  useRefreshOnReturn(refreshItems);
+
+  const overview = useMemo(
+    () => (status === "ready" ? planOverview(snapshot) : null),
+    [snapshot, status],
+  );
+
+  const lastOpened = useRef(0);
+  const open = (row: OverviewRow) => {
+    // A double tap would open the section twice
+    const now = Date.now();
+    if (now - lastOpened.current < 600) return;
+    lastOpened.current = now;
+    // Family is a tab, already under this page. The rest open on top of it.
+    if (row.key === "family.access") router.dismissTo(row.route as Href);
+    else router.push(row.route as Href);
+  };
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace(HOME);
+  };
+
+  // Couldn't load must never look like nothing saved
+  if (status === "error") return <Redirect href={HOME} />;
+
+  return (
+    <View style={[styles.screen, { paddingBottom: insets.bottom }]}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <PlanOverview overview={overview} onOpen={open} onBack={goBack} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.background,
+    paddingTop: spacing.sm,
+  },
+});

@@ -7,13 +7,14 @@
 
 import { useAuth } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
-import { type Href, useFocusEffect, useRouter } from "expo-router";
-import React, { useCallback, useRef } from "react";
+import { type Href, useRouter } from "expo-router";
+import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import { useGuideMemory } from "@/hooks/guidance/useGuideMemory";
 import { useGuidePlan } from "@/hooks/guidance/useGuidePlan";
+import { useRefreshOnReturn } from "@/hooks/guidance/useRefreshOnReturn";
 import { useStepOpener } from "@/hooks/guidance/useStepOpener";
 import { TASK } from "@/lib/guidance/catalog";
 import { homeCard, nextDeck, nowHelps } from "@/lib/guidance/engine";
@@ -30,14 +31,7 @@ export function GuideHomeCard({ fallback }: { fallback: React.ReactNode }) {
   const { path, setPath, reviewed } = useGuideMemory();
   const openStep = useStepOpener();
 
-  // Forms save on their own screens, so read again when Home comes back.
-  const seenOnce = useRef(false);
-  useFocusEffect(
-    useCallback(() => {
-      if (seenOnce.current) void refreshItems();
-      seenOnce.current = true;
-    }, [refreshItems]),
-  );
+  useRefreshOnReturn(refreshItems);
 
   if (status === "error") return <>{fallback}</>;
   if (status === "loading") return null;
@@ -92,6 +86,13 @@ export function GuideHomeCard({ fallback }: { fallback: React.ReactNode }) {
           </View>
         )}
       </View>
+
+      <GuideButton
+        title="See the whole plan"
+        look="outline"
+        onPress={() => router.push("/guide/plan" as Href)}
+        style={styles.whole}
+      />
 
       {helps.length > 0 && (
         <View style={styles.helps}>
@@ -149,6 +150,7 @@ const styles = StyleSheet.create({
     columnGap: spacing.sm,
     marginTop: spacing.md,
   },
+  whole: { borderColor: colors.border, marginBottom: spacing.md },
   cta: { minHeight: 46 },
   more: { minHeight: 46, paddingHorizontal: spacing.sm },
   helps: {
