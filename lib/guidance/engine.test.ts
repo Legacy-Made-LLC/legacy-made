@@ -1,0 +1,558 @@
+import { CATALOG, DECKS, DECK_ORDER, TASK } from "./catalog";
+import {
+  buildDeck,
+  conflicts,
+  decideNudge,
+  dueForReview,
+  fromRows,
+  guideStatus,
+  nextDeck,
+  nowHelps,
+  rankSteps,
+  readEvidence,
+  readyToComplete,
+  swipe,
+  toRows,
+  viewPlan,
+  viewTask,
+  type GuideRecord,
+  type Mode,
+  type PlanSnapshot,
+  type SavedItem,
+} from "./engine";
+
+const NOW = "2026-12-27T04:00:00.000Z";
+const FREE = {
+  entries: { left: 5 },
+  wishes: { left: 3 },
+  legacy_messages: { left: 2 },
+  trusted_contacts: { left: 1 },
+};
+const FULL = {
+  entries: { left: 0 },
+  wishes: { left: 0 },
+  legacy_messages: { left: 0 },
+  trusted_contacts: { left: 0 },
+};
+const plan = (o: Partial<PlanSnapshot> = {}): PlanSnapshot => ({
+  mode: "self",
+  progress: {},
+  records: {},
+  items: {},
+  room: FREE,
+  now: NOW,
+  loaded: true,
+  ...o,
+});
+const MODES: Mode[] = ["self", "dependent", "helper", "viewer"];
+
+/** A saved item that passes its check, for every task. */
+const GOOD: Record<string, SavedItem> = Object.fromEntries(
+  CATALOG.map((t) => [
+    t.key,
+    {
+      metadata: {
+        firstName: "A",
+        phone: "8015550100",
+        institution: "Bank",
+        provider: "Co",
+        policyNumber: "1",
+        location: "Safe",
+        addressDescription: "Home",
+        name: "Rex",
+        designatedCaretaker: "Alex",
+        username: "a@b.c",
+        accessNotes: "Notebook",
+        service: "iPhone",
+        values: ["x"],
+        conditions: ["x"],
+        preference: "balanced",
+        proxyName: "Alex",
+        preferredSetting: "home",
+        disposition: "burial",
+        serviceType: "private",
+        decision: "yes-all",
+        gratitude: "Thanks",
+        tradition: "other",
+        decisionMaker: "Alex",
+        recipientName: "Sam",
+        writtenMessage: "Hi",
+        writtenStory: "Once",
+        occasion: "Wedding",
+        accessStatus: "accepted",
+      },
+    },
+  ]),
+);
+const PART: SavedItem = { metadata: {} };
+const LOCKED: SavedItem = {
+  metadata: { isEncrypted: true, encrypted: { ct: "x", iv: "y", v: 1 } },
+};
+
+describe("catalog covers the app", () => {
+  it("has all 27 app tasks plus shared access, once each", () => {
+    expect(CATALOG).toHaveLength(28);
+    expect(new Set(CATALOG.map((t) => t.key)).size).toBe(28);
+  });
+  it("puts every task in a deck of 7 or fewer", () => {
+    for (const d of DECK_ORDER)
+      expect(CATALOG.filter((t) => t.deck === d).length).toBeLessThanOrEqual(7);
+  });
+  it("names the person in every caregiver question and never says 'your'", () => {
+    for (const t of CATALOG) {
+      expect(t.care.step.includes("{n}") || t.care.q.includes("{n}")).toBe(
+        true,
+      );
+      expect(/\byour\b/i.test(t.care.q + t.care.step)).toBe(false);
+    }
+  });
+});
+
+describe("every combination of status, answer, saved info and role", () => {
+  const statuses = [
+    undefined,
+    "in_progress",
+    "complete",
+    "not_applicable",
+  ] as const;
+  const records: (GuideRecord | undefined)[] = [
+    undefined,
+    { answer: "in_place" },
+    { answer: "not_yet" },
+    { answer: "not_sure" },
+    { answer: "in_place", pointer: { how: "where", text: "Desk" } },
+  ];
+  let n = 0;
+  it("always lands somewhere sensible", () => {
+    for (const mode of MODES)
+      for (const t of CATALOG)
+        for (const status of statuses)
+          for (const record of records)
+            for (const items of [
+              [],
+              [PART],
+              [GOOD[t.key]],
+              [{ ...GOOD[t.key], completionStatus: "draft" as const }],
+              [LOCKED],
+            ])
+              for (const room of [FREE, FULL]) {
+                n++;
+                const s = plan({
+                  mode,
+                  room,
+                  progress: { [t.key]: status && { status } },
+                  records: { [t.key]: record },
+                  items: { [t.key]: items },
+                });
+                const v = viewTask(t.key, s);
+                const step = rankSteps(s).find((x) => x.key === t.key);
+                if (status === "complete") expect(v.standing).toBe("complete");
+                if (status === "not_applicable")
+                  expect(v.standing).toBe("set_aside");
+                if (
+                  v.standing === "complete" ||
+                  v.standing === "set_aside" ||
+                  v.standing === "ready"
+                )
+                  expect(step).toBeUndefined();
+                // Saved info outranks the swipe
+                if (
+                  !status &&
+                  items.length &&
+                  items[0] === GOOD[t.key] &&
+                  t.key !== "family.access"
+                )
+                  expect(v.standing).toBe("ready");
+                // Never send someone to a form the free plan would refuse
+                if (room === FULL) expect(step?.action).not.toBe("add");
+                // A caregiver writes wishes only after saying they've talked about them
+                if (
+                  mode !== "self" &&
+                  t.pillar === "wishes" &&
+                  record?.answer !== "in_place"
+                )
+                  expect(step?.action).not.toBe("add");
+                // Saved but locked on this device is never treated as missing
+                if (items[0] === LOCKED) {
+                  expect(step).toBeUndefined();
+                  expect(
+                    DECK_ORDER.some((d) =>
+                      buildDeck(d, s).keys.includes(t.key),
+                    ),
+                  ).toBe(false);
+                }
+                // Nobody is asked where a person or a decision "is kept" when they can just say it
+                if (t.claim === "entry" && room === FREE)
+                  expect(step?.action).not.toBe("note");
+                if (mode === "viewer") {
+                  expect(step).toBeUndefined();
+                  expect(readyToComplete(s)).toEqual([]);
+                }
+                const inDeck = DECK_ORDER.some((d) =>
+                  buildDeck(d, s).keys.includes(t.key),
+                );
+                if (inDeck) expect(v.standing).toBe("unsorted");
+              }
+    expect(n).toBe(22400);
+  });
+});
+
+describe("a swipe is a claim, not a completion", () => {
+  it("never writes a complete status, in any role or direction", () => {
+    for (const mode of MODES)
+      for (const t of CATALOG)
+        for (const dir of ["right", "left", "unsure", "aside"] as const)
+          expect(
+            swipe(t.key, dir, plan({ mode }), "u").progress?.status,
+          ).not.toBe("complete");
+  });
+  it("asks before setting aside something already saved, and refuses for contacts", () => {
+    expect(
+      swipe("pets", "aside", plan({ items: { pets: [PART] } }), "u").confirm,
+    ).toBe("has_saved_items");
+    expect(swipe("contacts.primary", "aside", plan(), "u").confirm).toBe(
+      "cannot_set_aside",
+    );
+  });
+  it("means the same four things in every role", () => {
+    for (const mode of ["self", "dependent", "helper"] as const) {
+      expect(swipe("pets", "left", plan({ mode }), "u").record?.answer).toBe(
+        "not_yet",
+      );
+      expect(swipe("pets", "unsure", plan({ mode }), "u").record?.answer).toBe(
+        "not_sure",
+      );
+    }
+  });
+  it("undo restores what was there, including an earlier status", () => {
+    const s = plan({
+      progress: { pets: { status: "in_progress" } },
+      records: { pets: { answer: "not_yet" } },
+    });
+    expect(swipe("pets", "aside", s, "u").undo).toEqual({
+      progress: { status: "in_progress" },
+      record: { answer: "not_yet" },
+    });
+  });
+});
+
+describe("couldn't load is never the same as nothing saved", () => {
+  it("shows no cards, steps, prompts or conflicts until loaded", () => {
+    const s = plan({
+      loaded: false,
+      records: { pets: { answer: "not_yet" } },
+      items: { financial: [GOOD.financial] },
+    });
+    expect(guideStatus(s)).toBe("loading");
+    expect([
+      nextDeck(s),
+      rankSteps(s),
+      readyToComplete(s),
+      conflicts(s),
+    ]).toEqual([null, [], [], []]);
+  });
+});
+
+describe("evidence", () => {
+  it("treats the onboarding contact, a draft with no phone, as started", () => {
+    const e = readEvidence("contacts.primary", [
+      { metadata: { firstName: "Alex", phone: "" }, completionStatus: "draft" },
+    ]);
+    expect(e).toMatchObject({
+      level: "started",
+      missing: "a phone number or email",
+    });
+  });
+  it("wants a policy number, agent or file for insurance", () => {
+    expect(
+      readEvidence("insurance", [
+        { metadata: { provider: "Co", policyType: "Life" } },
+      ]).level,
+    ).toBe("started");
+    expect(
+      readEvidence("insurance", [{ metadata: { provider: "Co" }, files: 1 }])
+        .level,
+    ).toBe("usable");
+  });
+  it("counts an undecided donation choice as not decided", () => {
+    expect(
+      readEvidence("wishes.endOfLife.organDonation", [
+        { metadata: { decision: "undecided" } },
+      ]).level,
+    ).toBe("started");
+  });
+  it("flags contradictions", () => {
+    const s = plan({
+      progress: {
+        pets: { status: "not_applicable" },
+        insurance: { status: "complete" },
+      },
+      items: { pets: [PART] },
+    });
+    expect(
+      conflicts(s)
+        .map((v) => v.flag)
+        .sort(),
+    ).toEqual(["complete_but_empty", "set_aside_but_saved"]);
+    expect(nowHelps(s)).toEqual([]);
+  });
+});
+
+describe("order", () => {
+  const all = (answer: GuideRecord["answer"]) =>
+    Object.fromEntries(CATALOG.map((t) => [t.key, { answer }]));
+  it("starts a new person with who to call, then essentials, not sensitive topics", () => {
+    const top = rankSteps(plan({ records: all("not_yet") }));
+    expect(top[0].key).toBe("contacts.primary");
+    expect(
+      top.slice(0, 7).every((x) => !DECKS[TASK[x.key].deck].sensitive),
+    ).toBe(true);
+  });
+  it("brings care wishes forward once trust is built", () => {
+    const items = {
+      "contacts.primary": [GOOD["contacts.primary"]],
+      pets: [GOOD.pets],
+      "digital.email": [GOOD["digital.email"]],
+      financial: [GOOD.financial],
+      property: [GOOD.property],
+    };
+    const top = rankSteps(plan({ records: all("not_yet"), items }))
+      .slice(0, 3)
+      .map((x) => x.key);
+    expect(top).toContain("wishes.endOfLife.organDonation");
+    expect(top).toContain("family.access");
+  });
+  it("prefers a one-line note over a new form of equal need", () => {
+    const top = rankSteps(
+      plan({
+        records: {
+          financial: { answer: "in_place" },
+          insurance: { answer: "not_yet" },
+        },
+      }),
+    );
+    expect(top[0]).toMatchObject({ key: "financial", action: "note" });
+  });
+  it("never puts two heavy topics back to back when anything lighter is left", () => {
+    const items = {
+      "contacts.primary": [GOOD["contacts.primary"]],
+      pets: [GOOD.pets],
+      financial: [GOOD.financial],
+      insurance: [GOOD.insurance],
+      property: [GOOD.property],
+      "wishes.endOfLife.organDonation": [
+        GOOD["wishes.endOfLife.organDonation"],
+      ],
+    };
+    const top = rankSteps(
+      plan({
+        records: all("not_yet"),
+        items,
+        lastKey: "wishes.endOfLife.organDonation",
+      }),
+    )[0];
+    expect(DECKS[TASK[top.key].deck].sensitive).toBe(false);
+  });
+  it("does not push documents at someone who said they have none", () => {
+    const top = rankSteps(plan({ records: all("not_yet") })).map((x) => x.key);
+    expect(top.indexOf("documents.legal")).toBeGreaterThan(
+      top.indexOf("financial"),
+    );
+    expect(top.indexOf("documents.legal")).toBeGreaterThan(
+      top.indexOf("insurance"),
+    );
+  });
+  it("backs off after a skip, then returns", () => {
+    const base = { answer: "not_yet" as const };
+    const recs = (skippedAt: string) => ({
+      "contacts.primary": { ...base, skips: 1, skippedAt },
+      "digital.email": base,
+    });
+    expect(rankSteps(plan({ records: recs(NOW) }))[0].key).toBe(
+      "digital.email",
+    );
+    expect(
+      rankSteps(plan({ records: recs("2026-12-01T00:00:00Z") }))[0].key,
+    ).toBe("contacts.primary");
+  });
+  it("holds sensitive decks until five things are in place", () => {
+    const records = Object.fromEntries(
+      CATALOG.filter((t) => !DECKS[t.deck].sensitive).map((t) => [
+        t.key,
+        { answer: "not_yet" as const },
+      ]),
+    );
+    expect(nextDeck(plan({ records }))).toBeNull();
+    expect(
+      nextDeck(
+        plan({
+          records,
+          items: {
+            pets: [GOOD.pets],
+            financial: [GOOD.financial],
+            insurance: [GOOD.insurance],
+            property: [GOOD.property],
+            "digital.email": [GOOD["digital.email"]],
+          },
+        }),
+      )?.id,
+    ).toBe("care");
+  });
+});
+
+describe("roles and hard moments", () => {
+  it("stops everything when the person has died", () => {
+    const s = plan({ passed: true, records: { pets: { answer: "not_yet" } } });
+    expect(nextDeck(s)).toBeNull();
+    expect(rankSteps(s)).toEqual([]);
+    expect(conflicts(s)).toEqual([]);
+  });
+  it("does not offer helpers an invite the API would refuse", () => {
+    expect(buildDeck("access", plan({ mode: "helper" })).keys).not.toContain(
+      "family.access",
+    );
+  });
+  it("two siblings saving at once can't erase each other's note", () => {
+    // Both start from nothing. One adds a note, the other swipes from a stale copy.
+    const server: Record<string, unknown> = {};
+    const a = toRows({
+      answer: "in_place",
+      pointer: { how: "where", text: "Desk" },
+    });
+    server.note = a.note;
+    server.sort = toRows(
+      swipe("insurance", "unsure", plan({ mode: "dependent" }), "b").record!,
+    ).sort;
+    expect(
+      fromRows(
+        server.sort as GuideRecord,
+        server.note as GuideRecord["pointer"],
+      ),
+    ).toMatchObject({ answer: "not_sure", pointer: { text: "Desk" } });
+  });
+  it("reviews finished work after about six months", () => {
+    const s = plan({
+      progress: {
+        pets: { status: "complete", completedAt: "2026-05-01" },
+        insurance: { status: "complete", completedAt: "2026-12-01" },
+      },
+      items: { pets: [GOOD.pets], insurance: [GOOD.insurance] },
+    });
+    expect(dueForReview(s)).toEqual(["pets"]);
+  });
+});
+
+describe("reminders", () => {
+  const n = {
+    enabled: true,
+    hasDevice: true,
+    everyDays: 7,
+    daysSinceSent: 7,
+    daysSinceActive: 5,
+    unopened: 0,
+    paused: false,
+  };
+  it("follows the person's schedule and stays quiet otherwise", () => {
+    expect(decideNudge(n)).toEqual({ send: true, everyDays: 7 });
+    expect(decideNudge({ ...n, enabled: false })).toMatchObject({ why: "off" });
+    expect(decideNudge({ ...n, paused: true })).toMatchObject({
+      why: "paused",
+    });
+    expect(decideNudge({ ...n, daysSinceActive: 1 })).toMatchObject({
+      why: "active",
+    });
+    expect(decideNudge({ ...n, unopened: 2 })).toMatchObject({
+      why: "too_soon",
+    });
+    expect(decideNudge({ ...n, unopened: 2, daysSinceSent: 14 })).toEqual({
+      send: true,
+      everyDays: 14,
+    });
+    expect(decideNudge({ ...n, unopened: 6, daysSinceSent: 90 })).toMatchObject(
+      { why: "resting" },
+    );
+  });
+});
+
+describe("5,000 simulated people", () => {
+  it("everyone can finish, nobody gets stuck, nothing completes by itself", () => {
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    let longest = 0;
+    for (let p = 0; p < 5000; p++) {
+      const mode = (["self", "dependent", "helper"] as const)[p % 3];
+      const left = p % 2 ? Infinity : 5;
+      const s = plan({
+        mode,
+        room: {
+          entries: { left },
+          wishes: { left: p % 2 ? Infinity : 3 },
+          legacy_messages: { left: p % 2 ? Infinity : 2 },
+          trusted_contacts: { left: 1 },
+        },
+      });
+      let turns = 0;
+      for (;;) {
+        if (++turns > 400) throw new Error("stuck");
+        const deck = nextDeck(s);
+        if (deck) {
+          for (const key of deck.keys) {
+            const x = rnd();
+            const r = swipe(
+              key,
+              x < 0.4
+                ? "right"
+                : x < 0.7
+                  ? "left"
+                  : x < 0.9
+                    ? "unsure"
+                    : "aside",
+              s,
+              "u",
+            );
+            if (r.progress) s.progress[key] = r.progress;
+            else s.records[key] = r.record ?? swipe(key, "left", s, "u").record;
+          }
+        }
+        const step = rankSteps(s)[0];
+        if (!step) {
+          if (!nextDeck(s)) break;
+          continue;
+        }
+        const { key, action } = step;
+        const q = s.room[TASK[key].quota];
+        if (action === "note")
+          s.records[key] = {
+            ...s.records[key],
+            pointer: { how: "where", text: "Desk" },
+          };
+        else if (
+          action === "finish" ||
+          action === "add" ||
+          action === "share" ||
+          ((action === "ask" || action === "check") && q.left > 0)
+        ) {
+          if (action !== "finish") {
+            expect(q.left).toBeGreaterThan(0);
+            q.left--;
+          }
+          s.items[key] = [action === "add" && rnd() < 0.3 ? PART : GOOD[key]];
+        } else
+          s.records[key] = {
+            ...s.records[key],
+            pointer: { how: "who", text: "They told me" },
+          };
+        expect(
+          Object.values(s.progress).every((d) => d?.status !== "complete"),
+        ).toBe(true);
+      }
+      const left2 = viewPlan(s).filter((v) =>
+        ["unsorted", "started"].includes(v.standing),
+      );
+      const allowed = mode === "helper" ? 1 : 0;
+      expect(left2.length).toBeLessThanOrEqual(allowed);
+      longest = Math.max(longest, turns);
+    }
+    expect(longest).toBeLessThan(60);
+  });
+});
