@@ -33,30 +33,22 @@ import {
 export type Mode =
   | "self" // my own plan
   | "dependent" // a plan I own for someone else (plan_type 'dependent')
+  | "subject" // a plan about me that someone else started and still owns
   | "helper" // their own plan, shared with me as full_edit
   | "viewer"; // their own plan, shared with me as full_view
 
 export type Answer = "in_place" | "not_yet" | "not_sure";
 
-/** Where to find something, without writing the thing itself down. */
-export interface Pointer {
-  how: "where" | "who";
-  text: string;
-}
-
 /**
- * One task's guided-planning record.
- *
- * Stored encrypted as two progress rows, because saving a row replaces it
- * whole: `lgps.sort.<task>` (everything but the pointer) and
- * `lgps.note.<task>` (the pointer). Two people sorting at once can then
- * change each other's answer, but never erase each other's note.
+ * One task's guided-planning record: only the answer and when to offer it
+ * again. What someone actually knows goes in the section's own form, so there
+ * is one place to look. Stored encrypted in its own progress row
+ * (`sortRowKey`), because saving a progress row replaces it whole.
  */
 export interface GuideRecord {
   answer?: Answer;
   answeredAt?: string;
   answeredBy?: string;
-  pointer?: Pointer;
   /** Times this was offered as a next step and put off */
   skips?: number;
   skippedAt?: string;
@@ -147,8 +139,10 @@ const CHECK: Record<
   insurance: {
     ok: (i) =>
       has(i.metadata, "provider") &&
-      (has(i.metadata, "policyNumber", "agentName", "agentPhone") || !!i.files),
-    missing: "a policy number, an agent or a photo",
+      (has(i.metadata, "policyNumber", "agentName", "agentPhone") ||
+        !!i.files ||
+        !!i.notes?.trim()),
+    missing: "a policy number, an agent, a photo or a note",
   },
   "documents.legal": {
     ok: (i) => has(i.metadata, "location") || !!i.files,
@@ -279,7 +273,6 @@ export type Standing =
   | "complete" // the person said so
   | "set_aside" // doesn't apply
   | "ready" // saved info is usable, not marked complete
-  | "pointer" // they told us where to look
   | "started" // something saved, not yet usable
   | "unwritten" // "taken care of", but nothing here says so
   | "unreadable" // saved, but this device can't open it
@@ -289,7 +282,7 @@ export type Standing =
 
 export type Flag =
   | "set_aside_but_saved" // doesn't apply, yet items exist
-  | "complete_but_empty"; // marked complete, nothing saved or pointed to
+  | "complete_but_empty"; // marked complete, nothing saved
 
 export interface TaskView {
   task: CatalogTask;
@@ -303,7 +296,6 @@ export function viewTask(key: string, s: PlanSnapshot): TaskView {
   const evidence = readEvidence(key, s.items[key]);
   const record = s.records[key];
   const status = s.progress[key]?.status;
-  const pointed = !!record?.pointer?.text.trim();
   const out = (standing: Standing, flag?: Flag): TaskView => ({
     task,
     standing,
@@ -319,7 +311,7 @@ export function viewTask(key: string, s: PlanSnapshot): TaskView {
   if (status === "complete")
     return out(
       "complete",
-      evidence.level === "none" && !pointed ? "complete_but_empty" : undefined,
+      evidence.level === "none" ? "complete_but_empty" : undefined,
     );
   if (evidence.level === "unreadable") return out("unreadable");
   // Access counts as done when someone accepts; there is no manual status for it.
@@ -327,7 +319,6 @@ export function viewTask(key: string, s: PlanSnapshot): TaskView {
     return out("complete");
   if (evidence.level === "usable") return out("ready");
   if (evidence.level === "started") return out("started");
-  if (pointed) return out("pointer");
   if (record?.answer === "in_place") return out("unwritten");
   if (record?.answer === "not_sure") return out("find_out");
   if (record?.answer === "not_yet") return out("todo");
@@ -339,9 +330,7 @@ export const viewPlan = (s: PlanSnapshot) =>
 
 /** Someone could act on this today. */
 export const isHelpful = (v: TaskView) =>
-  v.standing === "ready" ||
-  v.standing === "pointer" ||
-  (v.standing === "complete" && !v.flag);
+  v.standing === "ready" || (v.standing === "complete" && !v.flag);
 
 // ── 3. Which cards to show ──────────────────────────────────────────────────
 
@@ -382,9 +371,9 @@ export function buildDeck(id: DeckId, s: PlanSnapshot): Deck {
   return { id, title: DECKS[id].title, sensitive: DECKS[id].sensitive, keys };
 }
 
-/** Helpers can't invite people to a plan they don't own (API rule today). */
+/** Only the owner can invite people (API rule today). */
 const blockedByRole = (t: CatalogTask, s: PlanSnapshot) =>
-  s.mode === "helper" && t.pillar === "family_access";
+  (s.mode === "helper" || s.mode === "subject") && t.pillar === "family_access";
 
 export function nextDeck(s: PlanSnapshot): Deck | null {
   const helpful = viewPlan(s).filter(isHelpful).length;
@@ -438,29 +427,12 @@ export function swipe(
 }
 
 export const sortRowKey = (task: string) => `lgps.sort.${task}`;
-export const noteRowKey = (task: string) => `lgps.note.${task}`;
-
-/** Split for saving. Write only the row that changed. */
-export function toRows(r: GuideRecord): {
-  sort: Omit<GuideRecord, "pointer">;
-  note?: Pointer;
-} {
-  const { pointer, ...sort } = r;
-  return { sort, note: pointer };
-}
-
-export const fromRows = (
-  sort?: Omit<GuideRecord, "pointer">,
-  note?: Pointer,
-): GuideRecord | undefined =>
-  sort || note ? { ...sort, ...(note && { pointer: note }) } : undefined;
 
 // ── 5. What to do next ──────────────────────────────────────────────────────
 
 export type Action =
-  | "note" // say where to find it: one line, no entry used
   | "finish" // complete something already started
-  | "add" // open the existing form
+  | "add" // open the section's own form
   | "ask" // have the conversation (someone else's plan)
   | "check" // go and look (your own plan)
   | "share"; // invite someone
@@ -469,6 +441,11 @@ export interface NextStep {
   key: string;
   action: Action;
   score: number;
+  /**
+   * The plan's limit is used up, so this needs a paid plan. The owner sees the
+   * paywall; anyone else is told the plan is full.
+   */
+  needsRoom?: true;
   /** Plain-language reason, safe to show */
   reason: string;
 }
@@ -513,26 +490,26 @@ const daysBetween = (a: string, b: string) =>
   (Date.parse(b) - Date.parse(a)) / DAY;
 
 function pickAction(v: TaskView, s: PlanSnapshot): Action | null {
-  const caring = s.mode !== "self";
+  const caring = s.mode === "dependent" || s.mode === "helper";
   const theirVoice =
     caring && (v.task.pillar === "wishes" || v.task.pillar === "messages");
   const roomLeft = s.room[v.task.quota].left > 0;
   if (v.task.pillar === "family_access") {
     if (blockedByRole(v.task, s) || v.standing === "started" || !roomLeft)
-      return null; // waiting on them, or no slot
+      return null; // waiting on them, or nobody left to add
     return ["todo", "find_out", "unwritten"].includes(v.standing)
       ? "share"
       : null;
   }
   switch (v.standing) {
     case "unwritten":
-      return v.task.claim === "entry" && roomLeft ? "add" : "note";
+      return "add";
     case "started":
       return "finish";
     case "find_out":
       return caring ? "ask" : "check";
     case "todo":
-      return theirVoice ? "ask" : roomLeft ? "add" : "note";
+      return theirVoice ? "ask" : "add";
     default:
       return null;
   }
@@ -554,9 +531,12 @@ export function rankSteps(s: PlanSnapshot): NextStep[] {
     const { key, need, deck, minutes } = v.task;
     const r = s.records[key];
     let score = NEED_POINTS[need] + (FOUNDATION[key] ?? 0) - minutes;
-    if (action === "note") score += 12; // a minute turns what one person knows into help
+    const needsRoom = action === "add" && s.room[v.task.quota].left <= 0;
+    if (v.standing === "unwritten") score += 12; // a minute turns what one person knows into help
+    if (needsRoom) score -= 30; // offer what they can still do first, without hiding the rest
     if (action === "finish") score += 10;
-    if (s.mode !== "self") score += CARE_BOOST[key] ?? 0;
+    if (s.mode === "dependent" || s.mode === "helper")
+      score += CARE_BOOST[key] ?? 0;
     if (key === "family.access") score += helpful >= 3 ? 20 : -45; // share once there's something to share
     if (DECKS[deck].sensitive && helpful < TRUST_BEFORE_SENSITIVE) score -= 60;
     if (
@@ -579,6 +559,7 @@ export function rankSteps(s: PlanSnapshot): NextStep[] {
       action,
       score: Math.round(score),
       reason: NEED_REASON[need],
+      ...(needsRoom && { needsRoom }),
     });
   }
   return steps.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
@@ -613,7 +594,32 @@ export function dueForReview(s: PlanSnapshot, everyDays = 180): string[] {
     .map((v) => v.task.key);
 }
 
-// ── 6. Whether to send a reminder ───────────────────────────────────────────
+// ── 6. Who counts toward the trusted-contact limit ─────────────────────────
+
+/** The parts of a trusted_contacts row the limit needs. */
+export interface PlanContact {
+  accessStatus: string;
+  /** Proposed column: this invitation is for the person the plan is about */
+  isPlanSubject?: boolean;
+}
+
+/** Pending and accepted people hold a spot. The plan's own subject never does. */
+export const contactsCounted = (contacts: PlanContact[]) =>
+  contacts.filter(
+    (c) => ["pending", "accepted"].includes(c.accessStatus) && !c.isPlanSubject,
+  ).length;
+
+/** One subject per plan, and only on a plan made for someone else. */
+export const canInviteSubject = (
+  planType: "self" | "dependent",
+  contacts: PlanContact[],
+) =>
+  planType === "dependent" &&
+  !contacts.some(
+    (c) => c.isPlanSubject && ["pending", "accepted"].includes(c.accessStatus),
+  );
+
+// ── 7. Whether to send a reminder ───────────────────────────────────────────
 
 export interface NudgeInput {
   enabled: boolean;

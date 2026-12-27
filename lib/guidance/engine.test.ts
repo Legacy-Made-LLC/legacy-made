@@ -1,10 +1,11 @@
 import { CATALOG, DECKS, DECK_ORDER, TASK } from "./catalog";
 import {
   buildDeck,
+  canInviteSubject,
   conflicts,
+  contactsCounted,
   decideNudge,
   dueForReview,
-  fromRows,
   guideStatus,
   nextDeck,
   nowHelps,
@@ -12,7 +13,6 @@ import {
   readEvidence,
   readyToComplete,
   swipe,
-  toRows,
   viewPlan,
   viewTask,
   type GuideRecord,
@@ -44,7 +44,7 @@ const plan = (o: Partial<PlanSnapshot> = {}): PlanSnapshot => ({
   loaded: true,
   ...o,
 });
-const MODES: Mode[] = ["self", "dependent", "helper", "viewer"];
+const MODES: Mode[] = ["self", "dependent", "subject", "helper", "viewer"];
 
 /** A saved item that passes its check, for every task. */
 const GOOD: Record<string, SavedItem> = Object.fromEntries(
@@ -100,10 +100,11 @@ describe("catalog covers the app", () => {
   });
   it("names the person in every caregiver question and never says 'your'", () => {
     for (const t of CATALOG) {
-      expect(t.care.step.includes("{n}") || t.care.q.includes("{n}")).toBe(
-        true,
-      );
-      expect(/\byour\b/i.test(t.care.q + t.care.step)).toBe(false);
+      expect(
+        t.care.step.includes("{n}") || t.care.q.includes("{n}"),
+        t.key,
+      ).toBe(true);
+      expect(/\byour\b/i.test(t.care.q + t.care.step), t.key).toBe(false);
     }
   });
 });
@@ -120,7 +121,6 @@ describe("every combination of status, answer, saved info and role", () => {
     { answer: "in_place" },
     { answer: "not_yet" },
     { answer: "not_sure" },
-    { answer: "in_place", pointer: { how: "where", text: "Desk" } },
   ];
   let n = 0;
   it("always lands somewhere sensible", () => {
@@ -163,11 +163,13 @@ describe("every combination of status, answer, saved info and role", () => {
                   t.key !== "family.access"
                 )
                   expect(v.standing).toBe("ready");
-                // Never send someone to a form the free plan would refuse
-                if (room === FULL) expect(step?.action).not.toBe("add");
+                // A form the free plan would refuse is always flagged, so it leads to the paywall and not a failed save
+                expect(!!step?.needsRoom).toBe(
+                  step?.action === "add" && room === FULL,
+                );
                 // A caregiver writes wishes only after saying they've talked about them
                 if (
-                  mode !== "self" &&
+                  (mode === "dependent" || mode === "helper") &&
                   t.pillar === "wishes" &&
                   record?.answer !== "in_place"
                 )
@@ -181,9 +183,6 @@ describe("every combination of status, answer, saved info and role", () => {
                     ),
                   ).toBe(false);
                 }
-                // Nobody is asked where a person or a decision "is kept" when they can just say it
-                if (t.claim === "entry" && room === FREE)
-                  expect(step?.action).not.toBe("note");
                 if (mode === "viewer") {
                   expect(step).toBeUndefined();
                   expect(readyToComplete(s)).toEqual([]);
@@ -322,7 +321,7 @@ describe("order", () => {
     expect(top).toContain("wishes.endOfLife.organDonation");
     expect(top).toContain("family.access");
   });
-  it("prefers a one-line note over a new form of equal need", () => {
+  it("starts with what they already have over something new of equal need", () => {
     const top = rankSteps(
       plan({
         records: {
@@ -331,7 +330,7 @@ describe("order", () => {
         },
       }),
     );
-    expect(top[0]).toMatchObject({ key: "financial", action: "note" });
+    expect(top[0]).toMatchObject({ key: "financial", action: "add" });
   });
   it("never puts two heavy topics back to back when anything lighter is left", () => {
     const items = {
@@ -412,23 +411,54 @@ describe("roles and hard moments", () => {
       "family.access",
     );
   });
-  it("two siblings saving at once can't erase each other's note", () => {
-    // Both start from nothing. One adds a note, the other swipes from a stale copy.
-    const server: Record<string, unknown> = {};
-    const a = toRows({
-      answer: "in_place",
-      pointer: { how: "where", text: "Desk" },
+  it("talks to the person a plan is about as themselves, but leaves inviting to the owner", () => {
+    const s = plan({
+      mode: "subject",
+      records: {
+        insurance: { answer: "not_sure" },
+        "wishes.carePrefs.whatMatters": { answer: "not_yet" },
+      },
     });
-    server.note = a.note;
-    server.sort = toRows(
-      swipe("insurance", "unsure", plan({ mode: "dependent" }), "b").record!,
-    ).sort;
     expect(
-      fromRows(
-        server.sort as GuideRecord,
-        server.note as GuideRecord["pointer"],
-      ),
-    ).toMatchObject({ answer: "not_sure", pointer: { text: "Desk" } });
+      rankSteps(s)
+        .map((x) => x.action)
+        .sort(),
+    ).toEqual(["add", "check"]);
+    expect(buildDeck("access", s).keys).not.toContain("family.access");
+  });
+  it("never counts the person the plan is about toward the contact limit", () => {
+    const mom = { accessStatus: "accepted", isPlanSubject: true },
+      sister = { accessStatus: "pending" };
+    expect(contactsCounted([mom])).toBe(0);
+    expect(
+      contactsCounted([mom, sister, { accessStatus: "revoked_by_owner" }]),
+    ).toBe(1);
+    expect(canInviteSubject("dependent", [sister])).toBe(true);
+    expect(canInviteSubject("dependent", [mom])).toBe(false); // one at a time
+    expect(
+      canInviteSubject("dependent", [{ ...mom, accessStatus: "declined" }]),
+    ).toBe(true);
+    expect(canInviteSubject("self", [])).toBe(false);
+  });
+  it("offers what still fits before what needs a paid plan, and hides neither", () => {
+    const top = rankSteps(
+      plan({
+        room: { ...FREE, entries: { left: 0 } },
+        records: {
+          insurance: { answer: "not_yet" },
+          "digital.email": { answer: "not_yet" },
+          "wishes.endOfLife.organDonation": { answer: "not_yet" },
+        },
+        items: {
+          pets: [GOOD.pets],
+          financial: [GOOD.financial],
+          property: [GOOD.property],
+          people: [GOOD.people],
+          "contacts.primary": [GOOD["contacts.primary"]],
+        },
+      }),
+    );
+    expect(top.map((x) => !!x.needsRoom)).toEqual([false, true, true]);
   });
   it("reviews finished work after about six months", () => {
     const s = plan({
@@ -478,20 +508,22 @@ describe("5,000 simulated people", () => {
   it("everyone can finish, nobody gets stuck, nothing completes by itself", () => {
     let seed = 7;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    let longest = 0;
+    let longest = 0,
+      paywalled = 0;
     for (let p = 0; p < 5000; p++) {
-      const mode = (["self", "dependent", "helper"] as const)[p % 3];
-      const left = p % 2 ? Infinity : 5;
+      const mode = (["self", "dependent", "helper", "subject"] as const)[p % 4];
+      const left = (p >> 2) % 2 ? Infinity : 5;
       const s = plan({
         mode,
         room: {
           entries: { left },
-          wishes: { left: p % 2 ? Infinity : 3 },
-          legacy_messages: { left: p % 2 ? Infinity : 2 },
+          wishes: { left: (p >> 2) % 2 ? Infinity : 3 },
+          legacy_messages: { left: (p >> 2) % 2 ? Infinity : 2 },
           trusted_contacts: { left: 1 },
         },
       });
-      let turns = 0;
+      let turns = 0,
+        hitLimit = false;
       for (;;) {
         if (++turns > 400) throw new Error("stuck");
         const deck = nextDeck(s);
@@ -521,38 +553,29 @@ describe("5,000 simulated people", () => {
         }
         const { key, action } = step;
         const q = s.room[TASK[key].quota];
-        if (action === "note")
-          s.records[key] = {
-            ...s.records[key],
-            pointer: { how: "where", text: "Desk" },
-          };
-        else if (
-          action === "finish" ||
-          action === "add" ||
-          action === "share" ||
-          ((action === "ask" || action === "check") && q.left > 0)
-        ) {
-          if (action !== "finish") {
-            expect(q.left).toBeGreaterThan(0);
-            q.left--;
-          }
-          s.items[key] = [action === "add" && rnd() < 0.3 ? PART : GOOD[key]];
-        } else
-          s.records[key] = {
-            ...s.records[key],
-            pointer: { how: "who", text: "They told me" },
-          };
+        if (action !== "finish" && q.left <= 0) {
+          hitLimit = true;
+          if (rnd() < 0.5) break; // closes the app at the paywall
+          for (const k of ["entries", "wishes", "legacy_messages"] as const)
+            s.room[k].left = Infinity; // upgrades and carries on
+          continue;
+        }
+        if (action !== "finish") q.left--;
+        s.items[key] = [action === "add" && rnd() < 0.3 ? PART : GOOD[key]];
         expect(
           Object.values(s.progress).every((d) => d?.status !== "complete"),
         ).toBe(true);
       }
+      longest = Math.max(longest, turns);
+      if (hitLimit) paywalled++;
+      if (hitLimit && rankSteps(s)[0]) continue; // stopped at the paywall, the only place anyone may stop
       const left2 = viewPlan(s).filter((v) =>
         ["unsorted", "started"].includes(v.standing),
       );
-      const allowed = mode === "helper" ? 1 : 0;
+      const allowed = mode === "helper" || mode === "subject" ? 1 : 0;
       expect(left2.length).toBeLessThanOrEqual(allowed);
-      longest = Math.max(longest, turns);
     }
     expect(longest).toBeLessThan(60);
+    expect(paywalled).toBeGreaterThan(2000); // nearly everyone on Free meets it before finishing
   });
 });

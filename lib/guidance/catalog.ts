@@ -37,11 +37,6 @@ export interface CatalogTask {
   /** Contacts can't be set aside in the app today */
   skippable: boolean;
   minutes: number;
-  /**
-   * What a bare "Taken care of" needs next. "entry": the answer itself (a name,
-   * a decision). "note": where to look is enough.
-   */
-  claim: "entry" | "note";
   /** Finishes "The people you trust would now know..." */
   helps: string;
   self: Voice;
@@ -73,28 +68,24 @@ const v = (q: string, hint: string, step: string, why: string): Voice => ({
   why,
 });
 
-type Row = Omit<CatalogTask, "quota" | "skippable" | "pillar" | "claim"> & {
+type Row = Omit<CatalogTask, "quota" | "skippable" | "pillar"> & {
   skippable?: boolean;
-  claim?: "entry" | "note";
 };
 
 const info = (r: Row): CatalogTask => ({
   skippable: true,
-  claim: "note",
   ...r,
   pillar: "important_info",
   quota: "entries",
 });
 const wish = (r: Row): CatalogTask => ({
   skippable: true,
-  claim: "entry",
   ...r,
   pillar: "wishes",
   quota: "wishes",
 });
 const msg = (r: Row): CatalogTask => ({
   skippable: true,
-  claim: "note",
   ...r,
   pillar: "messages",
   quota: "legacy_messages",
@@ -103,7 +94,6 @@ const msg = (r: Row): CatalogTask => ({
 export const CATALOG: CatalogTask[] = [
   info({
     key: "contacts.primary",
-    claim: "entry",
     name: "First contact",
     need: "hours",
     deck: "first",
@@ -306,7 +296,6 @@ export const CATALOG: CatalogTask[] = [
   }),
   {
     key: "family.access",
-    claim: "entry",
     name: "Shared access",
     pillar: "family_access",
     quota: "trusted_contacts",
@@ -331,7 +320,6 @@ export const CATALOG: CatalogTask[] = [
 
   info({
     key: "contacts.backup",
-    claim: "entry",
     name: "Backup contacts",
     need: "hours",
     deck: "home",
@@ -353,7 +341,6 @@ export const CATALOG: CatalogTask[] = [
   }),
   info({
     key: "people",
-    claim: "entry",
     name: "Important people",
     need: "days",
     deck: "home",
