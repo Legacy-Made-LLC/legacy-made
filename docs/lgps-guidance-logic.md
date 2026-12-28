@@ -22,7 +22,7 @@ The switch is `lib/guidance/flag.ts`. No build profile sets it.
 | `hooks/guidance/`          | Loads and decrypts the plan, saves answers, remembers the current steps on device                                 |
 | `components/guidance/`     | Home card, swipe cards, start / what's next / look / check screens, whole plan, reminder question, the "Done" bar |
 | `app/(app)/guide/`         | The routes. The form routes show the app's existing form screens, unchanged                                       |
-| `lib/guidance/*.test.ts`   | 95 tests, including 22,400 combinations and 5,000 simulated people                                                |
+| `lib/guidance/*.test.ts`   | 137 tests, including 22,400 combinations and 5,000 simulated people                                               |
 
 One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and quick actions move into a `todaysGuidance` constant, and the guided card shows in their place when the switch is on, the person can edit the plan, and no backup prompt is due. If something it needs can't load, today's card shows instead.
 
@@ -53,7 +53,7 @@ One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and qu
 
 ## The check-in
 
-- Home asks "Is this still right?" about finished sections after a while: contacts, accounts and insurance after 180 days, other information and wishes after 365. Messages and shared access never.
+- Home asks "Is this still right?" about sections that are complete, or saved and usable, after a while: contacts, accounts and insurance after 180 days, other information and wishes after 365. Messages and shared access never.
 - Three at most, longest ago first, and only when no step is waiting (`dueForReview`). Never for someone who can only view.
 - "Still right" saves `checkedAt` in the encrypted answer row. "Something's changed" opens the section, and only an actual edit counts. Without one, or after "Not now", it asks again in two weeks.
 - The clock starts from the latest of: marked complete, "Still right", or an edit to anything in the section.
@@ -63,7 +63,17 @@ One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and qu
 
 - After a wish is saved on someone else's plan, the next screen offers "Mom's own words or choices" or "My best understanding". Neither is preselected, and it can be left blank.
 - The mark is saved in the encrypted answer row with the wish's `updatedAt`. If the wish is edited later, the mark no longer counts.
-- It shows under that wish on the whole-plan page. The wish forms themselves aren't changed.
+- It shows under that wish on the whole-plan page, where it can also be added or changed later. The wish forms themselves aren't changed.
+
+## With sign-up
+
+- The cards read who the plan is for from the plan itself, so nothing is asked twice. They never open during sign-up. They start on Home.
+- A first contact saved at sign-up counts, so email takes that card's place.
+- In 1.5.0, a caregiver who answers "That's me" to "who takes the lead?" can name a backup, which is saved under Primary Contacts with `isPrimary: false`. The form's own default is also `false`, so the two can't be told apart. On someone else's plan, unless a contact is marked "Contact first", Home says family would know "who can step in" instead of "who to call first".
+
+## Links
+
+`audit.test.ts` follows every link the guide opens and checks that the screen file exists, so a renamed screen fails a test. The tab for sharing is read from the tabs that are really there: `family` today, `plans` in 1.5.0.
 
 ## Not included yet
 
@@ -75,7 +85,7 @@ One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and qu
 
 ## What has been checked
 
-Type check, lint and all 264 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, a helper on a shared plan, a managed plan, a full plan, view-only access, the check-in, whose words a wish is in, and the switch off. The iPhone and Android bundles build.
+Type check, lint and all 306 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, a helper on a shared plan, a managed plan, a full plan, view-only access, the check-in, whose words a wish is in, and the switch off. The iPhone and Android bundles build.
 
 Each new card is also announced to a screen reader.
 

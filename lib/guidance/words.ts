@@ -13,7 +13,7 @@ import {
   type PlanSnapshot,
 } from "./engine";
 import type { StepState } from "./path";
-import { NO_NAME } from "./person";
+import { atStart, NO_NAME } from "./person";
 
 const NUMBER = ["No", "One", "Two", "Three"];
 const lower = (n: number) => (NUMBER[n] ?? String(n)).toLowerCase();
@@ -103,7 +103,7 @@ export function homeWords(card: HomeCard, s: PlanSnapshot): HomeWords | null {
       // The person it's for may have done all of it
       if (isCaring(s))
         return {
-          over: `${s.name}'s plan so far`,
+          over: `${atStart(s.name)}'s plan so far`,
           title: "A good start is already here",
           body: "See what's saved before we ask anything.",
           cta: "Take a look",
@@ -156,8 +156,8 @@ export function homeWords(card: HomeCard, s: PlanSnapshot): HomeWords | null {
           : "Is this still right?",
         body:
           n === 1
-            ? "It's been a while since one section was finished. Take a glance."
-            : `It's been a while since ${lower(n)} sections were finished. Take a glance.`,
+            ? "It's been a while since anyone looked at one section. Take a glance."
+            : `It's been a while since anyone looked at ${lower(n)} sections. Take a glance.`,
         cta: "Take a look",
       };
     }

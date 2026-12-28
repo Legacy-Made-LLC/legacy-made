@@ -7,6 +7,7 @@
  * go=cards  swipe the next few cards
  * go=check  what's already saved, before asking anything
  * go=checkin  is what was finished a while ago still right?
+ * go=words  whose words a wish is in, from the whole plan page
  * go=look   "Not sure": go and look, or bring it up with the person it's for
  * go=done   back from a form's Done button (key, item, at)
  */
@@ -40,17 +41,23 @@ import {
   LookScreen,
   NextScreen,
   StartScreen,
+  WordsScreen,
 } from "@/components/guidance/StepScreens";
 import { colors, spacing } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
 import { useGuideMemory } from "@/hooks/guidance/useGuideMemory";
 import { useGuidePlan } from "@/hooks/guidance/useGuidePlan";
-import { useGuideSave } from "@/hooks/guidance/useGuideSave";
+import {
+  isSame,
+  useGuideSave,
+  type GuideChange,
+} from "@/hooks/guidance/useGuideSave";
 import { useReminderQuestion } from "@/hooks/guidance/useReminderQuestion";
 import { useStepOpener } from "@/hooks/guidance/useStepOpener";
 import { toast } from "@/hooks/useToast";
 import { isTask } from "@/lib/guidance/catalog";
 import {
+  canMarkWords,
   dueForReview,
   enoughForNow,
   isCaring,
@@ -63,6 +70,7 @@ import {
   type NextStep,
   type PlanSnapshot,
   type Swipe,
+  type WhoseWords,
 } from "@/lib/guidance/engine";
 import { GUIDED_PLANNING } from "@/lib/guidance/flag";
 import { newPath, pathWith } from "@/lib/guidance/path";
@@ -86,6 +94,7 @@ type Stage =
   | { on: "next"; key: string; lookingLater: boolean }
   | { on: "check" }
   | { on: "checkin"; keys: string[]; index: number }
+  | { on: "words"; key: string }
   | { on: "remind" };
 
 interface Undo {
@@ -113,7 +122,6 @@ function GuideScreen() {
     at?: string;
   }>();
   const { status, snapshot, refreshItems } = useGuidePlan();
-  const { save, finishItem } = useGuideSave();
   const { path, setPath, setReviewed } = useGuideMemory();
   const openStep = useStepOpener();
   const reminders = useReminderQuestion();
@@ -121,6 +129,20 @@ function GuideScreen() {
   const [stage, setStage] = useState<Stage>({ on: "waiting" });
   const [history, setHistory] = useState<Undo[]>([]);
   const [recent, setRecent] = useState<Recent>(NOTHING_RECENT);
+  // A change that couldn't be saved mustn't go on looking saved here.
+  const forget = useCallback(
+    (change: GuideChange) =>
+      setRecent((r) => {
+        const part = change.kind === "answer" ? "records" : "progress";
+        if (!isSame(r[part][change.task], change.value)) return r; // changed since
+        const kept = Object.entries(r[part]).filter(
+          ([key]) => key !== change.task,
+        );
+        return { ...r, [part]: Object.fromEntries(kept) };
+      }),
+    [],
+  );
+  const { save, finishItem } = useGuideSave(forget);
 
   const s = useMemo<PlanSnapshot>(
     () => ({
@@ -152,6 +174,12 @@ function GuideScreen() {
     setRecent((r) => ({ ...r, records: { ...r.records, [key]: value } }));
     save({ kind: "answer", task: key, value });
   };
+  const saveWords = (key: string, words: WhoseWords) =>
+    saveAnswer(key, {
+      ...s.records[key],
+      words,
+      wordsFor: s.items[key]?.[0]?.updatedAt,
+    });
   const saveStatus = (key: string, value: TaskProgressData | undefined) => {
     setRecent((r) => ({ ...r, progress: { ...r.progress, [key]: value } }));
     save({ kind: "status", task: key, value });
@@ -216,7 +244,10 @@ function GuideScreen() {
       return;
     }
     if (params.go === "look" && isTask(key)) setStage({ on: "look", key });
-    else if (params.go === "check") setStage({ on: "check" });
+    else if (params.go === "words" && isTask(key)) {
+      if (canMarkWords(key, snapshot)) setStage({ on: "words", key });
+      else goHome();
+    } else if (params.go === "check") setStage({ on: "check" });
     else if (params.go === "checkin") {
       const keys = dueForReview(snapshot);
       if (keys.length > 0) setStage({ on: "checkin", keys, index: 0 });
@@ -386,13 +417,7 @@ function GuideScreen() {
               : { status: "in_progress" },
           )
         }
-        onWords={(key, words) =>
-          saveAnswer(key, {
-            ...s.records[key],
-            words,
-            wordsFor: s.items[key]?.[0]?.updatedAt,
-          })
-        }
+        onWords={saveWords}
         onStep={startStep}
         onCards={() => showCards(s)}
         onStop={stop}
@@ -467,6 +492,15 @@ function GuideScreen() {
           keys.slice(index).forEach(putOff);
           goHome();
         }}
+      />
+    );
+  } else if (stage.on === "words") {
+    content = (
+      <WordsScreen
+        s={s}
+        stepKey={stage.key}
+        onWords={saveWords}
+        onDone={() => (router.canGoBack() ? router.back() : goHome())}
       />
     );
   } else if (stage.on === "remind") {

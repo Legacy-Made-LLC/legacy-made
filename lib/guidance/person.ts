@@ -38,6 +38,12 @@ export interface GuidePerson {
 /** When no name was saved. Reads right in every sentence: "this person's". */
 export const NO_NAME = "this person";
 
+/** The same name at the start of a line: "This person's plan". */
+export const atStart = (name: string | undefined) => {
+  const n = name ?? NO_NAME;
+  return n === NO_NAME ? "This person" : n;
+};
+
 const first = (...names: (string | null | undefined)[]) =>
   names.map((n) => n?.trim()).find(Boolean);
 

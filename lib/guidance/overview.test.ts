@@ -54,7 +54,7 @@ describe("the whole plan", () => {
       expect(r.route).not.toContain("isNew");
     }
     expect(sectionRoute("financial")).toMatch(/^\/vault\/[^/]+\/[^/]+$/);
-    expect(sectionRoute("family.access")).toBe("/(app)/(tabs)/family");
+    expect(sectionRoute("family.access")).toBe("/family/contacts/new");
     expect(formRoute("financial", undefined, "x")).toContain("/guide/");
   });
   it("counts complete and doesn't-apply as settled, and nothing else", () => {

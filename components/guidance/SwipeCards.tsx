@@ -86,6 +86,7 @@ export function SwipeCards({
         <Pressable
           onPress={handleUndo}
           accessibilityRole="button"
+          accessibilityState={{ disabled: !canUndo }}
           style={[styles.topButton, styles.undo]}
         >
           <Text style={[styles.undoText, !canUndo && styles.undoQuiet]}>

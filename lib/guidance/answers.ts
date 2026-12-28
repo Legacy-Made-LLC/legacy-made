@@ -48,6 +48,9 @@ export function sealedAnswer(data: unknown): EncryptedPayload | null {
 const ANSWERS: readonly Answer[] = ["in_place", "not_yet", "not_sure"];
 const WORDS: readonly WhoseWords[] = ["theirs", "understood"];
 const text = (x: unknown) => (typeof x === "string" ? x : undefined);
+/** A date that can't be read would break the order of the next steps. */
+const date = (x: unknown) =>
+  typeof x === "string" && !Number.isNaN(Date.parse(x)) ? x : undefined;
 
 /** Reads a decrypted answer, keeping only the fields it knows. */
 export function parseAnswer(json: string): GuideRecord | null {
@@ -60,12 +63,12 @@ export function parseAnswer(json: string): GuideRecord | null {
   if (!isObject(x)) return null;
   const record: GuideRecord = {
     answer: ANSWERS.find((a) => a === x.answer),
-    answeredAt: text(x.answeredAt),
+    answeredAt: date(x.answeredAt),
     answeredBy: text(x.answeredBy),
     skips: typeof x.skips === "number" ? x.skips : undefined,
-    skippedAt: text(x.skippedAt),
-    askingSince: text(x.askingSince),
-    checkedAt: text(x.checkedAt),
+    skippedAt: date(x.skippedAt),
+    askingSince: date(x.askingSince),
+    checkedAt: date(x.checkedAt),
     words: WORDS.find((a) => a === x.words),
     wordsFor: text(x.wordsFor),
   };

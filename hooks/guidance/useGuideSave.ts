@@ -27,6 +27,10 @@ import { queryKeys } from "@/lib/queryKeys";
 import { keepSaveInItsPlan } from "@/lib/savePlan";
 import { guideKeys } from "./guideKeys";
 
+/** Saved values get copied along the way, so compare what they say. */
+export const isSame = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
 export type GuideChange =
   | { kind: "answer"; task: string; value: GuideRecord | undefined }
   | { kind: "status"; task: string; value: TaskProgressData | undefined };
@@ -41,7 +45,8 @@ const withRow = (rows: Rows | undefined, key: string, value: unknown): Rows => {
   return next;
 };
 
-export function useGuideSave() {
+/** @param onFailed told about each change that was put back */
+export function useGuideSave(onFailed?: (change: GuideChange) => void) {
   const queryClient = useQueryClient();
   const { planId, isReadOnly } = usePlan();
   const { client, progress, entries, messages } = useApi();
@@ -104,10 +109,11 @@ export function useGuideSave() {
       if (!context) return;
       // Put it back, unless they've changed it again since.
       queryClient.setQueryData<Rows>(context.queryKey, (rows) =>
-        rows?.[change.task] === change.value
+        isSame(rows?.[change.task], change.value)
           ? withRow(rows, change.task, context.before)
           : rows,
       );
+      onFailed?.(change);
       toast.error({ message: "That last change wasn't saved." });
     },
     onSettled: (_data, _error, change) => {

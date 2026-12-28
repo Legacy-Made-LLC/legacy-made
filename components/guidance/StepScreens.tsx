@@ -10,6 +10,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import { TASK } from "@/lib/guidance/catalog";
 import {
+  canMarkWords,
   conflicts,
   helpsText,
   isCaring,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/guidance/engine";
 import { viewPath } from "@/lib/guidance/path";
 import { askWords } from "@/lib/guidance/ask";
+import { atStart } from "@/lib/guidance/person";
 import { stepLabel, stepWords } from "@/lib/guidance/words";
 import {
   ChoiceRow,
@@ -148,14 +150,7 @@ export function NextScreen({
     task.pillar !== "family_access" &&
     (complete || standing === "ready");
 
-  // Never filled in for them: a guess must not be passed on as someone's words.
-  const words = whoseWords(stepKey, s);
-  const asksWhoseWords =
-    isCaring(s) &&
-    !lookingLater &&
-    task.pillar === "wishes" &&
-    evidence.count > 0 &&
-    evidence.level !== "unreadable";
+  const asksWhoseWords = !lookingLater && canMarkWords(stepKey, s);
 
   const heading = lookingLater
     ? isCaring(s)
@@ -233,18 +228,7 @@ export function NextScreen({
           <Text style={[styles.listTitle, styles.gapBelow]}>
             Whose words are these?
           </Text>
-          <View style={styles.stack}>
-            <ChoiceRow
-              title={`${s.name}'s own words or choices`}
-              on={words === "theirs"}
-              onPress={() => onWords(stepKey, "theirs")}
-            />
-            <ChoiceRow
-              title="My best understanding"
-              on={words === "understood"}
-              onPress={() => onWords(stepKey, "understood")}
-            />
-          </View>
+          <WordsChoices s={s} stepKey={stepKey} onWords={onWords} />
         </View>
       )}
 
@@ -300,6 +284,63 @@ export function NextScreen({
           <StepCard step={next} s={s} />
         </View>
       )}
+    </Page>
+  );
+}
+
+// ── Whose words a wish is in ────────────────────────────────────────────────
+
+function WordsChoices({
+  s,
+  stepKey,
+  onWords,
+}: {
+  s: PlanSnapshot;
+  stepKey: string;
+  onWords: (key: string, words: WhoseWords) => void;
+}) {
+  // Never filled in for them: a guess must not be passed on as someone's words.
+  const words = whoseWords(stepKey, s);
+  return (
+    <View style={styles.stack}>
+      <ChoiceRow
+        title={`${atStart(s.name)}'s own words or choices`}
+        on={words === "theirs"}
+        onPress={() => onWords(stepKey, "theirs")}
+      />
+      <ChoiceRow
+        title="My best understanding"
+        on={words === "understood"}
+        onPress={() => onWords(stepKey, "understood")}
+      />
+    </View>
+  );
+}
+
+/** The same question on its own, from the whole plan page. */
+export function WordsScreen({
+  s,
+  stepKey,
+  onWords,
+  onDone,
+}: {
+  s: PlanSnapshot;
+  stepKey: string;
+  onWords: (key: string, words: WhoseWords) => void;
+  onDone: () => void;
+}) {
+  return (
+    <Page footer={<GuideButton title="Done" onPress={onDone} />}>
+      <Text style={styles.overline}>{TASK[stepKey].name}</Text>
+      <Text style={textStyles.heading} accessibilityRole="header">
+        Whose words are these?
+      </Text>
+      <Text style={textStyles.lead}>
+        It helps family tell a stated wish from a best guess.
+      </Text>
+      <View accessibilityRole="radiogroup">
+        <WordsChoices s={s} stepKey={stepKey} onWords={onWords} />
+      </View>
     </Page>
   );
 }

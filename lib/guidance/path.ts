@@ -8,6 +8,7 @@
 
 import { isTask, MAX_CARDS } from "./catalog";
 import {
+  isWaitingToAsk,
   rankSteps,
   viewTask,
   type NextStep,
@@ -22,15 +23,12 @@ export type StepState =
   | "started"
   | "open";
 
-const WEEK = 7 * 86_400_000;
-
 export function stepState(key: string, s: PlanSnapshot): StepState {
   const { standing } = viewTask(key, s);
   if (standing === "complete" || standing === "ready") return "done";
   if (standing === "set_aside") return "set_aside";
   if (key === "family.access" && standing === "started") return "invited";
-  const asking = s.records[key]?.askingSince;
-  if (asking && Date.parse(s.now) - Date.parse(asking) < WEEK) return "asking";
+  if (isWaitingToAsk(key, s)) return "asking";
   return standing === "started" ? "started" : "open";
 }
 

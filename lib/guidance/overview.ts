@@ -3,6 +3,7 @@
 import type { Pillar } from "./catalog";
 import {
   blockedByRole,
+  canMarkWords,
   isCaring,
   viewPlan,
   whoseWords,
@@ -18,6 +19,8 @@ export interface OverviewRow {
   label: string;
   /** Whose words a wish is in, when someone has said */
   note?: string;
+  /** Something is written down for someone else, so it can be marked */
+  asksWords: boolean;
   route: string;
 }
 
@@ -84,6 +87,7 @@ export function planOverview(s: PlanSnapshot): Overview {
               ? "Invited"
               : LABEL[standing],
           note: wordsNote(task.key, s),
+          asksWords: canMarkWords(task.key, s),
           route: sectionRoute(task.key),
         })),
     })).filter((group) => group.rows.length > 0),

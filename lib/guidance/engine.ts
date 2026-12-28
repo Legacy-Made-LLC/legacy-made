@@ -616,7 +616,7 @@ export function rankSteps(s: PlanSnapshot): NextStep[] {
         : 0;
       score -= 40 * cooling + 8 * Math.min(r.skips, 3);
     }
-    if (r?.askingSince && daysBetween(r.askingSince, s.now) < 7) score -= 50; // give the conversation time
+    if (isWaitingToAsk(key, s)) score -= 50; // give the conversation time
     steps.push({
       key,
       action,
@@ -628,12 +628,25 @@ export function rankSteps(s: PlanSnapshot): NextStep[] {
   return steps.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
 }
 
+/**
+ * "I'll ask soon" waits a week for an answer. Once something is written down
+ * the wait is over, and finishing it can be offered straight away.
+ */
+export const isWaitingToAsk = (key: string, s: PlanSnapshot): boolean => {
+  const asked = s.records[key]?.askingSince;
+  return (
+    !!asked &&
+    daysBetween(asked, s.now) < 7 &&
+    viewTask(key, s).standing !== "started"
+  );
+};
+
 /** Put off for now: skipped in the last two weeks, or a conversation started this week. */
 export function isSnoozed(step: NextStep, s: PlanSnapshot): boolean {
   const r = s.records[step.key];
   return (
     (!!r?.skippedAt && daysBetween(r.skippedAt, s.now) < 14) ||
-    (!!r?.askingSince && daysBetween(r.askingSince, s.now) < 7)
+    isWaitingToAsk(step.key, s)
   );
 }
 
@@ -654,9 +667,24 @@ export const nowHelps = (s: PlanSnapshot) =>
     .filter((v) => isHelpful(v) && !blockedByRole(v.task, s))
     .map((v) => helpsText(v.task, s));
 
+/**
+ * On someone else's plan, sign-up can save a backup under Primary Contacts
+ * when the caregiver takes the lead. A contact nobody marked "Contact first"
+ * may be that backup, so don't promise it's who to call first.
+ */
+const mayBeBackup = (s: PlanSnapshot) =>
+  isCaring(s) &&
+  !(s.items["contacts.primary"] ?? []).some(
+    (i) => i.metadata.isPrimary === true,
+  );
+
 /** Finishes "...would now know". */
-export const helpsText = (t: CatalogTask, s: PlanSnapshot) =>
-  isCaring(s) ? t.helps.replace("you wanted", `${s.name} wanted`) : t.helps;
+export function helpsText(t: CatalogTask, s: PlanSnapshot): string {
+  if (t.key === "contacts.primary" && mayBeBackup(s)) return "who can step in";
+  return isCaring(s)
+    ? t.helps.replace("you wanted", `${s.name} wanted`)
+    : t.helps;
+}
 
 /**
  * Whose words a wish is in, or null when nobody has said. A mark belongs to
@@ -666,6 +694,17 @@ export function whoseWords(key: string, s: PlanSnapshot): WhoseWords | null {
   const r = s.records[key];
   if (TASK[key].pillar !== "wishes" || !r?.words || !r.wordsFor) return null;
   return s.items[key]?.[0]?.updatedAt === r.wordsFor ? r.words : null;
+}
+
+/** A wish written down on someone else's plan, that this phone can open. */
+export function canMarkWords(key: string, s: PlanSnapshot): boolean {
+  const { level } = readEvidence(key, s.items[key]);
+  return (
+    canEdit(s) &&
+    isCaring(s) &&
+    TASK[key].pillar === "wishes" &&
+    (level === "started" || level === "usable")
+  );
 }
 
 /** Things that change often are worth a look twice a year, the rest yearly. */
@@ -684,27 +723,30 @@ const checkEvery = (t: CatalogTask): number | null =>
       : 365;
 
 /**
- * When someone last looked after a finished section: finished it, said it's
- * still right, or edited something in it. Null when it has no finish date.
+ * When someone last looked after a section: finished it, said it's still
+ * right, or edited something in it. Null when there's no date to go by.
  */
 export function lastChecked(key: string, s: PlanSnapshot): string | null {
-  const done = s.progress[key]?.completedAt;
-  if (!done || Number.isNaN(Date.parse(done))) return null;
-  const others = [
+  const dates = [
+    s.progress[key]?.completedAt,
     s.records[key]?.checkedAt,
     ...(s.items[key] ?? []).map((i) => i.updatedAt),
-  ];
-  return others.reduce<string>(
-    (latest, at) => (at && Date.parse(at) > Date.parse(latest) ? at : latest),
-    done,
+  ].filter((at): at is string => !!at && !Number.isNaN(Date.parse(at)));
+  return dates.reduce<string | null>(
+    (latest, at) =>
+      latest === null || Date.parse(at) > Date.parse(latest) ? at : latest,
+    null,
   );
 }
 
-/** Finished sections worth a second look, longest ago first. Three at most. */
+/**
+ * Sections worth a second look, longest ago first. Three at most. Counts what
+ * is saved and usable too, since many people never tap "Mark complete".
+ */
 export function dueForReview(s: PlanSnapshot): string[] {
   if (!canEdit(s)) return [];
   return viewPlan(s)
-    .filter((v) => v.standing === "complete" && !v.flag)
+    .filter(isHelpful)
     .map((v) => ({
       key: v.task.key,
       every: checkEvery(v.task),

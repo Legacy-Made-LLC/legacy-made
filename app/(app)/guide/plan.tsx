@@ -4,7 +4,13 @@
  * It only shows and opens. Each row leads to that section's normal screen.
  */
 
-import { Redirect, Stack, type Href, useRouter } from "expo-router";
+import {
+  Redirect,
+  Stack,
+  type Href,
+  useNavigationContainerRef,
+  useRouter,
+} from "expo-router";
 import React, { useMemo, useRef } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -16,6 +22,7 @@ import { useGuidePlan } from "@/hooks/guidance/useGuidePlan";
 import { useRefreshOnReturn } from "@/hooks/guidance/useRefreshOnReturn";
 import { isCaring } from "@/lib/guidance/engine";
 import { GUIDED_PLANNING } from "@/lib/guidance/flag";
+import { sharingTab } from "@/lib/guidance/routes";
 import { planOverview, type OverviewRow } from "@/lib/guidance/overview";
 
 const HOME: Href = "/(app)/(tabs)/home";
@@ -28,6 +35,7 @@ export default function PlanRoute() {
 
 function PlanScreen() {
   const router = useRouter();
+  const navigation = useNavigationContainerRef();
   const insets = useSafeAreaInsets();
   const { status, snapshot, refreshItems } = useGuidePlan();
   useRefreshOnReturn(refreshItems);
@@ -43,8 +51,12 @@ function PlanScreen() {
     const now = Date.now();
     if (now - lastOpened.current < 600) return;
     lastOpened.current = now;
-    // Family is a tab, already under this page. The rest open on top of it.
-    if (row.key === "family.access") router.dismissTo(row.route as Href);
+    // Sharing is a tab, already under this page. The rest open on top of it.
+    const tab =
+      row.key === "family.access"
+        ? sharingTab(navigation.getRootState())
+        : null;
+    if (tab) router.dismissTo(tab as Href);
     else router.push(row.route as Href);
   };
 
@@ -63,6 +75,7 @@ function PlanScreen() {
         name={isCaring(snapshot) ? snapshot.name : undefined}
         overview={overview}
         onOpen={open}
+        onWords={(row) => router.push(`/guide?go=words&key=${row.key}` as Href)}
         onBack={goBack}
       />
     </View>

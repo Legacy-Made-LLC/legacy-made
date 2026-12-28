@@ -55,11 +55,39 @@ export function formTarget(key: string): FormTarget {
   }
 }
 
+/**
+ * The tab that lists who a plan is shared with: "family" today, "plans" from
+ * 1.5.0. Read from the tabs that are really there, so neither version is sent
+ * to a screen it doesn't have. Null when no tabs are open yet.
+ */
+export function sharingTab(state: unknown): string | null {
+  if (typeof state !== "object" || state === null) return null;
+  if ("routeNames" in state && Array.isArray(state.routeNames)) {
+    const tab = ["family", "plans"].find(
+      (name) =>
+        Array.isArray(state.routeNames) &&
+        state.routeNames.includes("information") &&
+        state.routeNames.includes(name),
+    );
+    if (tab) return `/(app)/(tabs)/${tab}`;
+  }
+  const routes: unknown[] =
+    "routes" in state && Array.isArray(state.routes) ? state.routes : [];
+  for (const route of routes) {
+    const found =
+      typeof route === "object" && route !== null && "state" in route
+        ? sharingTab(route.state)
+        : null;
+    if (found) return found;
+  }
+  return null;
+}
+
 /** The section's normal screen in the app, not the guided one. */
 export function sectionRoute(key: string): string {
   const at = formTarget(key);
   return at.area === "family"
-    ? "/(app)/(tabs)/family"
+    ? "/family/contacts/new"
     : `/${at.area}/${at.section}/${at.task}`;
 }
 

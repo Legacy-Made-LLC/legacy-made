@@ -7,6 +7,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { borderRadius, colors, spacing, typography } from "@/constants/theme";
 import type { Standing } from "@/lib/guidance/engine";
 import type { Overview, OverviewRow } from "@/lib/guidance/overview";
+import { atStart } from "@/lib/guidance/person";
 import { PILLAR_LOOK, textStyles } from "./ui";
 
 const TAG: Record<Standing, { text: string; back: string }> = {
@@ -25,6 +26,7 @@ export function PlanOverview({
   name,
   overview,
   onOpen,
+  onWords,
   onBack,
 }: {
   /** Who the plan is for, on someone else's */
@@ -32,6 +34,7 @@ export function PlanOverview({
   /** Null while the plan loads: never shown as an empty plan */
   overview: Overview | null;
   onOpen: (row: OverviewRow) => void;
+  onWords: (row: OverviewRow) => void;
   onBack: () => void;
 }) {
   return (
@@ -45,7 +48,7 @@ export function PlanOverview({
         <Ionicons name="arrow-back" size={24} color={colors.textPrimary} />
       </Pressable>
       <Text style={textStyles.heading} accessibilityRole="header">
-        {name ? `${name}'s whole plan` : "The whole plan"}
+        {name ? `${atStart(name)}'s whole plan` : "The whole plan"}
       </Text>
       <Text style={styles.line}>
         {overview
@@ -63,36 +66,54 @@ export function PlanOverview({
           </Text>
           <View style={styles.list}>
             {group.rows.map((row, i) => (
-              <Pressable
-                key={row.key}
-                onPress={() => onOpen(row)}
-                accessibilityRole="button"
-                accessibilityLabel={[row.name, row.label, row.note]
-                  .filter(Boolean)
-                  .join(", ")}
-                style={({ pressed }) => [
-                  styles.row,
-                  i > 0 && styles.divided,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View style={styles.names}>
-                  <Text style={styles.name}>{row.name}</Text>
-                  {row.note && <Text style={styles.note}>{row.note}</Text>}
-                </View>
-                <View
-                  style={[
-                    styles.tag,
-                    { backgroundColor: TAG[row.standing].back },
+              <View key={row.key} style={i > 0 && styles.divided}>
+                <Pressable
+                  onPress={() => onOpen(row)}
+                  accessibilityRole="button"
+                  accessibilityLabel={[row.name, row.label, row.note]
+                    .filter(Boolean)
+                    .join(", ")}
+                  style={({ pressed }) => [
+                    styles.row,
+                    pressed && styles.pressed,
                   ]}
                 >
-                  <Text
-                    style={[styles.tagText, { color: TAG[row.standing].text }]}
+                  <View style={styles.names}>
+                    <Text style={styles.name}>{row.name}</Text>
+                    {row.note && <Text style={styles.note}>{row.note}</Text>}
+                  </View>
+                  <View
+                    style={[
+                      styles.tag,
+                      { backgroundColor: TAG[row.standing].back },
+                    ]}
                   >
-                    {row.label}
-                  </Text>
-                </View>
-              </Pressable>
+                    <Text
+                      style={[
+                        styles.tagText,
+                        { color: TAG[row.standing].text },
+                      ]}
+                    >
+                      {row.label}
+                    </Text>
+                  </View>
+                </Pressable>
+                {row.asksWords && (
+                  <Pressable
+                    onPress={() => onWords(row)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${row.note ? "Change whose words these are" : "Whose words are these?"} ${row.name}`}
+                    style={({ pressed }) => [
+                      styles.words,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.wordsText}>
+                      {row.note ? "Change" : "Whose words are these?"}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
             ))}
           </View>
         </View>
@@ -136,6 +157,16 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   divided: { borderTopWidth: 1, borderTopColor: colors.divider },
+  words: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: spacing.md,
+  },
+  wordsText: {
+    fontFamily: typography.fontFamily.medium,
+    fontSize: typography.sizes.bodySmall,
+    color: colors.featureWishesDark,
+  },
   names: { flexShrink: 1 },
   note: {
     fontFamily: typography.fontFamily.regular,
