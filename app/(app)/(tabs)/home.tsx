@@ -7,6 +7,7 @@ import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { TaskProgressData } from "@/api/types";
+import { GuideHomeCard } from "@/components/guidance/GuideHomeCard";
 import { GuidanceSection } from "@/components/home/GuidanceSection";
 import { KeyBackupNudge } from "@/components/home/KeyBackupNudge";
 import { QuickActions } from "@/components/home/QuickActions";
@@ -23,6 +24,7 @@ import { useAllProgressQuery } from "@/hooks/queries";
 import { useHomeGuidance } from "@/hooks/useHomeGuidance";
 import { useKeyBackupNudge } from "@/hooks/useKeyBackupNudge";
 import { useQuickActions } from "@/hooks/useQuickActions";
+import { GUIDED_PLANNING } from "@/lib/guidance/flag";
 
 /** Build pillar definitions using current section data */
 function usePillars() {
@@ -210,7 +212,7 @@ export default function HomeScreen() {
   const { user } = useUser();
   const pillars = usePillars();
   const { data: progress = {} } = useAllProgressQuery();
-  const { isViewingSharedPlan } = usePlan();
+  const { isViewingSharedPlan, isReadOnly } = usePlan();
   const t = useTranslations();
   const {
     showModal,
@@ -262,11 +264,35 @@ export default function HomeScreen() {
     return g;
   }, [t.pages.home.greeting]);
   const showQuickActions = quickActions.length > 0 && !isViewingSharedPlan;
+  // Guided planning (off by default): any plan this person can edit, and the
+  // backup prompt still comes first.
+  const showGuide = GUIDED_PLANNING && !isReadOnly && !showGuidanceCard;
 
   // Get completed task count for each pillar
   const getPillarProgress = (pillar: PillarDef) => {
     return countCompleted(pillar.taskKeys, progress);
   };
+
+  // Today's guidance card and quick actions
+  const todaysGuidance = (
+    <>
+      <GuidanceSection
+        guidance={guidance}
+        isLoading={guidanceLoading}
+        onSecondaryCta={
+          guidance.type === "add_trusted_contact"
+            ? onDismissContactGuidance
+            : guidance.type === "backup_key"
+              ? onSilence
+              : undefined
+        }
+      />
+
+      {showQuickActions && (
+        <QuickActions actions={quickActions} isLoading={guidanceLoading} />
+      )}
+    </>
+  );
 
   return (
     <>
@@ -293,22 +319,10 @@ export default function HomeScreen() {
           <Text style={styles.greeting}>{greeting}</Text>
         </View>
 
-        {/* Adaptive Guidance Section */}
-        <GuidanceSection
-          guidance={guidance}
-          isLoading={guidanceLoading}
-          onSecondaryCta={
-            guidance.type === "add_trusted_contact"
-              ? onDismissContactGuidance
-              : guidance.type === "backup_key"
-                ? onSilence
-                : undefined
-          }
-        />
-
-        {/* Quick Actions */}
-        {showQuickActions && (
-          <QuickActions actions={quickActions} isLoading={guidanceLoading} />
+        {showGuide ? (
+          <GuideHomeCard fallback={todaysGuidance} />
+        ) : (
+          todaysGuidance
         )}
 
         {/* Pillar Cards */}
