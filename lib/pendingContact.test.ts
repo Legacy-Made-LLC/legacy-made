@@ -7,6 +7,8 @@ import {
   getNewAccountUserId,
   holdPendingContact,
   pendingContactFor,
+  pendingContactPlanFor,
+  setPendingContactPlan,
   settlePendingContactSave,
   subscribeToPendingContact,
 } from "./pendingContact";
@@ -233,9 +235,42 @@ describe("saving the held contact", () => {
   });
 });
 
+describe("the plan a held contact goes on", () => {
+  const planFor = (userId: string | null) =>
+    pendingContactPlanFor(getHeldPendingContact(), userId);
+
+  it("is remembered with the contact, for that account only", () => {
+    holdPendingContact(contact, "user_new");
+    expect(planFor("user_new")).toBeNull();
+
+    setPendingContactPlan("user_new", "plan_mom");
+
+    expect(planFor("user_new")).toBe("plan_mom");
+    expect(planFor("user_other")).toBeNull();
+    expect(planFor(null)).toBeNull();
+  });
+
+  it("ignores a plan made for another account", () => {
+    holdPendingContact(contact, "user_new");
+    setPendingContactPlan("user_other", "plan_other");
+    expect(planFor("user_new")).toBeNull();
+  });
+
+  it("keeps a running save claimed, and is forgotten with the contact", () => {
+    holdPendingContact(contact, "user_new");
+    expect(claimPendingContactSave(contact, () => "entry_1")).toBe("entry_1");
+    setPendingContactPlan("user_new", "plan_mom");
+    expect(claimPendingContactSave(contact, () => "entry_2")).toBeNull();
+
+    settlePendingContactSave(contact, true);
+    expect(planFor("user_new")).toBeNull();
+  });
+});
+
 describe("canSavePendingContact", () => {
   const ready = {
-    hasPlan: true,
+    planId: "plan_mom",
+    onboardingPlanId: "plan_mom",
     isViewingSharedPlan: false,
     isPlanKeyReady: true,
   };
@@ -245,7 +280,18 @@ describe("canSavePendingContact", () => {
   });
 
   it("waits for the plan", () => {
-    expect(canSavePendingContact({ ...ready, hasPlan: false })).toBe(false);
+    expect(
+      canSavePendingContact({ ...ready, planId: null, onboardingPlanId: null }),
+    ).toBe(false);
+  });
+
+  it("saves only on the plan onboarding created", () => {
+    expect(canSavePendingContact({ ...ready, planId: "plan_other" })).toBe(
+      false,
+    );
+    expect(canSavePendingContact({ ...ready, onboardingPlanId: null })).toBe(
+      false,
+    );
   });
 
   it("waits for the encryption key, so nothing is sent unencrypted", () => {
