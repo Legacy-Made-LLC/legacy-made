@@ -4,6 +4,7 @@ import { EXTERNAL_LINKS } from "@/constants/links";
 import { colors, spacing, typography } from "@/constants/theme";
 import { useEntitlements } from "@/data/EntitlementsProvider";
 import { useUpgradePrompt } from "@/data/UpgradePromptContext";
+import { coverageMenu } from "@/lib/communityCoverage";
 import {
   isOfflineForSignOut,
   SIGN_OUT_OFFLINE_MESSAGE,
@@ -37,6 +38,13 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+const formatDay = (isoDate: string) =>
+  new Date(isoDate).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
 
 /** Quotas listed under Subscription, in display order. */
 const ACCOUNT_QUOTA_ROWS: { feature: QuotaFeature; label: string }[] = [
@@ -188,13 +196,24 @@ function AccountView({
   const {
     tier,
     tierName,
-    isFree,
     cancellationPending,
     currentPeriodEnd,
+    providedBy,
     getOwnQuotaInfo,
   } = useEntitlements();
   const { showUpgradePrompt } = useUpgradePrompt();
-  const { presentCustomerCenter, isDisabled: rcDisabled } = useRevenueCat();
+  const {
+    presentCustomerCenter,
+    presentPaywall,
+    customerInfo,
+    isDisabled: rcDisabled,
+  } = useRevenueCat();
+  const coverage = coverageMenu({
+    tier,
+    providedBy,
+    hasStoreSubscription: (customerInfo?.activeSubscriptions.length ?? 0) > 0,
+    isStoreDisabled: rcDisabled,
+  });
   const [isEditing, setIsEditing] = useState(false);
   const [firstName, setFirstName] = useState(user?.firstName || "");
   const [lastName, setLastName] = useState(user?.lastName || "");
@@ -533,17 +552,43 @@ function AccountView({
               <Text style={styles.fieldLabel}>Plan</Text>
               <TierBadge tier={tier} tierName={tierName} />
             </View>
-            {cancellationPending && currentPeriodEnd && (
+            {coverage.provider && (
+              <>
+                <View style={styles.accountFieldDivider} />
+                <View style={styles.accountField}>
+                  <Text style={styles.fieldLabel}>Provided by</Text>
+                  <Text style={styles.fieldValue}>{coverage.provider}</Text>
+                </View>
+              </>
+            )}
+            {coverage.endsAt && (
+              <>
+                <View style={styles.accountFieldDivider} />
+                <View style={styles.accountField}>
+                  <Text style={styles.fieldLabel}>Full access until</Text>
+                  <Text style={styles.fieldValue}>
+                    {formatDay(coverage.endsAt)}
+                  </Text>
+                </View>
+                <Text style={styles.coverageNote}>
+                  After that you’ll be on the Free plan. Nothing you saved is
+                  deleted.
+                </Text>
+              </>
+            )}
+            {coverage.showOwnSubscriptionNote && (
+              <Text style={styles.coverageNote}>
+                You also have a subscription of your own. {coverage.provider}{" "}
+                covers you now, so you can cancel it below if you’d like.
+              </Text>
+            )}
+            {!coverage.provider && cancellationPending && currentPeriodEnd && (
               <>
                 <View style={styles.accountFieldDivider} />
                 <View style={styles.accountField}>
                   <Text style={styles.fieldLabel}>Access ends</Text>
                   <Text style={styles.fieldValue}>
-                    {new Date(currentPeriodEnd).toLocaleDateString(undefined, {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    })}
+                    {formatDay(currentPeriodEnd)}
                   </Text>
                 </View>
               </>
@@ -565,7 +610,7 @@ function AccountView({
                 </View>
               </React.Fragment>
             ))}
-            {!isFree && tier !== "lifetime" && !rcDisabled && (
+            {coverage.showManage && (
               <>
                 <View style={styles.accountFieldDivider} />
                 <Pressable
@@ -597,7 +642,7 @@ function AccountView({
                 </Pressable>
               </>
             )}
-            {isFree && (
+            {coverage.offer && (
               <>
                 <View style={styles.accountFieldDivider} />
                 <Pressable
@@ -608,7 +653,13 @@ function AccountView({
                     // true, so the menu button can't reopen it afterwards.
                     onClose();
                     setTimeout(() => {
-                      showUpgradePrompt({ placement: "settings_upgrade" });
+                      // The upgrade prompt never sells to someone on a paid
+                      // tier, which a covered person still is.
+                      if (coverage.offer === "keep_access") {
+                        presentPaywall("settings_upgrade");
+                      } else {
+                        showUpgradePrompt({ placement: "settings_upgrade" });
+                      }
                     }, 300);
                   }}
                   style={({ pressed }) => [
@@ -617,7 +668,9 @@ function AccountView({
                   ]}
                 >
                   <Text style={styles.upgradeFieldLabel}>
-                    Upgrade your plan
+                    {coverage.offer === "keep_access"
+                      ? "Keep full access"
+                      : "Upgrade your plan"}
                   </Text>
                   <Ionicons
                     name="chevron-forward"
@@ -1417,6 +1470,13 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: colors.divider,
     marginHorizontal: spacing.md,
+  },
+  coverageNote: {
+    fontSize: typography.sizes.bodySmall,
+    fontFamily: typography.fontFamily.regular,
+    color: colors.textSecondary,
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.md,
   },
   fieldLabel: {
     fontSize: typography.sizes.body,

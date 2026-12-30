@@ -642,6 +642,15 @@ export interface EntitlementInfo {
     /** True when the user cancelled but retains access through currentPeriodEnd. */
     cancellationPending: boolean;
   };
+  /**
+   * Set while a senior living community pays for this access. Only ever sent
+   * for the viewer's own access. Missing on APIs without communities.
+   */
+  providedBy?: {
+    name: string;
+    /** ISO date the full access ends; null while nothing is ending. */
+    endsAt: string | null;
+  };
 }
 
 /**

@@ -68,6 +68,8 @@ export interface EntitlementsContextType {
   cancellationPending: boolean;
   /** ISO date when the current paid period ends (null for free/lifetime/never-paid) */
   currentPeriodEnd: string | null;
+  /** Set while a senior living community pays for the viewer's access */
+  providedBy: EntitlementInfo["providedBy"];
   /**
    * Quota info from the viewer's OWN subscription, for account displays.
    * Unlike getQuotaInfo, it ignores the shared plan being viewed.
@@ -158,6 +160,7 @@ export function EntitlementsProvider({ children }: EntitlementsProviderProps) {
       ownEntitlements.subscription?.cancellationPending ?? false;
     const currentPeriodEnd =
       ownEntitlements.subscription?.currentPeriodEnd ?? null;
+    const providedBy = ownEntitlements.providedBy;
 
     // Access check methods — operate on the plan's entitlements
     const canEditPillar = (pillar: Pillar): boolean => {
@@ -253,6 +256,7 @@ export function EntitlementsProvider({ children }: EntitlementsProviderProps) {
       isOwnTierKnown,
       cancellationPending,
       currentPeriodEnd,
+      providedBy,
       getOwnQuotaInfo,
       canEditPillar,
       canViewPillar,
