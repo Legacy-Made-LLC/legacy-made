@@ -20,6 +20,7 @@ import { decryptIfEncrypted } from "@/lib/crypto/entryEncryption";
 import { parseAnswer, sealedAnswer, taskOfRow } from "@/lib/guidance/answers";
 import type { GuideRecord, PlanSnapshot } from "@/lib/guidance/engine";
 import { guidePerson } from "@/lib/guidance/person";
+import { canReadPlanOnScreen } from "@/lib/guidance/planKey";
 import type { GuideItem } from "@/lib/guidance/routes";
 import { logger } from "@/lib/logger";
 import { DEFAULT_ENTITLEMENTS } from "@/lib/quota";
@@ -81,9 +82,7 @@ export function useGuidePlan(): GuidePlan {
   const { entries, wishes, messages, progress } = useApi();
   const crypto = useOptionalCrypto();
   const dek = crypto?.activeDEK ?? null;
-  // The plan on screen, not the person's own: someone who was only invited
-  // has no plan of their own, so `isReady` would never be true for them.
-  const keyReady = !!crypto && crypto.isActivePlanReady && !!dek;
+  const keyReady = canReadPlanOnScreen(crypto);
 
   const progressQuery = useAllProgressQuery();
   const contactsQuery = useTrustedContactsQuery();
