@@ -44,8 +44,7 @@ export default function AccountCreationScreen() {
     subjectFirstName,
     subjectRelationship,
     setPendingPlanIntent,
-    clearPendingPlanIntent,
-    clearPendingContact,
+    setAsidePlanAnswers,
   } = useOnboardingContext();
   const progress = useOnboardingProgress("account-creation");
   const copy = getAccountCreationCopy(useOnboardingAudience());
@@ -132,10 +131,10 @@ export default function AccountCreationScreen() {
   });
 
   // Someone with an account signs in to what they already have: no plan is
-  // asked for on their behalf, and no contact is added.
+  // asked for on their behalf, and no contact is added. The answers are only
+  // put aside, for someone who meant to sign up.
   const handleSignIn = () => {
-    clearPendingPlanIntent();
-    clearPendingContact();
+    setAsidePlanAnswers();
     router.push("/(auth)/sign-in");
   };
 

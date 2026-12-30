@@ -9,9 +9,11 @@ import {
   PENDING_PLAN_INTENT_KEY,
   PLAN_INTENT_MAX_AGE_MS,
   planDetailsForIntent,
+  planIntentAtSignUp,
   readStoredPlanIntent,
   serializePlanIntent,
   syncStoredPlanIntentWithUser,
+  takesContactAlong,
 } from "./planIntent";
 import { signedInUserChange } from "./signedInUser";
 
@@ -554,5 +556,33 @@ describe("whose stored plan intent it is", () => {
         lindasPlan,
       );
     });
+  });
+});
+
+describe("the plan answer when sign-up finishes", () => {
+  const forMom: PlanIntent = {
+    planningFor: "other",
+    forName: "Linda",
+    forRelationship: "mother",
+  };
+
+  it("brings back the answer put aside by tapping Sign in", () => {
+    expect(planIntentAtSignUp(null, forMom)).toBe(forMom);
+  });
+
+  it("lets an invitation accepted since then win", () => {
+    const invited: PlanIntent = { planningFor: "invited" };
+    expect(planIntentAtSignUp(invited, forMom)).toBe(invited);
+  });
+
+  it("is nothing when no plan was asked for", () => {
+    expect(planIntentAtSignUp(null, null)).toBeNull();
+  });
+
+  it("takes the contact along only when a plan was asked for", () => {
+    expect(takesContactAlong(forMom)).toBe(true);
+    expect(takesContactAlong({ planningFor: "self" })).toBe(true);
+    expect(takesContactAlong({ planningFor: "invited" })).toBe(false);
+    expect(takesContactAlong(null)).toBe(false);
   });
 });
