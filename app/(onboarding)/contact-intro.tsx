@@ -43,8 +43,7 @@ export default function ContactIntroScreen() {
     leadChoice: previousLeadChoice,
     setLeadChoice,
     clearContactAnswers,
-    clearPendingPlanIntent,
-    clearPendingContact,
+    setAsidePlanAnswers,
   } = useOnboardingContext();
 
   const isCaregiver = audience.planningFor === "other";
@@ -64,10 +63,10 @@ export default function ContactIntroScreen() {
   };
 
   // Someone with an account signs in to what they already have: no plan is
-  // asked for on their behalf, and no contact is added.
+  // asked for on their behalf, and no contact is added. The answers are only
+  // put aside, for someone who meant to sign up.
   const handleSignIn = () => {
-    clearPendingPlanIntent();
-    clearPendingContact();
+    setAsidePlanAnswers();
     router.push("/(auth)/sign-in");
   };
 

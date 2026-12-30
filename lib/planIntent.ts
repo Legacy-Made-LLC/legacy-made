@@ -201,6 +201,29 @@ export function isPlanIntentUsableBy(
   return claimedBy === null || claimedBy === userId;
 }
 
+/**
+ * The plan answer a new account starts with, when sign-up has just finished.
+ *
+ * @param pending the answer waiting right now
+ * @param setAside the answer put aside when "Sign in" was tapped in
+ *   onboarding. Someone who then signs up after all still wants that plan.
+ * @returns null when no plan was asked for
+ */
+export function planIntentAtSignUp(
+  pending: PlanIntent | null,
+  setAside: PlanIntent | null,
+): PlanIntent | null {
+  return pending ?? setAside;
+}
+
+/**
+ * Whether the contact typed in onboarding goes with a new account. It belongs
+ * on the plan onboarding asks for, so without one there is nowhere for it.
+ */
+export function takesContactAlong(intent: PlanIntent | null): boolean {
+  return intent !== null && intent.planningFor !== "invited";
+}
+
 /** The one call dropping the stored answer needs; device storage has it. */
 interface PlanIntentStorage {
   remove: (key: string) => unknown;

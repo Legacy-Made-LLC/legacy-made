@@ -246,9 +246,9 @@ const AppContent = React.memo(function AppContent() {
     if (
       !pendingContact ||
       !planId ||
-      planId !== onboardingPlanId ||
       !canSavePendingContact({
-        hasPlan: !!planId,
+        planId,
+        onboardingPlanId,
         isViewingSharedPlan,
         isPlanKeyReady,
       })

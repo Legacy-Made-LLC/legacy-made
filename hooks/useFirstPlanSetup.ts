@@ -19,6 +19,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import { useApi } from "@/api";
@@ -33,6 +34,12 @@ import {
   failureToRemember,
   firstPlanAfterFailure,
 } from "@/lib/planCreation";
+import {
+  getHeldPendingContact,
+  pendingContactPlanFor,
+  setPendingContactPlan,
+  subscribeToPendingContact,
+} from "@/lib/pendingContact";
 import { isPlanIntentUsableBy, planDetailsForIntent } from "@/lib/planIntent";
 import { queryKeys } from "@/lib/queryKeys";
 
@@ -68,7 +75,8 @@ export interface FirstPlanSetup {
   /**
    * Id of the plan created from the onboarding answers in this run of the
    * app (or found to have been, after a request that failed); null until
-   * then. The contact typed in onboarding goes on this plan and no other.
+   * then. While a contact waits for it, it is remembered with the contact, so
+   * it outlives a remount of the signed-in screens. The contact typed in onboarding goes on this plan and no other.
    */
   createdPlanId: string | null;
   /**
@@ -131,7 +139,21 @@ export function useFirstPlanSetup(): FirstPlanSetup {
   const [failedCreate, setFailedCreate] = useState<FailedPlanCreate | null>(
     null,
   );
-  const [createdPlanId, setCreatedPlanId] = useState<string | null>(null);
+  const [planIdFromThisMount, setPlanIdFromThisMount] = useState<
+    string | null
+  >(null);
+  const planIdWithContact = pendingContactPlanFor(
+    useSyncExternalStore(subscribeToPendingContact, getHeldPendingContact),
+    userId,
+  );
+  const createdPlanId = planIdFromThisMount ?? planIdWithContact;
+  const rememberCreatedPlan = useCallback(
+    (planId: string) => {
+      setPlanIdFromThisMount(planId);
+      if (userId) setPendingContactPlan(userId, planId);
+    },
+    [userId],
+  );
   const [isPreparingDevice, setIsPreparingDevice] = useState(false);
   const hasStartedCreate = useRef(false);
   // True while the onboarding plan is being asked for: from the first
@@ -163,7 +185,7 @@ export function useFirstPlanSetup(): FirstPlanSetup {
       createPlanAsync(requested)
         .then((plan) => {
           isCreateInFlight.current = false;
-          setCreatedPlanId(plan.id);
+          rememberCreatedPlan(plan.id);
           switchToOwnedPlan(plan.id);
           clearPendingPlanIntent();
         })
@@ -174,7 +196,12 @@ export function useFirstPlanSetup(): FirstPlanSetup {
             failureToRemember(earlierFailure, { error, requested }),
           );
         }),
-    [createPlanAsync, switchToOwnedPlan, clearPendingPlanIntent],
+    [
+      createPlanAsync,
+      rememberCreatedPlan,
+      switchToOwnedPlan,
+      clearPendingPlanIntent,
+    ],
   );
 
   // Tie the onboarding answer to this user before it is used, or drop it
@@ -270,10 +297,12 @@ export function useFirstPlanSetup(): FirstPlanSetup {
       logger.info("Onboarding plan found after its create request failed", {
         planId: firstPlan.plan.id,
       });
-      setCreatedPlanId(firstPlan.plan.id);
+      rememberCreatedPlan(firstPlan.plan.id);
       switchToOwnedPlan(firstPlan.plan.id);
-    } else {
+    } else if (!ownedPlans.some((plan) => plan.id === createdPlanId)) {
       // Step 2b: a plan onboarding didn't ask for. The contact isn't for it.
+      // (When the onboarding plan is among them, these screens were remounted
+      // while it was being created, and the contact is still on its way.)
       clearPendingContact();
     }
 
@@ -284,6 +313,8 @@ export function useFirstPlanSetup(): FirstPlanSetup {
     pendingPlanIntent,
     failedCreate,
     ownedPlans,
+    createdPlanId,
+    rememberCreatedPlan,
     switchToOwnedPlan,
     clearPendingContact,
     clearPendingPlanIntent,

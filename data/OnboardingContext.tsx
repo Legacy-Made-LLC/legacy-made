@@ -11,7 +11,7 @@ import React, {
 } from "react";
 
 import type { PlanRelationship } from "@/api/types";
-import { buildPendingContact } from "@/components/onboarding/onboardingPath";
+import { buildPendingContact, buildPlanIntent } from "@/components/onboarding/onboardingPath";
 import { useGlobalStorageValue, useKeyValue } from "@/contexts/KeyValueContext";
 import { logger } from "@/lib/logger";
 import {
@@ -24,8 +24,10 @@ import {
 import {
   claimStoredPlanIntent,
   PENDING_PLAN_INTENT_KEY,
+  planIntentAtSignUp,
   readStoredPlanIntent,
   serializePlanIntent,
+  takesContactAlong,
 } from "@/lib/planIntent";
 import { signedInUserChange } from "@/lib/signedInUser";
 
@@ -83,8 +85,10 @@ interface OnboardingContextType {
    * Call when a new account has just been created, before its session starts.
    * Hands it the contact typed in onboarding, if there is one.
    * - Nothing is handed over unless onboarding also asked for a plan: the
-   *   contact belongs on that plan and no other. Someone who went on to sign
-   *   in or to accept an invitation has dropped the plan answer by then.
+   *   contact belongs on that plan and no other. Someone who went on to
+   *   accept an invitation has dropped the plan answer by then.
+   * - Someone who tapped "Sign in" and then signed up after all gets their
+   *   plan answer back (see setAsidePlanAnswers).
    * @param userId the account that was just created
    */
   handOverContact: (userId: string) => void;
@@ -97,6 +101,13 @@ interface OnboardingContextType {
   pendingPlanIntent: PlanIntent | null;
   setPendingPlanIntent: (intent: PlanIntent | null) => void;
   clearPendingPlanIntent: () => void;
+  /**
+   * Call when "Sign in" is tapped in onboarding. An existing account gets no
+   * plan and no contact from these answers, but a new one still can: they are
+   * put aside, in memory only, until handOverContact asks for them. Setting
+   * or clearing the pending plan answer forgets them.
+   */
+  setAsidePlanAnswers: () => void;
   /**
    * Id of the signed-in user the pending plan answer belongs to; null while
    * nobody has claimed it (it is given while signed out). Only that user
@@ -241,6 +252,8 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   // outside a render.
   const pendingPlanIntentRef = useRef(pendingPlanIntent);
   const pendingPlanIntentUserIdRef = useRef(pendingPlanIntentUserId);
+  // See setAsidePlanAnswers.
+  const setAsideIntentRef = useRef<PlanIntent | null>(null);
 
   /** Record who the answer in memory belongs to; null for nobody yet. */
   const setPendingPlanIntentUserId = useCallback((userId: string | null) => {
@@ -252,6 +265,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   // set here is new, so nobody has claimed it.
   const setPendingPlanIntent = useCallback(
     (intent: PlanIntent | null) => {
+      setAsideIntentRef.current = null;
       pendingPlanIntentRef.current = intent;
       setPendingPlanIntentState(intent);
       setPendingPlanIntentUserId(null);
@@ -355,6 +369,16 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
     setPendingPlanIntent(null);
   }, [setPendingPlanIntent]);
 
+  const setAsidePlanAnswers = () => {
+    setPendingPlanIntent(null);
+    clearPendingContact();
+    setAsideIntentRef.current = buildPlanIntent({
+      planningFor,
+      subjectFirstName,
+      subjectRelationship,
+    });
+  };
+
   const dropUnusedPlanAnswers = useCallback(() => {
     if (!pendingPlanIntentRef.current) return;
     logger.info("Plan created another way: dropping the onboarding answers");
@@ -384,8 +408,10 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   }, []);
 
   const handOverContact = (userId: string) => {
-    const intent = pendingPlanIntentRef.current;
-    if (!intent || intent.planningFor === "invited") return;
+    const pending = pendingPlanIntentRef.current;
+    const intent = planIntentAtSignUp(pending, setAsideIntentRef.current);
+    if (intent !== pending) setPendingPlanIntent(intent);
+    if (!takesContactAlong(intent)) return;
     const contact = buildPendingContact({
       planningFor,
       leadChoice,
@@ -424,6 +450,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         pendingPlanIntent,
         setPendingPlanIntent,
         clearPendingPlanIntent,
+        setAsidePlanAnswers,
         pendingPlanIntentUserId,
         claimPendingPlanIntent,
         dropUnusedPlanAnswers,

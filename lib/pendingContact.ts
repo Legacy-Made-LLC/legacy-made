@@ -49,7 +49,9 @@ export function getNewAccountUserId(
 /**
  * Whether the contact can be saved now.
  *
- * @param state.hasPlan the signed-in account's plan has loaded
+ * @param state.planId the plan on screen; null while it loads
+ * @param state.onboardingPlanId the plan onboarding created. The contact goes
+ *   on that plan and no other.
  * @param state.isViewingSharedPlan someone else's plan is on screen; the
  *   contact belongs on the account's own plan
  * @param state.isPlanKeyReady the plan's encryption key is loaded. A new
@@ -57,17 +59,28 @@ export function getNewAccountUserId(
  *   then would be sent unencrypted.
  */
 export function canSavePendingContact(state: {
-  hasPlan: boolean;
+  planId: string | null;
+  onboardingPlanId: string | null;
   isViewingSharedPlan: boolean;
   isPlanKeyReady: boolean;
 }): boolean {
-  return state.hasPlan && !state.isViewingSharedPlan && state.isPlanKeyReady;
+  return (
+    state.planId !== null &&
+    state.planId === state.onboardingPlanId &&
+    !state.isViewingSharedPlan &&
+    state.isPlanKeyReady
+  );
 }
 
 /** A contact and the account it is waiting for. */
 export interface HeldPendingContact {
   userId: string;
   contact: PendingContact;
+  /**
+   * The plan onboarding created for this contact; null until it exists. Kept
+   * with the contact, so a remount between the two saves doesn't lose it.
+   */
+  planId: string | null;
 }
 
 /** How many times one contact's save is tried before giving up. */
@@ -105,7 +118,35 @@ function setHeld(next: HeldPendingContact | null) {
  * @param userId the account that was just created
  */
 export function holdPendingContact(contact: PendingContact, userId: string) {
-  setHeld({ userId, contact });
+  setHeld({ userId, contact, planId: null });
+}
+
+/**
+ * Record the plan onboarding created, so the held contact is saved on it.
+ * Does nothing when no contact is held for that account.
+ *
+ * @param userId the account the plan was created for
+ * @param planId the plan that was created
+ */
+export function setPendingContactPlan(userId: string, planId: string) {
+  if (!held || held.userId !== userId || held.planId === planId) return;
+  // Not setHeld: that would forget a save that is already running.
+  held = { ...held, planId };
+  listeners.forEach((listener) => listener());
+}
+
+/**
+ * The plan the signed-in account's held contact goes on.
+ *
+ * @returns null when that plan doesn't exist yet, or no contact is held for
+ *   this account
+ */
+export function pendingContactPlanFor(
+  heldContact: HeldPendingContact | null,
+  userId: string | null | undefined,
+): string | null {
+  if (!heldContact || !userId || heldContact.userId !== userId) return null;
+  return heldContact.planId;
 }
 
 /** Drop the held contact, whatever state its save is in (at sign-out). */
