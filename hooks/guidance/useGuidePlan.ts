@@ -81,8 +81,9 @@ export function useGuidePlan(): GuidePlan {
   const { entries, wishes, messages, progress } = useApi();
   const crypto = useOptionalCrypto();
   const dek = crypto?.activeDEK ?? null;
-  const keyReady =
-    !!crypto && crypto.isReady && !crypto.isActiveDEKLoading && !!dek;
+  // The plan on screen, not the person's own: someone who was only invited
+  // has no plan of their own, so `isReady` would never be true for them.
+  const keyReady = !!crypto && crypto.isActivePlanReady && !!dek;
 
   const progressQuery = useAllProgressQuery();
   const contactsQuery = useTrustedContactsQuery();

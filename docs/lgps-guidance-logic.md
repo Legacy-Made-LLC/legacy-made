@@ -85,7 +85,7 @@ One existing file changes: `app/(app)/(tabs)/home.tsx`. The guidance card and qu
 
 ## What has been checked
 
-Type check, lint and all 306 tests pass. The real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, a helper on a shared plan, a managed plan, a full plan, view-only access, the check-in, whose words a wish is in, and the switch off. The iPhone and Android bundles build.
+Type check, lint and all 861 tests pass on the combined branch. Before it was combined, the real screens were also run in a browser with a stand-in server: the whole path from first swipe to third step, Undo, early stop, wishes, messages, inviting someone, the free limit, slow and failed connections, a small screen, enlarged text, all 28 sections, a helper on a shared plan, a managed plan, a full plan, view-only access, the check-in, whose words a wish is in, and the switch off. The iPhone and Android bundles build.
 
 Each new card is also announced to a screen reader.
 
@@ -101,7 +101,7 @@ Each new card is also announced to a screen reader.
 
 ## How it fits with caregiver mode (1.5.0)
 
-It is based on `main`. These changes also apply cleanly on top of `feat/plan-delete` (d5db44c), including `home.tsx`. They type-check there and pass with that branch's own tests, once one file is added: `lib/savePlan.ts` came to `main` with 1.4.2 and isn't on that branch yet. Plan limits, plan records, keys, onboarding and the Plans tab all follow the 1.5.0 design.
+This branch (`claude/lgps-1.5.0`) is the guidance work combined with `claude/caregiver-1.5.0`. The two merged without conflicts. One change was needed: guidance waits for the key of the plan on screen (`isActivePlanReady`), so it also works for an invited helper who has no plan of their own. Plan limits, plan records, keys, onboarding and the Plans tab all follow the 1.5.0 design.
 
 ## Where it lives: the one card on Home
 
