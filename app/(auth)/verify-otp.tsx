@@ -30,7 +30,8 @@ export default function VerifyOtpScreen() {
     mode: "sign-in" | "sign-up";
   }>();
 
-  const { setHasCompletedInitialOnboarding } = useOnboardingContext();
+  const { setHasCompletedInitialOnboarding, handOverContact } =
+    useOnboardingContext();
   const [code, setCode] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
@@ -76,6 +77,9 @@ export default function VerifyOtpScreen() {
         }
 
         if (signUp!.status === "complete") {
+          // Someone who typed a contact in onboarding and then signed up
+          // from this screen keeps it, as on the onboarding screens.
+          if (signUp!.createdUserId) handOverContact(signUp!.createdUserId);
           setHasCompletedInitialOnboarding(true);
           await signUp!.finalize();
           router.replace("/(app)");

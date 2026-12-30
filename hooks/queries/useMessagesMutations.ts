@@ -24,6 +24,7 @@ import { usePlan } from "@/data/PlanProvider";
 import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
 import { dekForSave } from "@/lib/crypto/saveKey";
+import { keepSaveInItsPlan, PlanChangedError } from "@/lib/savePlan";
 import {
   encryptForCreate,
   encryptForUpdate,
@@ -129,6 +130,8 @@ export function useCreateMessage<T = Record<string, unknown>>(
       if (!planId || !taskKey) {
         throw new Error("Plan ID and task key are required");
       }
+      // A retry runs with the plan on screen by then; refuse it for another plan
+      keepSaveInItsPlan(data, planId);
 
       // Client-side quota check
       if (!canCreate("legacy_messages")) {
@@ -212,8 +215,22 @@ export function useCreateMessage<T = Record<string, unknown>>(
 
       return { previousMessages, previousEntitlements };
     },
-    onError: (_err, _data, context) => {
+    onError: (err, _data, context) => {
       if (!planId || !taskKey) return;
+
+      // Refused after a plan switch: undo the optimistic message in the plan
+      // the save was started for, and leave the plan on screen alone.
+      if (err instanceof PlanChangedError) {
+        const startedForKey = queryKeys.messages.byTaskKey(
+          err.startedForPlanId,
+          taskKey,
+        );
+        if (context?.previousMessages) {
+          queryClient.setQueryData(startedForKey, context.previousMessages);
+        }
+        queryClient.invalidateQueries({ queryKey: startedForKey });
+        return;
+      }
 
       if (context?.previousMessages) {
         queryClient.setQueryData(

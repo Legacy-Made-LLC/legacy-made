@@ -2,7 +2,9 @@ import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Animated } from "react-native";
 
+import { useOnboardingContext } from "@/data/OnboardingContext";
 import { logger } from "@/lib/logger";
+import { getNewAccountUserId } from "@/lib/pendingContact";
 import type { StartAppleAuthenticationFlowReturnType } from "@clerk/expo/apple";
 import type { StartGoogleAuthenticationFlowReturnType } from "@clerk/expo/google";
 
@@ -13,6 +15,9 @@ type SocialAuthResult =
 /**
  * Shared hook for social sign-in buttons (Apple, Google).
  * Handles loading state, spinner animation, auth flow, and error handling.
+ *
+ * When the flow creates a new account, the contact typed in onboarding is
+ * handed over for it, as the email sign-up does on its verification screen.
  */
 export function useSocialSignIn(
   startFlow: () => Promise<SocialAuthResult>,
@@ -24,6 +29,7 @@ export function useSocialSignIn(
   },
 ) {
   const router = useRouter();
+  const { handOverContact } = useOnboardingContext();
   const [isLoading, setIsLoading] = useState(false);
   const spinnerOpacity = useRef(new Animated.Value(0)).current;
   const spinnerWidth = useRef(new Animated.Value(0)).current;
@@ -48,9 +54,16 @@ export function useSocialSignIn(
     setIsLoading(true);
 
     try {
-      const { createdSessionId, setActive } = await startFlow();
+      const result = await startFlow();
+      const { createdSessionId, setActive } = result;
 
       if (createdSessionId && setActive) {
+        // A new account takes the contact typed in onboarding with it.
+        // Signing in to an existing account doesn't: its plan already has
+        // the contacts its owner chose.
+        const newAccountUserId = getNewAccountUserId(result);
+        if (newAccountUserId) handOverContact(newAccountUserId);
+
         await setActive({ session: createdSessionId });
         router.replace("/");
       }
@@ -77,7 +90,14 @@ export function useSocialSignIn(
     } finally {
       setIsLoading(false);
     }
-  }, [isLoading, startFlow, options.cancelCodes, options.providerName, router]);
+  }, [
+    isLoading,
+    startFlow,
+    options.cancelCodes,
+    options.providerName,
+    router,
+    handOverContact,
+  ]);
 
   return {
     isLoading,

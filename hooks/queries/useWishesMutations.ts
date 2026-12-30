@@ -19,6 +19,7 @@ import type {
 } from "@/api/types";
 import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
 import { dekForSave } from "@/lib/crypto/saveKey";
+import { keepSaveInItsPlan, PlanChangedError } from "@/lib/savePlan";
 import {
   decryptIfEncrypted,
   encryptForCreate,
@@ -137,6 +138,8 @@ export function useCreateWish<T = Record<string, unknown>>(
       if (!planId || !taskKey) {
         throw new Error("Plan ID and task key are required");
       }
+      // A retry runs with the plan on screen by then; refuse it for another plan
+      keepSaveInItsPlan(data, planId);
 
       // Client-side quota check to provide immediate feedback
       if (!canCreate("wishes")) {
@@ -222,13 +225,27 @@ export function useCreateWish<T = Record<string, unknown>>(
       return { previousWishes, previousEntitlements };
     },
     onError: (
-      _err,
+      err,
       _data,
       context:
         | { previousWishes?: Wish<T>[]; previousEntitlements?: EntitlementInfo }
         | undefined,
     ) => {
       if (!planId || !taskKey) return;
+
+      // Refused after a plan switch: undo the optimistic wish in the plan
+      // the save was started for, and leave the plan on screen alone.
+      if (err instanceof PlanChangedError) {
+        const startedForKey = queryKeys.wishes.byTaskKey(
+          err.startedForPlanId,
+          taskKey,
+        );
+        if (context?.previousWishes) {
+          queryClient.setQueryData(startedForKey, context.previousWishes);
+        }
+        queryClient.invalidateQueries({ queryKey: startedForKey });
+        return;
+      }
 
       // Rollback wishes on error
       if (context?.previousWishes) {

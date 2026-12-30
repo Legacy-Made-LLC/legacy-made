@@ -7,11 +7,20 @@ import React, {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import type { PlanRelationship } from "@/api/types";
+import { buildPendingContact } from "@/components/onboarding/onboardingPath";
 import { useGlobalStorageValue, useKeyValue } from "@/contexts/KeyValueContext";
 import { logger } from "@/lib/logger";
+import {
+  clearPendingContact,
+  getHeldPendingContact,
+  holdPendingContact,
+  pendingContactFor,
+  subscribeToPendingContact,
+} from "@/lib/pendingContact";
 import {
   claimStoredPlanIntent,
   PENDING_PLAN_INTENT_KEY,
@@ -63,13 +72,22 @@ interface OnboardingContextType {
   setHasCompletedInitialOnboarding: (value: boolean) => void;
   isOnboardingStateLoaded: boolean;
 
-  // The contact typed in onboarding, saved on the plan onboarding creates.
-  // Set while the account creation screen is showing. Kept in memory only:
-  // it holds someone's name, phone and email, and nothing on the device
-  // could encrypt it before the account exists.
+  // The contact typed in onboarding, waiting to be saved on the plan
+  // onboarding creates. Null for any account other than the one it was typed
+  // for. Held outside this provider (see lib/pendingContact): the provider
+  // is remounted at sign-in.
   pendingContact: PendingContact | null;
-  setPendingContact: (contact: PendingContact | null) => void;
+  /** Drop a contact that is waiting to be saved, whoever it is for. */
   clearPendingContact: () => void;
+  /**
+   * Call when a new account has just been created, before its session starts.
+   * Hands it the contact typed in onboarding, if there is one.
+   * - Nothing is handed over unless onboarding also asked for a plan: the
+   *   contact belongs on that plan and no other. Someone who went on to sign
+   *   in or to accept an invitation has dropped the plan answer by then.
+   * @param userId the account that was just created
+   */
+  handOverContact: (userId: string) => void;
 
   // Who the first plan is for, for the code that runs after authentication.
   // Set while the account creation screen is showing; null for someone who
@@ -194,9 +212,12 @@ function SignedInUserWatcher({
 }
 
 export function OnboardingProvider({ children }: OnboardingProviderProps) {
-  const [pendingContact, setPendingContact] = useState<PendingContact | null>(
-    null,
+  const { userId } = useAuth();
+  const heldPendingContact = useSyncExternalStore(
+    subscribeToPendingContact,
+    getHeldPendingContact,
   );
+  const pendingContact = pendingContactFor(heldPendingContact, userId);
   const { globalStorage } = useKeyValue();
   // The stored answer and who it belongs to, read once when this mounts.
   const [storedAtMount] = useState(() => {
@@ -279,7 +300,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
       if (isAnotherUsers) {
         logger.info("Onboarding answers were another user's: dropping them");
         setPendingPlanIntent(null);
-        setPendingContact(null);
+        clearPendingContact();
         return;
       }
       // Step 2b: this user's from now on.
@@ -330,10 +351,6 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   // OTP state
   const [otpCode, setOtpCode] = useState("");
 
-  const clearPendingContact = useCallback(() => {
-    setPendingContact(null);
-  }, []);
-
   const clearPendingPlanIntent = useCallback(() => {
     setPendingPlanIntent(null);
   }, [setPendingPlanIntent]);
@@ -342,7 +359,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
     if (!pendingPlanIntentRef.current) return;
     logger.info("Plan created another way: dropping the onboarding answers");
     setPendingPlanIntent(null);
-    setPendingContact(null);
+    clearPendingContact();
   }, [setPendingPlanIntent]);
 
   // The pending answers belong to whoever was about to sign up. They are
@@ -355,7 +372,7 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
   const dropPendingAnswers = useCallback(() => {
     logger.info("Signed-in user replaced: dropping pending onboarding answers");
     setPendingPlanIntent(null);
-    setPendingContact(null);
+    clearPendingContact();
   }, [setPendingPlanIntent]);
 
   const clearContactAnswers = useCallback(() => {
@@ -365,6 +382,21 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
     setContactRelationship("");
     setContactEmail("");
   }, []);
+
+  const handOverContact = (userId: string) => {
+    const intent = pendingPlanIntentRef.current;
+    if (!intent || intent.planningFor === "invited") return;
+    const contact = buildPendingContact({
+      planningFor,
+      leadChoice,
+      contactFirstName,
+      contactLastName,
+      contactRelationship,
+      contactPhone,
+      contactEmail,
+    });
+    if (contact) holdPendingContact(contact, userId);
+  };
 
   // Clears what the screens hold. The pending contact and pending plan intent
   // are left alone: they are read after authentication.
@@ -387,8 +419,8 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
         setHasCompletedInitialOnboarding,
         isOnboardingStateLoaded: true,
         pendingContact,
-        setPendingContact,
         clearPendingContact,
+        handOverContact,
         pendingPlanIntent,
         setPendingPlanIntent,
         clearPendingPlanIntent,

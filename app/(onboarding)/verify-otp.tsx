@@ -28,6 +28,7 @@ export default function VerifyOtpScreen() {
     otpCode,
     setOtpCode,
     setHasCompletedInitialOnboarding,
+    handOverContact,
     resetOnboardingState,
   } = useOnboardingContext();
 
@@ -58,8 +59,11 @@ export default function VerifyOtpScreen() {
       }
 
       if (signUp.status === "complete") {
-        // The plan to create and the contact to put on it were handed over
-        // by the account creation screen (pendingPlanIntent, pendingContact).
+        // Hand the contact typed in onboarding to the new account. It is
+        // saved once the plan onboarding asked for is open and its key is
+        // ready. The plan to create was handed over by the account creation
+        // screen (pendingPlanIntent).
+        if (signUp.createdUserId) handOverContact(signUp.createdUserId);
 
         // Mark onboarding as complete
         setHasCompletedInitialOnboarding(true);

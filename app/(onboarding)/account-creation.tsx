@@ -3,10 +3,7 @@ import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 import { FormInput, signUpSchema } from "@/components/forms";
 import { OnboardingHeader } from "@/components/onboarding/OnboardingHeader";
 import { getAccountCreationCopy } from "@/components/onboarding/onboardingCopy";
-import {
-  buildPendingContact,
-  buildPlanIntent,
-} from "@/components/onboarding/onboardingPath";
+import { buildPlanIntent } from "@/components/onboarding/onboardingPath";
 import { onboardingStyles as styles } from "@/components/onboarding/onboardingStyles";
 import { TrustLine } from "@/components/onboarding/TrustLine";
 import {
@@ -46,27 +43,19 @@ export default function AccountCreationScreen() {
     planningFor,
     subjectFirstName,
     subjectRelationship,
-    leadChoice,
-    contactFirstName,
-    contactLastName,
-    contactRelationship,
-    contactPhone,
-    contactEmail,
     setPendingPlanIntent,
     clearPendingPlanIntent,
-    setPendingContact,
     clearPendingContact,
   } = useOnboardingContext();
   const progress = useOnboardingProgress("account-creation");
   const copy = getAccountCreationCopy(useOnboardingAudience());
 
-  // Hand the onboarding answers to the code that runs after sign-in: who the
-  // first plan is for, and the contact to put on it.
+  // Hand the answer to "What brought you here?" to the code that runs after
+  // sign-in, which creates the first plan. (The contact to put on it is
+  // handed over once the account exists: see handOverContact.)
   // - Set while this screen is showing, so they are in place whichever way
   //   the account gets created (email code, Apple or Google), and again when
   //   the user comes back here from the sign-in screen.
-  // - A skipped contact step hands over "no contact", so one typed on an
-  //   earlier trip through onboarding doesn't carry over.
   // - Left alone when no path is chosen: that is the state right after
   //   sign-up, when the answers have been cleared and handed over already.
   useFocusEffect(
@@ -79,29 +68,11 @@ export default function AccountCreationScreen() {
           subjectRelationship,
         }),
       );
-      setPendingContact(
-        buildPendingContact({
-          planningFor,
-          leadChoice,
-          contactFirstName,
-          contactLastName,
-          contactRelationship,
-          contactPhone,
-          contactEmail,
-        }),
-      );
     }, [
       planningFor,
       subjectFirstName,
       subjectRelationship,
-      leadChoice,
-      contactFirstName,
-      contactLastName,
-      contactRelationship,
-      contactPhone,
-      contactEmail,
       setPendingPlanIntent,
-      setPendingContact,
     ]),
   );
 

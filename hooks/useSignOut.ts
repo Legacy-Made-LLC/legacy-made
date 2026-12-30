@@ -18,14 +18,16 @@
  *    one that also covers a session that ends without this hook.
  * 4. Onboarding answers that are still waiting (the first plan to create,
  *    the contact to add) can't apply to whoever signs in on this device
- *    next. They are dropped the moment the session ends, by QueryProvider
- *    (the stored answer) and OnboardingProvider (the copies in memory),
- *    which also covers a session that ends without this hook. As a second
- *    check, a stored answer that carries this user's id is removed here.
- *    - Nothing else is cleared here: Clerk shows the welcome screen before
- *      its server call answers, so by the time this step runs the next
- *      person may have given answers of their own. Theirs carry no user id
- *      yet, and are left alone.
+ *    next.
+ *    - The plan answer is dropped the moment the session ends, by
+ *      QueryProvider (the stored answer) and OnboardingProvider (the copy in
+ *      memory), which also covers a session that ends without this hook.
+ *    - The contact is tagged with the account it was typed for, so no other
+ *      account ever sees it (lib/pendingContact).
+ *    - As a second check, whatever carries this user's id is removed here.
+ *      Nothing else is: Clerk shows the welcome screen before its server
+ *      call answers, so by the time this step runs the next person may have
+ *      given answers of their own, and those are left alone.
  *
  * If Clerk's sign-out fails the session is still active, so its push
  * registration is resumed.
@@ -53,6 +55,10 @@ import {
 import { clearJustDeletedPlan } from "@/hooks/useJustDeletedPlan";
 import { logger } from "@/lib/logger";
 import { dropStoredPlanIntentClaimedBy } from "@/lib/planIntent";
+import {
+  clearPendingContact,
+  getHeldPendingContact,
+} from "@/lib/pendingContact";
 
 // Sign-out shouldn't hang on a slow unregister call
 const UNREGISTER_WAIT_MS = 5_000;
@@ -118,7 +124,10 @@ export function useSignOut(): () => Promise<SignOutResult> {
       return "failed";
     }
 
-    // Only the answer of the user who just signed out (see step 4).
+    // Only the answers of the user who just signed out (see step 4).
+    if (userId && getHeldPendingContact()?.userId === userId) {
+      clearPendingContact();
+    }
     try {
       if (userId) {
         dropStoredPlanIntentClaimedBy(globalStorage, userId, Date.now());

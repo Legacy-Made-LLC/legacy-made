@@ -2,6 +2,7 @@ import { useAuth } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
 import { NativeStackHeaderProps } from "@react-navigation/native-stack";
 import { onlineManager } from "@tanstack/react-query";
+import { randomUUID } from "expo-crypto";
 import * as Localization from "expo-localization";
 import { Redirect, Stack } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
@@ -39,6 +40,22 @@ import { useReminderPrompt } from "@/hooks/useReminderPrompt";
 import { useSharedPlanStatusPolling } from "@/hooks/useSharedPlanStatusPolling";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { logger } from "@/lib/logger";
+import {
+  SAVE_RETRY_DELAY_MS,
+  canSavePendingContact,
+  claimPendingContactSave,
+  settlePendingContactSave,
+} from "@/lib/pendingContact";
+
+// Expo Router layout setting (docs: /router/advanced/router-settings).
+// - `anchor` is the screen placed at the bottom of this stack when the app
+//   opens from a deep link straight to a screen inside it.
+// - Without it, an email link to Backup Contacts opens that screen alone,
+//   with no back arrow. With it, the tabs sit underneath and back goes Home.
+// - Deep links only: normal in-app navigation is unchanged.
+// - "unstable_" is Expo's name for it; it's unsupported only with async routes,
+//   which this app doesn't use.
+export const unstable_settings = { anchor: "(tabs)" };
 
 // Custom header that doesn't add safe area inset (our parent Header handles it)
 // Supports custom options: headerDescription for subtitle text
@@ -138,7 +155,7 @@ export default function AppLayout() {
 }
 
 const AppContent = React.memo(function AppContent() {
-  const { pendingContact, clearPendingContact } = useOnboardingContext();
+  const { pendingContact } = useOnboardingContext();
   const {
     planId,
     isViewingSharedPlan,
@@ -199,10 +216,24 @@ const AppContent = React.memo(function AppContent() {
   const isPlanKeyReady = crypto.isActivePlanReady;
 
   const [menuVisible, setMenuVisible] = useState(false);
-  const hasSavedPendingContact = useRef(false);
 
-  // Create entry mutation for saving onboarding contact
-  const createContactMutation = useCreateEntry("contacts.primary");
+  // Create entry mutation for saving onboarding contact. No automatic retry:
+  // a retry would skip the checks below, and the key or the plan on screen
+  // can change between attempts.
+  const createContactMutation = useCreateEntry("contacts.primary", {
+    retry: false,
+  });
+  // Bumped a while after a failed save, to run the checks below again
+  const [contactSaveRetries, setContactSaveRetries] = useState(0);
+  const contactSaveRetryTimer = useRef<ReturnType<typeof setTimeout>>(null);
+  useEffect(
+    () => () => {
+      if (contactSaveRetryTimer.current) {
+        clearTimeout(contactSaveRetryTimer.current);
+      }
+    },
+    [],
+  );
 
   // Save the contact typed during onboarding on the plan onboarding asked
   // for, once that plan is open and its key is ready (a save without the
@@ -216,18 +247,25 @@ const AppContent = React.memo(function AppContent() {
       !pendingContact ||
       !planId ||
       planId !== onboardingPlanId ||
-      isViewingSharedPlan ||
-      !isPlanKeyReady ||
-      hasSavedPendingContact.current
+      !canSavePendingContact({
+        hasPlan: !!planId,
+        isViewingSharedPlan,
+        isPlanKeyReady,
+      })
     ) {
       return;
     }
-    hasSavedPendingContact.current = true;
+    // One save at a time, also across remounts of this screen.
+    const entryId = claimPendingContactSave(pendingContact, randomUUID);
+    if (!entryId) return;
+
     // Combine firstName and lastName for the Contact type
     const fullName =
       `${pendingContact.firstName} ${pendingContact.lastName}`.trim();
 
     createContact({
+      id: entryId,
+      expectedPlanId: planId,
       title: fullName,
       notes: undefined,
       completionStatus: "draft",
@@ -243,11 +281,18 @@ const AppContent = React.memo(function AppContent() {
       metadataSchema: CONTACT_METADATA_SCHEMA,
     })
       .then(() => {
-        clearPendingContact();
+        settlePendingContactSave(pendingContact, true);
         // TanStack Query handles cache invalidation automatically
       })
       .catch((error) => {
         logger.error("Couldn't save the contact from onboarding", error);
+        // The contact stays held. Check again in a while; the claim above
+        // stops after MAX_SAVE_ATTEMPTS.
+        settlePendingContactSave(pendingContact, false);
+        contactSaveRetryTimer.current = setTimeout(
+          () => setContactSaveRetries((count) => count + 1),
+          SAVE_RETRY_DELAY_MS,
+        );
       });
   }, [
     pendingContact,
@@ -256,7 +301,7 @@ const AppContent = React.memo(function AppContent() {
     isViewingSharedPlan,
     isPlanKeyReady,
     createContact,
-    clearPendingContact,
+    contactSaveRetries,
   ]);
 
   // Show loading while plan is being fetched
