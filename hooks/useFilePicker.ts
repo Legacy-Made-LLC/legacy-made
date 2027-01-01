@@ -69,23 +69,6 @@ async function safeGenerateVideoThumbnail(
 }
 
 /**
- * Requests permissions for media library access
- * Returns true if permission granted
- */
-async function requestMediaLibraryPermission(): Promise<boolean> {
-  const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (status !== "granted") {
-    Alert.alert(
-      "Permission Required",
-      "Please allow access to your photo library to select files.",
-      [{ text: "OK" }],
-    );
-    return false;
-  }
-  return true;
-}
-
-/**
  * Requests permissions for camera access
  * Returns true if permission granted
  */
@@ -192,10 +175,9 @@ export function useFilePicker(
    */
   const pickFromLibrary =
     useCallback(async (): Promise<FileAttachment | null> => {
-      // Request permission first (important for videos on iOS)
-      const hasPermission = await requestMediaLibraryPermission();
-      if (!hasPermission) return null;
-
+      // No permission needed: the system picker hands over only what the person
+      // picks. iOS would need one for videos with the "Passthrough" export
+      // preset, so keep another preset below.
       setIsLoading(true);
       try {
         const result = await ImagePicker.launchImageLibraryAsync({

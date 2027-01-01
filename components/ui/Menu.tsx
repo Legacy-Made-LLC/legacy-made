@@ -243,17 +243,7 @@ function AccountView({
     if (!user) return;
 
     try {
-      // Request permission
-      const permissionResult =
-        await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permissionResult.granted) {
-        setError(
-          "Permission to access photos is required to change your profile picture.",
-        );
-        return;
-      }
-
-      // Launch image picker
+      // The system picker needs no permission: it hands over only the photo picked
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
         allowsEditing: true,
