@@ -48,6 +48,7 @@ import { usePillarGuard } from "@/hooks/usePillarGuard";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
+import { usePauseSwipeBack } from "@/hooks/usePauseSwipeBack";
 import { useSaveThenLeave } from "@/hooks/useSaveThenLeave";
 import { isStorageQuotaError } from "@/lib/entitlementHelpers";
 import { queryKeys } from "@/lib/queryKeys";
@@ -374,6 +375,7 @@ export default function LegacyTaskScreen() {
   }, [navigation, isReadOnly, isSingleton, formUndo.canUndo, handleUndo]);
 
   const saveThenLeave = useSaveThenLeave(autoSave);
+  usePauseSwipeBack(isSingleton && autoSave.isUnsaved);
 
   // Navigation protection for singleton (ensure pending saves complete before leaving)
   useEffect(() => {

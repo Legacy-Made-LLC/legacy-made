@@ -48,7 +48,12 @@ async function openForm(options: Partial<UseAutoSaveOptions<Draft>> = {}) {
       options = { ...options, planId };
       screen.update(createElement(Form));
     });
-  return { form: () => latest, onCreate, onUpdate, openPlan };
+  const form = () => {
+    // What the screen reacts to has to match, whatever has happened so far
+    expect(latest.isUnsaved).toBe(latest.hasUnsavedChanges());
+    return latest;
+  };
+  return { form, onCreate, onUpdate, openPlan };
 }
 
 const type = (form: () => UseAutoSaveReturn<Draft>, text: string) =>

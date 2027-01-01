@@ -48,6 +48,7 @@ import {
 } from "@/hooks/queries";
 import { useAutoSave } from "@/hooks/useAutoSave";
 import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
+import { usePauseSwipeBack } from "@/hooks/usePauseSwipeBack";
 import { useSaveThenLeave } from "@/hooks/useSaveThenLeave";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
@@ -384,6 +385,7 @@ export default function LegacyEntryScreen() {
 
   const { reset: resetAutoSave } = autoSave;
   const saveThenLeave = useSaveThenLeave(autoSave);
+  usePauseSwipeBack(!isReadOnly && autoSave.isUnsaved);
 
   // Navigation protection: flush pending save on navigate
   useEffect(() => {

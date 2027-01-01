@@ -45,6 +45,7 @@ import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
 import { useAutoSave } from "@/hooks/useAutoSave";
 import { usePillarGuard } from "@/hooks/usePillarGuard";
 import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
+import { usePauseSwipeBack } from "@/hooks/usePauseSwipeBack";
 import { useSaveThenLeave } from "@/hooks/useSaveThenLeave";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
@@ -368,6 +369,7 @@ export default function WishesTaskScreen() {
   }, [navigation, isReadOnly, formUndo.canUndo, handleUndo]);
 
   const saveThenLeave = useSaveThenLeave(autoSave);
+  usePauseSwipeBack(autoSave.isUnsaved);
 
   // Navigation protection - ensure pending saves complete before leaving
   useEffect(() => {

@@ -72,6 +72,8 @@ export interface UseAutoSaveReturn<T> {
   flushSave: () => Promise<string | undefined>;
   /** Whether anything typed isn't saved: waiting, on its way, or failed. */
   hasUnsavedChanges: () => boolean;
+  /** The same, as of this render, so a screen can react to it. */
+  isUnsaved: boolean;
   /** Current record ID (undefined until first save for new records) */
   recordId: string | undefined;
   /** Dismiss error state, returning to idle */
@@ -93,6 +95,8 @@ export function useAutoSave<T>({
   const [status, setStatus] = useState<AutoSaveStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string | undefined>();
   const [recordId, setRecordId] = useState<string | undefined>(initialId);
+  // Whether failedSaveRef holds anything, for rendering
+  const [isSaveFailed, setIsSaveFailed] = useState(false);
 
   // Refs for managing debounce timer and pending data
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -138,6 +142,7 @@ export function useAutoSave<T>({
   const dropForAnotherPlan = useCallback(() => {
     pendingDataRef.current = null;
     failedSaveRef.current = null;
+    setIsSaveFailed(false);
     logger.info("Autosave dropped: another plan is on screen");
     setErrorMessage(SAVE_FOR_ANOTHER_PLAN_MESSAGE);
     setStatus("error");
@@ -164,6 +169,7 @@ export function useAutoSave<T>({
     isSavingRef.current = true;
     // Every save carries the whole form, so this one replaces a failed one
     failedSaveRef.current = null;
+    setIsSaveFailed(false);
     setStatus("saving");
     setErrorMessage(undefined);
     onSaveInitiatedRef.current?.();
@@ -225,6 +231,7 @@ export function useAutoSave<T>({
       // Keep the newest text. If it's still waiting for its debounce timer,
       // leave it there too: that save goes ahead as usual.
       failedSaveRef.current = { data: pendingDataRef.current ?? data, error };
+      setIsSaveFailed(true);
       if (!debounceTimerRef.current) pendingDataRef.current = null;
 
       const message =
@@ -357,6 +364,7 @@ export function useAutoSave<T>({
     // Reset state
     pendingDataRef.current = null;
     failedSaveRef.current = null;
+    setIsSaveFailed(false);
     isSavingRef.current = false;
     setStatus("idle");
     setErrorMessage(undefined);
@@ -370,6 +378,7 @@ export function useAutoSave<T>({
     triggerSave,
     flushSave,
     hasUnsavedChanges,
+    isUnsaved: status === "pending" || status === "saving" || isSaveFailed,
     recordId,
     dismissError,
     reset,

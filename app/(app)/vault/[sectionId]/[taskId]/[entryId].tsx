@@ -47,6 +47,7 @@ import { useFormUndo } from "@/hooks/useFormUndo";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
+import { usePauseSwipeBack } from "@/hooks/usePauseSwipeBack";
 import { useSaveThenLeave } from "@/hooks/useSaveThenLeave";
 import { useTrackSectionActivity } from "@/hooks/useReminderPrompt";
 import { toast, UNDO_TOAST_DURATION } from "@/hooks/useToast";
@@ -405,6 +406,7 @@ export default function EntryScreen() {
 
   const { reset: resetAutoSave } = autoSave;
   const saveThenLeave = useSaveThenLeave(autoSave);
+  usePauseSwipeBack(!isReadOnly && autoSave.isUnsaved);
 
   // Navigation protection: flush pending save on navigate (no "discard" dialog)
   useEffect(() => {
