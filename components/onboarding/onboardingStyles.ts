@@ -62,7 +62,7 @@ export const onboardingStyles = StyleSheet.create({
 
   // Intro Screen
   introContainer: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: "center",
     paddingHorizontal: spacing.xl,
   },
