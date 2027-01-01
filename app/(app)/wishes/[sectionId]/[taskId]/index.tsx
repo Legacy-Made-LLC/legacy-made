@@ -45,6 +45,7 @@ import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
 import { useAutoSave } from "@/hooks/useAutoSave";
 import { usePillarGuard } from "@/hooks/usePillarGuard";
 import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
+import { useSaveThenLeave } from "@/hooks/useSaveThenLeave";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { isStorageQuotaError } from "@/lib/entitlementHelpers";
@@ -183,6 +184,7 @@ export default function WishesTaskScreen() {
   const autoSave = useAutoSave<WishSaveData>({
     debounceMs: 600,
     savedDurationMs: 1500,
+    planId,
     initialId: existingWish?.id,
     onCreate: async (data) => {
       const createdWish = await createMutation.mutateAsync(data);
@@ -365,6 +367,8 @@ export default function WishesTaskScreen() {
     });
   }, [navigation, isReadOnly, formUndo.canUndo, handleUndo]);
 
+  const saveThenLeave = useSaveThenLeave(autoSave);
+
   // Navigation protection - ensure pending saves complete before leaving
   useEffect(() => {
     const unsubscribe = navigation.addListener("beforeRemove", (e) => {
@@ -388,8 +392,7 @@ export default function WishesTaskScreen() {
       }
 
       const form = formRef.current;
-      const hasPendingSave =
-        autoSave.status === "pending" || autoSave.status === "saving";
+      const hasPendingSave = autoSave.hasUnsavedChanges();
       const isDirty = form?.state.isDirty ?? false;
 
       // Check for pending file attachments (added but not yet uploaded)
@@ -404,30 +407,12 @@ export default function WishesTaskScreen() {
       // Prevent default navigation
       e.preventDefault();
 
-      // Flush pending save, then allow navigation
-      autoSave
-        .flushSave()
-        .then(() => {
-          navigation.dispatch(e.data.action);
-        })
-        .catch(() => {
-          Alert.alert(
-            "Could Not Save",
-            "Your changes could not be saved. Discard them?",
-            [
-              { text: "Stay", style: "cancel" },
-              {
-                text: "Discard",
-                style: "destructive",
-                onPress: () => navigation.dispatch(e.data.action),
-              },
-            ],
-          );
-        });
+      // Save what's left, then allow navigation. Asks first if that fails.
+      saveThenLeave(() => navigation.dispatch(e.data.action));
     });
 
     return unsubscribe;
-  }, [navigation, autoSave, blockedRef]);
+  }, [navigation, autoSave, blockedRef, saveThenLeave]);
 
   // Handle auto-save errors
   useEffect(() => {

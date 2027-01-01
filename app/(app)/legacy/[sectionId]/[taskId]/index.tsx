@@ -48,6 +48,7 @@ import { usePillarGuard } from "@/hooks/usePillarGuard";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
+import { useSaveThenLeave } from "@/hooks/useSaveThenLeave";
 import { isStorageQuotaError } from "@/lib/entitlementHelpers";
 import { queryKeys } from "@/lib/queryKeys";
 import { randomUUID } from "expo-crypto";
@@ -185,6 +186,7 @@ export default function LegacyTaskScreen() {
   const autoSave = useAutoSave<LegacySaveData>({
     debounceMs: 600,
     savedDurationMs: 1500,
+    planId,
     initialId: existingMessage?.id,
     onCreate: async (data) => {
       const created = await createMutation.mutateAsync(data);
@@ -371,6 +373,8 @@ export default function LegacyTaskScreen() {
     });
   }, [navigation, isReadOnly, isSingleton, formUndo.canUndo, handleUndo]);
 
+  const saveThenLeave = useSaveThenLeave(autoSave);
+
   // Navigation protection for singleton (ensure pending saves complete before leaving)
   useEffect(() => {
     if (!isSingleton) return;
@@ -396,8 +400,7 @@ export default function LegacyTaskScreen() {
       }
 
       const form = formRef.current;
-      const hasPendingSave =
-        autoSave.status === "pending" || autoSave.status === "saving";
+      const hasPendingSave = autoSave.hasUnsavedChanges();
       const isDirty = form?.state.isDirty ?? false;
 
       // Check for pending file attachments (added but not yet uploaded)
@@ -410,29 +413,12 @@ export default function LegacyTaskScreen() {
 
       e.preventDefault();
 
-      autoSave
-        .flushSave()
-        .then(() => {
-          navigation.dispatch(e.data.action);
-        })
-        .catch(() => {
-          Alert.alert(
-            "Could Not Save",
-            "Your changes could not be saved. Discard them?",
-            [
-              { text: "Stay", style: "cancel" },
-              {
-                text: "Discard",
-                style: "destructive",
-                onPress: () => navigation.dispatch(e.data.action),
-              },
-            ],
-          );
-        });
+      // Save what's left, then allow navigation. Asks first if that fails.
+      saveThenLeave(() => navigation.dispatch(e.data.action));
     });
 
     return unsubscribe;
-  }, [navigation, autoSave, isSingleton, blockedRef]);
+  }, [navigation, autoSave, isSingleton, blockedRef, saveThenLeave]);
 
   // Handle auto-save errors
   useEffect(() => {

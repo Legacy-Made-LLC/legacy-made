@@ -48,6 +48,7 @@ import {
 } from "@/hooks/queries";
 import { useAutoSave } from "@/hooks/useAutoSave";
 import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
+import { useSaveThenLeave } from "@/hooks/useSaveThenLeave";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { useFormUndo } from "@/hooks/useFormUndo";
@@ -228,6 +229,7 @@ export default function LegacyEntryScreen() {
   >({
     debounceMs: 600,
     savedDurationMs: 1500,
+    planId,
     initialId: isNew ? undefined : entryId,
     onCreate: async (data) => {
       isSavingRef.current = true;
@@ -380,6 +382,9 @@ export default function LegacyEntryScreen() {
     }
   }, [autoSave, markBlocked, blockedRef]);
 
+  const { reset: resetAutoSave } = autoSave;
+  const saveThenLeave = useSaveThenLeave(autoSave);
+
   // Navigation protection: flush pending save on navigate
   useEffect(() => {
     const unsubscribe = navigation.addListener("beforeRemove", (e) => {
@@ -405,8 +410,7 @@ export default function LegacyEntryScreen() {
       }
 
       const form = formRef.current;
-      const hasPendingSave =
-        autoSave.status === "pending" || autoSave.status === "saving";
+      const hasPendingSave = autoSave.hasUnsavedChanges();
       const isDirty = form?.state.isDirty ?? false;
       const hasPendingFiles = attachmentsRef.current.some(
         (f) => !f.isRemote && f.uploadStatus !== "complete",
@@ -418,29 +422,12 @@ export default function LegacyEntryScreen() {
 
       e.preventDefault();
 
-      autoSave
-        .flushSave()
-        .then(() => {
-          navigation.dispatch(e.data.action);
-        })
-        .catch(() => {
-          Alert.alert(
-            "Could Not Save",
-            "Your changes could not be saved. Discard them?",
-            [
-              { text: "Stay", style: "cancel" },
-              {
-                text: "Discard",
-                style: "destructive",
-                onPress: () => navigation.dispatch(e.data.action),
-              },
-            ],
-          );
-        });
+      // Save what's left, then allow navigation. Asks first if that fails.
+      saveThenLeave(() => navigation.dispatch(e.data.action));
     });
 
     return unsubscribe;
-  }, [navigation, isReadOnly, autoSave, blockedRef]);
+  }, [navigation, isReadOnly, autoSave, blockedRef, saveThenLeave]);
 
   // ============================================================================
   // Status Toggle
@@ -706,8 +693,10 @@ export default function LegacyEntryScreen() {
     if (!entryId || isNew) return;
 
     await deleteMutation.mutateAsync(entryId);
+    // Nothing left to save: don't ask about it on the way out
+    resetAutoSave(entryId);
     router.back();
-  }, [entryId, isNew, deleteMutation, router]);
+  }, [entryId, isNew, deleteMutation, router, resetAutoSave]);
 
   // ============================================================================
   // Render
