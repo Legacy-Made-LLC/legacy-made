@@ -79,7 +79,17 @@ A stack is a private copy of the API with sample data, so you can use the app wi
 
    > **A hosted stack bills by the minute until it is deleted, even if nobody uses it.** Run `down` as soon as you finish.
 
-2. In this repo's `.env`, set `EXPO_PUBLIC_API_URL_DEV` to the address it prints, and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY_DEV` to the stack's `CLERK_PUBLIC_KEY`. That is in its `stack/.env`, or for a hosted stack, in the Railway project's shared variables. An Android emulator can't open the computer's `localhost` until you run `adb reverse tcp:<port> tcp:<port>`.
+2. In this repo's `.env`, set `EXPO_PUBLIC_API_URL_DEV` to the address it prints, and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY_DEV` to the `CLERK_PUBLIC_KEY` in its `stack/.env`. For a hosted stack, `STACK_RAILWAY_TOKEN` is enough to look up the public keys, including the one for the paywall. This prints the lines to add:
+
+   ```bash
+   RAILWAY_TOKEN=$STACK_RAILWAY_TOKEN railway environment config --json </dev/null | jq -r '.sharedVariables |
+     "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY_DEV=\(.CLERK_PUBLIC_KEY.value)",
+     "EXPO_PUBLIC_RC_TEST_STORE_API_KEY=\(.EXPO_PUBLIC_RC_TEST_STORE_API_KEY.value)"'
+   ```
+
+   Without the `jq` filter, the command also prints secret keys.
+
+   An Android emulator can't open the computer's `localhost` until you run `adb reverse tcp:<port> tcp:<port>`.
 3. Run `npm start` and open the app in a [development build](https://docs.expo.dev/develop/development-builds/introduction/). A phone must be on the computer's network, or use a [tunnel](https://docs.expo.dev/more/expo-cli/#tunneling): `npm start -- --tunnel`.
 4. Sign in as `stack-agent+clerk_test@example.com` with the code `424242`.
 5. When you finish, delete the stack: `npm run stack -- down`, or `npm run stack:hosted -- down <name>`.
