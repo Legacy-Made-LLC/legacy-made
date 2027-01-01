@@ -50,6 +50,7 @@ import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
 import { useTrackSectionActivity } from "@/hooks/useReminderPrompt";
 import { toast, UNDO_TOAST_DURATION } from "@/hooks/useToast";
 import { isStorageQuotaError } from "@/lib/entitlementHelpers";
+import { FINISH_HINT, missingToFinish } from "@/lib/finishItem";
 import { queryKeys } from "@/lib/queryKeys";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -471,6 +472,18 @@ export default function EntryScreen() {
   const handleToggleStatus = useCallback(async () => {
     const newStatus: EntryCompletionStatus =
       completionStatus === "draft" ? "complete" : "draft";
+
+    const current = getSaveDataRef.current?.();
+    if (newStatus === "complete" && current) {
+      const missing = missingToFinish(task?.taskKey, {
+        ...current,
+        files: attachmentsRef.current.length,
+      });
+      if (missing) {
+        Alert.alert(missing, FINISH_HINT);
+        return;
+      }
+    }
     setCompletionStatus(newStatus);
 
     // Write immediately (bypass debounce)
@@ -493,7 +506,7 @@ export default function EntryScreen() {
         }
       }
     }
-  }, [completionStatus, autoSave]);
+  }, [completionStatus, autoSave, task?.taskKey]);
 
   // ============================================================================
   // Undo Support
