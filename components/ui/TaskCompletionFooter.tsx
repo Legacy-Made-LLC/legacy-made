@@ -21,6 +21,7 @@ import {
   useMarkTaskInProgress,
   useTaskProgressQuery,
 } from "@/hooks/queries";
+import { FINISH_HINT, missingToComplete } from "@/lib/finishItem";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useRef } from "react";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
@@ -83,6 +84,18 @@ export function TaskCompletionFooter({
   const isComplete = progressData?.status === "complete";
 
   const handleMarkComplete = useCallback(() => {
+    const missing = missingToComplete(
+      taskKey,
+      (entries ?? []).map((entry) => ({
+        ...entry,
+        files: entry.files?.length,
+      })),
+    );
+    if (missing) {
+      Alert.alert(missing, FINISH_HINT);
+      return;
+    }
+
     const draftCount = entries?.filter(isEntryDraft).length ?? 0;
     if (draftCount > 0) {
       Alert.alert(
@@ -99,7 +112,7 @@ export function TaskCompletionFooter({
     } else {
       markComplete.mutate();
     }
-  }, [entries, markComplete]);
+  }, [entries, markComplete, taskKey]);
 
   // Pop animation when checkmark appears
   useEffect(() => {
