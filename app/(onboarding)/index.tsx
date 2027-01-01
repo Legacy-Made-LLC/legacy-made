@@ -10,7 +10,14 @@ import {
 import { TrustLine } from "@/components/onboarding/TrustLine";
 import { useRouter } from "expo-router";
 import React, { useEffect, useRef } from "react";
-import { Animated, Easing, Pressable, Text, View } from "react-native";
+import {
+  Animated,
+  Easing,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function IntroScreen() {
@@ -90,7 +97,13 @@ export default function IntroScreen() {
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
       <OnboardingHeader showBackButton={false} />
 
-      <View style={styles.introContainer}>
+      {/* Scrolls if the text outgrows the screen at a large text size. */}
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={styles.introContainer}
+        alwaysBounceVertical={false}
+        showsVerticalScrollIndicator={false}
+      >
         <Animated.View
           style={[
             styles.introContent,
@@ -141,7 +154,7 @@ export default function IntroScreen() {
             />
           </Animated.View>
         </Animated.View>
-      </View>
+      </ScrollView>
     </View>
   );
 }

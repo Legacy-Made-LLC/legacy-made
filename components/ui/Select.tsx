@@ -160,14 +160,23 @@ export function Select({
         animationType="fade"
         onRequestClose={handleClose}
       >
-        <Pressable style={styles.overlay} onPress={handleClose}>
+        {/* Not accessible themselves: a screen reader would see each as one
+            element and never reach the options inside. */}
+        <Pressable
+          accessible={false}
+          style={styles.overlay}
+          onPress={handleClose}
+        >
           <Pressable
+            accessible={false}
             style={[styles.modalContent, { paddingBottom: spacing.md }]}
             onPress={(e) => e.stopPropagation()}
           >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{label}</Text>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close"
                 onPress={handleClose}
                 hitSlop={12}
                 style={{ flexShrink: 0 }}
@@ -192,6 +201,8 @@ export function Select({
               {options.map((option) => (
                 <Pressable
                   key={option.value}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: option.value === value }}
                   style={[
                     styles.optionItem,
                     option.value === value && styles.optionItemSelected,
