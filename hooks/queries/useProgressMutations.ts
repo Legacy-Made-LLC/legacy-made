@@ -236,7 +236,7 @@ export function useSetProgressIfNew() {
 
   const setIfNew = useCallback(
     async (taskKey: string) => {
-      // Someone who can only view a shared plan can't save its progress
+      // Opening a list also calls this, and a viewer can't change the plan.
       if (!planId || isReadOnly) return;
 
       // Check if a progress record already exists in cache
@@ -269,7 +269,7 @@ export function useSetProgressIfNew() {
       try {
         await progress.upsert(planId, taskKey, data);
       } catch (error) {
-        logger.error("Failed to mark a task as started", { taskKey, error });
+        logger.error("Failed to mark a task as started", error, { taskKey });
       } finally {
         queryClient.invalidateQueries({
           queryKey: queryKeys.progress.all(planId),
