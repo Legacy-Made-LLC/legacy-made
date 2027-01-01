@@ -4,6 +4,11 @@
  * The form is used exactly as it is. "Done" navigates away, so the form's own
  * "save before leaving" step runs first, then the guided screen marks the item
  * finished and shows what's next.
+ *
+ * The form saves an edit by looking the item up in its section's list. The
+ * app's own screens always come from that list, but a guided step opens the
+ * form directly. So the list is loaded here first, and the form isn't shown
+ * without it: typing into it then would be lost.
  */
 
 import {
@@ -13,7 +18,7 @@ import {
   useRouter,
 } from "expo-router";
 import React from "react";
-import { StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import {
   SafeAreaInsetsContext,
   useSafeAreaInsets,
@@ -22,9 +27,24 @@ import {
 import { colors, spacing } from "@/constants/theme";
 import { isTask } from "@/lib/guidance/catalog";
 import { GUIDED_PLANNING } from "@/lib/guidance/flag";
-import { GuideButton } from "./ui";
+import { GuideButton, textStyles } from "./ui";
 
-export function GuidedForm({ children }: { children: React.ReactNode }) {
+/** The section's list, from the app's own list query. */
+interface SectionList {
+  data: unknown;
+  isError: boolean;
+  fetchStatus: "fetching" | "paused" | "idle";
+  refetch: () => unknown;
+}
+
+export function GuidedForm({
+  list,
+  children,
+}: {
+  /** Leave out when the form loads its own list, as the wish forms do. */
+  list?: SectionList;
+  children: React.ReactNode;
+}) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { guideKey = "", entryId = "" } = useLocalSearchParams<{
@@ -40,6 +60,30 @@ export function GuidedForm({ children }: { children: React.ReactNode }) {
     router.dismissTo(
       `/guide?go=done&key=${guideKey}&item=${entryId}&at=${Date.now()}` as Href,
     );
+
+  if (list && list.data === undefined) {
+    const stuck = list.isError || list.fetchStatus === "paused";
+    return (
+      <View style={[styles.screen, styles.waiting]}>
+        {stuck ? (
+          <>
+            <Text style={[textStyles.lead, styles.centerText]}>
+              We couldn&apos;t open this just now. Check your signal and try
+              again.
+            </Text>
+            <GuideButton title="Try again" onPress={() => void list.refetch()} />
+            <GuideButton
+              title="Not now"
+              look="quiet"
+              onPress={() => router.dismissTo("/(app)/(tabs)/home")}
+            />
+          </>
+        ) : (
+          <ActivityIndicator color={colors.primary} />
+        )}
+      </View>
+    );
+  }
 
   return (
     <View style={styles.screen}>
@@ -57,6 +101,8 @@ export function GuidedForm({ children }: { children: React.ReactNode }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   form: { flex: 1 },
+  waiting: { justifyContent: "center", padding: spacing.lg },
+  centerText: { textAlign: "center" },
   bar: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
