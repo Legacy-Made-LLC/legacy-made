@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // Node can't run the JSX that Expo's own settings leave in place.
+    "jsx": "react-jsx"
+  }
+}
