@@ -19,6 +19,7 @@ import {
 } from "expo-router";
 import React from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
 import {
   SafeAreaInsetsContext,
   useSafeAreaInsets,
@@ -47,6 +48,7 @@ export function GuidedForm({
 }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const isTyping = useKeyboardState((keyboard) => keyboard.isVisible);
   const { guideKey = "", entryId = "" } = useLocalSearchParams<{
     guideKey?: string;
     entryId?: string;
@@ -91,9 +93,15 @@ export function GuidedForm({
       <SafeAreaInsetsContext.Provider value={{ ...insets, bottom: 0 }}>
         <View style={styles.form}>{children}</View>
       </SafeAreaInsetsContext.Provider>
-      <View style={[styles.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
-        <GuideButton title="Done" onPress={done} />
-      </View>
+      {/* Out of the way while typing. It's behind the keyboard then, and the
+          form's own "hide keyboard" button would sit too high above it. */}
+      {!isTyping && (
+        <View
+          style={[styles.bar, { paddingBottom: insets.bottom + spacing.sm }]}
+        >
+          <GuideButton title="Done" onPress={done} />
+        </View>
+      )}
     </View>
   );
 }

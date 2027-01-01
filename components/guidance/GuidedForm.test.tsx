@@ -25,6 +25,9 @@ jest.mock("react-native-safe-area-context", () => ({
   SafeAreaInsetsContext: { Provider: "SafeAreaInsetsProvider" },
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+jest.mock("react-native-keyboard-controller", () => ({
+  useKeyboardState: () => false,
+}));
 jest.mock("expo-router", () => ({
   Redirect: "Redirect",
   useLocalSearchParams: () => ({ guideKey: mockGuideKey, entryId: "item-1" }),
