@@ -37,6 +37,10 @@ import {
   getOwnedPlanName,
   getOwnedPlanNames,
 } from "@/lib/planDisplay";
+import {
+  deleteRecoveryDocument,
+  nameRecoveryDocument,
+} from "@/lib/recoveryDocumentFile";
 import { useAuth } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
 import * as Print from "expo-print";
@@ -340,26 +344,55 @@ export default function KeyBackupPhraseScreen() {
   const error =
     generateMutationError?.message ?? disableMutationError?.message ?? pdfError;
 
+  // Close modal and show configured state
+  const handleSaved = useCallback(() => {
+    try {
+      deleteRecoveryDocument();
+    } catch (err) {
+      logger.error("E2EE: Failed to delete the temporary recovery PDF", err);
+    }
+    setStep("intro");
+    setWords(null);
+    setPdfError(null);
+    setIsComplete(true);
+  }, []);
+
+  // The server already has the new document by now, so without this the app
+  // would call it set up although nobody has the words.
+  const handleLeaveUnsaved = useCallback(async () => {
+    setStep("intro");
+    setWords(null);
+    setPdfError(null);
+    setIsComplete(false);
+    setMadeHere(null);
+    setDeletedPlansNotUpdated(0);
+    if (ownedPlanIds.length === 0) return;
+
+    resetDisable();
+    try {
+      await disableDocument({ planIds: ownedPlanIds });
+    } catch {
+      // Error is captured by the mutation's onError + derived `error` state
+    }
+  }, [ownedPlanIds, disableDocument, resetDisable]);
+
   const handleDismissModal = useCallback(() => {
     if (isSavingPDF) return;
 
     Alert.alert(
       "Leave without saving?",
-      "Your recovery words have been generated but you haven\u2019t saved your recovery document yet. If you leave now, you\u2019ll need to generate a new one.",
+      "You haven\u2019t saved your recovery document yet. If you leave now, these words won\u2019t work, and you\u2019ll need to create a new document.",
       [
         { text: "Stay", style: "cancel" },
+        { text: "I wrote down the words", onPress: handleSaved },
         {
           text: "Leave",
           style: "destructive",
-          onPress: () => {
-            setStep("intro");
-            setWords(null);
-            setPdfError(null);
-          },
+          onPress: handleLeaveUnsaved,
         },
       ],
     );
-  }, [isSavingPDF]);
+  }, [isSavingPDF, handleSaved, handleLeaveUnsaved]);
 
   const handleGenerate = useCallback(async () => {
     if (ownedPlanIds.length === 0 || !userId) return;
@@ -473,16 +506,21 @@ export default function KeyBackupPhraseScreen() {
       const { uri } = await Print.printToFileAsync({ html });
 
       // Share the PDF
-      await Sharing.shareAsync(uri, {
+      await Sharing.shareAsync(nameRecoveryDocument(uri), {
         mimeType: "application/pdf",
         dialogTitle: "Save your Recovery Document",
       });
 
-      // Close modal and show configured state
-      setStep("intro");
-      setWords(null);
-      setPdfError(null);
-      setIsComplete(true);
+      // The share sheet closes the same way whether or not anything was
+      // saved, and the words can't be shown again after this.
+      Alert.alert(
+        "Did you save it?",
+        "If you lose your phone, you\u2019ll need this document or these 12 words to get back in. They won\u2019t be shown again.",
+        [
+          { text: "Not yet", style: "cancel" },
+          { text: "Yes, it\u2019s saved", onPress: handleSaved },
+        ],
+      );
     } catch (err) {
       logger.error("E2EE: Failed to generate recovery PDF", err);
       setPdfError(
@@ -491,7 +529,7 @@ export default function KeyBackupPhraseScreen() {
     } finally {
       setIsSavingPDF(false);
     }
-  }, [words, ownedPlans, madeHere]);
+  }, [words, ownedPlans, madeHere, handleSaved]);
 
   const formatDate = (date: string) =>
     new Date(date).toLocaleDateString("en-US", {
