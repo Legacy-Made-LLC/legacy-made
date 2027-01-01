@@ -24,6 +24,10 @@ import {
 } from "@/hooks/queries/useKeyBackupMutations";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { logger } from "@/lib/logger";
+import {
+  deleteRecoveryDocument,
+  nameRecoveryDocument,
+} from "@/lib/recoveryDocumentFile";
 import { useAuth } from "@clerk/expo";
 import { Ionicons } from "@expo/vector-icons";
 import * as Print from "expo-print";
@@ -293,6 +297,19 @@ export default function KeyBackupPhraseScreen() {
     );
   }, [planId, disableMutation]);
 
+  // Close modal and show configured state
+  const handleSaved = useCallback(() => {
+    try {
+      deleteRecoveryDocument();
+    } catch (err) {
+      logger.error("E2EE: Failed to delete the temporary recovery PDF", err);
+    }
+    setStep("intro");
+    setWords(null);
+    setPdfError(null);
+    setIsComplete(true);
+  }, []);
+
   const handleGeneratePDF = useCallback(async () => {
     if (!words) return;
 
@@ -324,16 +341,21 @@ export default function KeyBackupPhraseScreen() {
       const { uri } = await Print.printToFileAsync({ html });
 
       // Share the PDF
-      await Sharing.shareAsync(uri, {
+      await Sharing.shareAsync(nameRecoveryDocument(uri), {
         mimeType: "application/pdf",
         dialogTitle: "Save your Recovery Document",
       });
 
-      // Close modal and show configured state
-      setStep("intro");
-      setWords(null);
-      setPdfError(null);
-      setIsComplete(true);
+      // The share sheet closes the same way whether or not anything was
+      // saved, and the words can't be shown again after this.
+      Alert.alert(
+        "Did you save it?",
+        "If you lose your phone, you\u2019ll need this document or these 12 words to get back in. They won\u2019t be shown again.",
+        [
+          { text: "Not yet", style: "cancel" },
+          { text: "Yes, it\u2019s saved", onPress: handleSaved },
+        ],
+      );
     } catch (err) {
       logger.error("E2EE: Failed to generate recovery PDF", err);
       setPdfError(
@@ -342,7 +364,7 @@ export default function KeyBackupPhraseScreen() {
     } finally {
       setIsSavingPDF(false);
     }
-  }, [words]);
+  }, [words, handleSaved]);
 
   const formatDate = (date: string) =>
     new Date(date).toLocaleDateString("en-US", {
