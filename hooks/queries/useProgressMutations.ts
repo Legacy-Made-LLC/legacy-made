@@ -11,6 +11,7 @@ import { useCallback } from "react";
 import { useApi } from "@/api";
 import type { TaskProgressData } from "@/api/types";
 import { usePlan } from "@/data/PlanProvider";
+import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
 
 /**
@@ -230,12 +231,13 @@ export function useMarkTaskInProgress(taskKey: string | undefined) {
  */
 export function useSetProgressIfNew() {
   const queryClient = useQueryClient();
-  const { planId } = usePlan();
+  const { planId, isReadOnly } = usePlan();
   const { progress } = useApi();
 
   const setIfNew = useCallback(
     async (taskKey: string) => {
-      if (!planId) return;
+      // Opening a list also calls this, and a viewer can't change the plan.
+      if (!planId || isReadOnly) return;
 
       // Check if a progress record already exists in cache
       const allProgress = queryClient.getQueryData<
@@ -266,6 +268,8 @@ export function useSetProgressIfNew() {
       // Fire-and-forget API call — invalidate on completion to sync with server
       try {
         await progress.upsert(planId, taskKey, data);
+      } catch (error) {
+        logger.error("Failed to mark a task as started", error, { taskKey });
       } finally {
         queryClient.invalidateQueries({
           queryKey: queryKeys.progress.all(planId),
@@ -275,7 +279,7 @@ export function useSetProgressIfNew() {
         });
       }
     },
-    [planId, queryClient, progress],
+    [planId, isReadOnly, queryClient, progress],
   );
 
   return { setIfNew };
