@@ -219,26 +219,53 @@ export default function KeyBackupPhraseScreen() {
     disableMutation.error?.message ??
     pdfError;
 
+  // Close modal and show configured state
+  const handleSaved = useCallback(() => {
+    try {
+      deleteRecoveryDocument();
+    } catch (err) {
+      logger.error("E2EE: Failed to delete the temporary recovery PDF", err);
+    }
+    setStep("intro");
+    setWords(null);
+    setPdfError(null);
+    setIsComplete(true);
+  }, []);
+
+  // The server already has the new document by now, so without this the app
+  // would call it set up although nobody has the words.
+  const handleLeaveUnsaved = useCallback(async () => {
+    setStep("intro");
+    setWords(null);
+    setPdfError(null);
+    setIsComplete(false);
+    if (!planId) return;
+
+    disableMutation.reset();
+    try {
+      await disableMutation.mutateAsync({ planId });
+    } catch {
+      // Error is captured by the mutation's onError + derived `error` state
+    }
+  }, [planId, disableMutation]);
+
   const handleDismissModal = useCallback(() => {
     if (isSavingPDF) return;
 
     Alert.alert(
       "Leave without saving?",
-      "Your recovery words have been generated but you haven\u2019t saved your recovery document yet. If you leave now, you\u2019ll need to generate a new one.",
+      "You haven\u2019t saved your recovery document yet. If you leave now, these words won\u2019t work, and you\u2019ll need to create a new document.",
       [
         { text: "Stay", style: "cancel" },
+        { text: "I wrote down the words", onPress: handleSaved },
         {
           text: "Leave",
           style: "destructive",
-          onPress: () => {
-            setStep("intro");
-            setWords(null);
-            setPdfError(null);
-          },
+          onPress: handleLeaveUnsaved,
         },
       ],
     );
-  }, [isSavingPDF]);
+  }, [isSavingPDF, handleSaved, handleLeaveUnsaved]);
 
   const handleGenerate = useCallback(async () => {
     if (!planId || !userId) return;
@@ -296,19 +323,6 @@ export default function KeyBackupPhraseScreen() {
       ],
     );
   }, [planId, disableMutation]);
-
-  // Close modal and show configured state
-  const handleSaved = useCallback(() => {
-    try {
-      deleteRecoveryDocument();
-    } catch (err) {
-      logger.error("E2EE: Failed to delete the temporary recovery PDF", err);
-    }
-    setStep("intro");
-    setWords(null);
-    setPdfError(null);
-    setIsComplete(true);
-  }, []);
 
   const handleGeneratePDF = useCallback(async () => {
     if (!words) return;
