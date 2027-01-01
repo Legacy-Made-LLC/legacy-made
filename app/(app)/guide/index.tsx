@@ -129,6 +129,7 @@ function GuideScreen() {
   const [stage, setStage] = useState<Stage>({ on: "waiting" });
   const [history, setHistory] = useState<Undo[]>([]);
   const [recent, setRecent] = useState<Recent>(NOTHING_RECENT);
+  const [tried, setTried] = useState<string[]>([]);
   // A change that couldn't be saved mustn't go on looking saved here.
   const forget = useCallback(
     (change: GuideChange) =>
@@ -191,6 +192,7 @@ function GuideScreen() {
     (now: PlanSnapshot) => {
       const deck = nextDeck(now);
       setHistory([]);
+      setTried([]);
       if (deck)
         setStage({
           on: "cards",
@@ -234,6 +236,7 @@ function GuideScreen() {
           items = (await refreshItems()) ?? items;
         }
         setRecent(NOTHING_RECENT);
+        setTried((keys) => [...keys, key]);
         // They tapped Done without writing anything: nothing to celebrate.
         setStage(
           (items[key]?.length ?? 0) > 0
@@ -408,6 +411,7 @@ function GuideScreen() {
         stepKey={stage.key}
         lookingLater={stage.lookingLater}
         path={pathWith(path, stage.key, s)}
+        tried={tried}
         hasCards={nextDeck(s) !== null}
         onToggleComplete={(key, complete) =>
           saveStatus(

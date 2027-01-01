@@ -118,6 +118,32 @@ describe("the path", () => {
   });
 });
 
+describe("keep going", () => {
+  // Found by using it: two half-finished steps offered each other forever,
+  // and the third was never reached.
+  it("reaches every step once, instead of going back and forth", () => {
+    const s = plan({
+      items: {
+        "contacts.primary": [{ metadata: {} }],
+        financial: [{ metadata: {} }],
+      },
+      records: {
+        "contacts.primary": { answer: "in_place" },
+        financial: { answer: "in_place" },
+        "digital.devices": { answer: "not_yet" },
+      },
+    });
+    const path = ["contacts.primary", "financial", "digital.devices"];
+    const opened = [path[0]];
+    for (let i = 0; i < 6; i++) {
+      const next = viewPath(path, s, opened[opened.length - 1], opened).next;
+      if (!next) break;
+      opened.push(next.key);
+    }
+    expect(opened).toEqual(path);
+  });
+});
+
 describe("routes", () => {
   it("has a form for every task", () => {
     for (const t of CATALOG) {

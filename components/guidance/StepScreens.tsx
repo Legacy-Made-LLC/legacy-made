@@ -120,6 +120,7 @@ export function NextScreen({
   stepKey,
   lookingLater,
   path,
+  tried,
   hasCards,
   onToggleComplete,
   onWords,
@@ -133,6 +134,8 @@ export function NextScreen({
   /** They chose to look into it later instead of filling it in */
   lookingLater: boolean;
   path: string[];
+  /** Steps already opened in this sitting */
+  tried: string[];
   hasCards: boolean;
   onToggleComplete: (key: string, complete: boolean) => void;
   /** Whose words the wish just written down is in */
@@ -143,7 +146,7 @@ export function NextScreen({
 }) {
   const task = TASK[stepKey];
   const { standing, evidence } = viewTask(stepKey, s);
-  const { rows, done, next } = viewPath(path, s, stepKey);
+  const { rows, done, next } = viewPath(path, s, stepKey, tried);
   const complete = standing === "complete";
   const canMark =
     !lookingLater &&

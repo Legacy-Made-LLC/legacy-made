@@ -71,11 +71,15 @@ export interface PathView {
 /**
  * @param justDid the step they came back from, so it isn't offered again
  *   straight away
+ * @param tried steps already opened in this sitting. One that's still missing
+ *   something isn't offered again, or "Keep going" would bounce between two
+ *   unfinished steps and never reach the third.
  */
 export function viewPath(
   path: readonly string[],
   s: PlanSnapshot,
   justDid?: string,
+  tried: readonly string[] = [],
 ): PathView {
   const steps = rankSteps(s);
   const rows = path
@@ -83,7 +87,10 @@ export function viewPath(
     .map((key) => ({ key, state: stepState(key, s) }));
   const next =
     rows
-      .filter((r) => !isSettled(r.state) && r.key !== justDid)
+      .filter(
+        (r) =>
+          !isSettled(r.state) && r.key !== justDid && !tried.includes(r.key),
+      )
       .map((r) => steps.find((x) => x.key === r.key))
       .find((x) => x !== undefined) ?? null;
   return {
