@@ -55,6 +55,7 @@ import {
 import { useReminderQuestion } from "@/hooks/guidance/useReminderQuestion";
 import { useStepOpener } from "@/hooks/guidance/useStepOpener";
 import { toast } from "@/hooks/useToast";
+import { missingToFinish } from "@/lib/finishItem";
 import { isTask } from "@/lib/guidance/catalog";
 import {
   canMarkWords,
@@ -231,7 +232,11 @@ function GuideScreen() {
           return;
         }
         const item = items[key]?.find((i) => i.id === params.item);
-        if (item?.completionStatus === "draft") {
+        // One that doesn't say what it is yet stays a draft.
+        if (
+          item?.completionStatus === "draft" &&
+          !missingToFinish(key, item)
+        ) {
           await finishItem(key, item.id);
           items = (await refreshItems()) ?? items;
         }
