@@ -9,7 +9,7 @@ import { colors, spacing, typography } from "@/constants/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const PILLARS = [
@@ -58,8 +58,13 @@ export default function PillarsScreen() {
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
       <OnboardingHeader showBackButton progress={progress} />
 
-      <View style={styles.screenContainer}>
-        <View style={styles.centerContent}>
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={styles.screenScrollContent}
+        alwaysBounceVertical={false}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.centerContentGrow}>
           <Text style={styles.headingSerif}>
             We organize everything in four simple parts.
           </Text>
@@ -103,7 +108,7 @@ export default function PillarsScreen() {
             <Text style={styles.primaryButtonText}>Start with step one</Text>
           </Pressable>
         </View>
-      </View>
+      </ScrollView>
     </View>
   );
 }
