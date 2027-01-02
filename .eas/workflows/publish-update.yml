@@ -1,0 +1,69 @@
+name: Publish Over-the-Air Update
+
+# Over-the-air update: push a tag like update-1.4.2-1.
+# See "Releasing" in the README.
+on:
+  push:
+    tags: ["update-*"]
+
+# One at a time, so an older update can't finish last and replace a newer one.
+concurrency:
+  group: publish-update
+  queue: max
+
+jobs:
+  check_version:
+    name: Check the tag matches the app version
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: eas/checkout
+      - name: Compare with app.config.ts
+        run: |
+          version="${TAG#update-}" # 1.4.2-1
+          version="${version%-*}"   # 1.4.2
+          if ! grep -qF "version: \"$version\"," app.config.ts; then
+            echo "Tag $TAG doesn't match the app version in app.config.ts:"
+            grep -E '^  version:' app.config.ts
+            exit 1
+          fi
+  fingerprint:
+    name: Fingerprint
+    type: fingerprint
+    needs: [check_version]
+    environment: production
+  get_android_build:
+    name: Find matching Android build
+    type: get-build
+    needs: [fingerprint]
+    params:
+      platform: android
+      profile: production
+      fingerprint_hash: ${{ needs.fingerprint.outputs.android_fingerprint_hash }}
+  get_ios_build:
+    name: Find matching iOS build
+    type: get-build
+    needs: [fingerprint]
+    params:
+      platform: ios
+      profile: production
+      fingerprint_hash: ${{ needs.fingerprint.outputs.ios_fingerprint_hash }}
+  # Without this, a run with no matching build would skip publishing and still
+  # show as successful.
+  no_matching_build:
+    name: Stop, this needs a store release
+    needs: [get_android_build, get_ios_build]
+    if: ${{ !needs.get_android_build.outputs.build_id || !needs.get_ios_build.outputs.build_id }}
+    steps:
+      - run: |
+          echo "No production build matches this code on both platforms, so some phones could not receive the update."
+          exit 1
+  publish:
+    name: Publish update
+    type: update
+    needs: [get_android_build, get_ios_build]
+    if: ${{ needs.get_android_build.outputs.build_id && needs.get_ios_build.outputs.build_id }}
+    environment: production
+    params:
+      channel: production
+      message: ${{ github.ref_name }}

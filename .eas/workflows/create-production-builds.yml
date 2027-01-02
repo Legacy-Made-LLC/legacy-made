@@ -1,16 +1,34 @@
 name: Create Production Builds
 
+# Store release: push a tag like v1.5.0. Merging to main releases nothing.
+# See "Releasing" in the README.
 on:
   push:
-    branches: ["main"]
+    tags: ["v*"]
 
 jobs:
+  check_version:
+    name: Check the tag matches the app version
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: eas/checkout
+      - name: Compare with app.config.ts
+        run: |
+          version="${TAG#v}"
+          if ! grep -qF "version: \"$version\"," app.config.ts; then
+            echo "Tag $TAG doesn't match the app version in app.config.ts:"
+            grep -E '^  version:' app.config.ts
+            exit 1
+          fi
   build_android:
+    needs: [check_version]
     type: build # This job type creates a production build for Android
     params:
       platform: android
       profile: production
   build_ios:
+    needs: [check_version]
     type: build # This job type creates a production build for iOS
     params:
       platform: ios

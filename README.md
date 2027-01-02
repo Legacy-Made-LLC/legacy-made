@@ -99,6 +99,40 @@ Good to know:
 - **The first device to sign in encrypts the sample data with its own key.** A second device, or the same one after its app data is cleared, is asked to recover access. To start over with fresh sample data, run `npm run stack -- reset`, or `npm run stack:hosted -- run <name> reset`.
 - **On Android, a development build uses the same package name as the store app**, so a phone can't have both. Uninstalling the store app deletes that phone's encryption keys. Set up Key Backup in the app first, or use another device.
 
+## Releasing
+
+Merging to `main` runs the checks and releases nothing. A release starts when you push a tag, for example by [publishing a release on GitHub](https://github.com/Legacy-Made-LLC/legacy-made/releases/new) with a new tag.
+
+The "Release tags" rule in the repository settings limits who can push `v*` and `update-*` tags. Each run first checks that the version in the tag matches `version` in `app.config.ts`, and stops if it doesn't.
+
+| Release | Tag | What happens |
+| --- | --- | --- |
+| Store | `v1.5.0` | Builds both apps and sends them to TestFlight and Google Play internal testing. Releasing to the public stays a manual step in each store. |
+| Over the air | `update-1.4.2-1` | Updates every phone and tester whose installed app matches this code, with no store review. |
+
+**Which one:** use an over-the-air update for small fixes to screens, wording or logic. Use a store release for native code, a new native package, app config, a new version number, or a feature that Apple or Google should review.
+
+### Store release
+
+1. Merge a change to `version` in `app.config.ts`.
+2. Tag that merge commit with `v` and the same version.
+
+### Over-the-air update
+
+1. Leave `version` alone. Changing it means the update matches no installed app.
+2. Merge the fix, then tag the merge commit `update-<app version>-<number>`. The number goes up by one for each update to that version. The update ships everything in that commit, not only the fix.
+3. Watch the run in Expo. It fails without publishing if no production build matches the code on both platforms.
+
+If `main` has a newer version, native or config changes, or anything that isn't ready to ship, release the fix from a branch:
+
+1. Create a branch such as `release/1.4.x` from the live version's latest `v` or `update-` tag. Version 1.4.2 has no `v` tag, so until its first update, branch from the merge commit that added this section.
+2. Open the fix as a pull request into that branch, and tag the merge commit there.
+3. Merge the fix into `main` too.
+
+**To take an update back**, run `npx eas-cli update:rollback <group ID>` twice: once with the iOS group ID and once with the Android one, both shown in the Expo run. Deleting the tag doesn't undo anything.
+
+**Don't tag a commit whose message contains `[eas skip]`.** Expo ignores it.
+
 ## Get a fresh project
 
 When you're ready, run:
