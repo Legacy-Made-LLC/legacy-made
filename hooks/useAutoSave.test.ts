@@ -175,7 +175,7 @@ describe("useAutoSave", () => {
     onCreate.mockRejectedValueOnce(offline);
     await type(form, "Sell the boat");
     await wait(600);
-    await act(async () => form().reset("wish-1"));
+    await act(async () => form().adopt("wish-1"));
 
     expect(await leave(form)).toEqual({ savedAs: "wish-1" });
     expect(onUpdate).toHaveBeenCalledWith("wish-1", { text: "Sell the boat" });

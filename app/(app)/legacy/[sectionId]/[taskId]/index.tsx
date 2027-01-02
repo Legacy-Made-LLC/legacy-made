@@ -44,6 +44,7 @@ import {
 } from "@/hooks/queries";
 import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
 import { useAutoSave } from "@/hooks/useAutoSave";
+import { useExistingItem } from "@/hooks/useExistingItem";
 import { usePillarGuard } from "@/hooks/usePillarGuard";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
@@ -250,20 +251,15 @@ export default function LegacyTaskScreen() {
     },
   });
 
-  // Update autoSave when existingMessage changes
-  useEffect(() => {
-    // Skip the optimistic placeholder a create adds while in flight: if the
-    // server refuses, the list rolls back and autosave must not keep the fake
-    // id (later saves would become updates of a message that doesn't exist,
-    // and the page would think the refused draft was saved). Same as wishes.
-    if (
-      existingMessage?.id &&
-      !existingMessage.id.startsWith("temp-") &&
-      autoSave.recordId !== existingMessage.id
-    ) {
-      autoSave.reset(existingMessage.id);
-    }
-  }, [existingMessage?.id, autoSave]);
+  // Redraws the form from the item on the server
+  const [formVersion, setFormVersion] = useState(0);
+  const redrawForm = useCallback(() => setFormVersion((v) => v + 1), []);
+  useExistingItem({
+    autoSave,
+    item: existingMessage,
+    isOwnUnanswered: createMutation.isOwnUnanswered,
+    onKeepTheirs: redrawForm,
+  });
 
   // Keeps what the user typed if the server refuses a new message over the
   // limit (e.g. counts changed on another device), and saves it once they
@@ -682,6 +678,7 @@ export default function LegacyTaskScreen() {
     return (
       <>
         <FormComponent
+          key={formVersion}
           taskKey={task.taskKey}
           messageId={
             autoSave.recordId ?? (existingMessage ? existingMessage.id : undefined)

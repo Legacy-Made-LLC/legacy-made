@@ -43,6 +43,7 @@ import { usePlan } from "@/data/PlanProvider";
 import { useCreateWish, useUpdateWish, useWishesQuery } from "@/hooks/queries";
 import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
 import { useAutoSave } from "@/hooks/useAutoSave";
+import { useExistingItem } from "@/hooks/useExistingItem";
 import { usePillarGuard } from "@/hooks/usePillarGuard";
 import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
 import { usePauseSwipeBack } from "@/hooks/usePauseSwipeBack";
@@ -262,18 +263,15 @@ export default function WishesTaskScreen() {
       resave: resaveDraft,
     });
 
-  // Update autoSave when existingWish changes (e.g., after initial load)
-  useEffect(() => {
-    // Skip the optimistic placeholder a create adds while in flight: if the
-    // server refuses, the list rolls back and autosave must not keep the fake id.
-    if (
-      existingWish?.id &&
-      !existingWish.id.startsWith("temp-") &&
-      autoSave.recordId !== existingWish.id
-    ) {
-      autoSave.reset(existingWish.id);
-    }
-  }, [existingWish?.id, autoSave]);
+  // Redraws the form from the item on the server
+  const [formVersion, setFormVersion] = useState(0);
+  const redrawForm = useCallback(() => setFormVersion((v) => v + 1), []);
+  useExistingItem({
+    autoSave,
+    item: existingWish,
+    isOwnUnanswered: createMutation.isOwnUnanswered,
+    onKeepTheirs: redrawForm,
+  });
 
   // Handle form ready callback from child form
   const handleFormReady = useCallback((form: AnyFormApi) => {
@@ -690,6 +688,7 @@ export default function WishesTaskScreen() {
   return (
     <>
       <FormComponent
+        key={formVersion}
         taskKey={task.taskKey}
         wishId={
           autoSave.recordId ?? (existingWish ? existingWish.id : undefined)

@@ -78,8 +78,15 @@ export interface UseAutoSaveReturn<T> {
   recordId: string | undefined;
   /** Dismiss error state, returning to idle */
   dismissError: () => void;
-  /** Reset the hook state (e.g., when switching records) */
+  /** Reset the hook state (e.g., when switching records). Drops unsaved text. */
   reset: (newId?: string) => void;
+  /** Save to this record from now on, keeping any unsaved text. */
+  adopt: (id: string) => void;
+  /**
+   * Save nothing until reset or adopt is called, because the person has to
+   * choose first. Anything unsaved is kept, and counts as a failed save.
+   */
+  hold: (reason: string) => void;
 }
 
 export function useAutoSave<T>({
@@ -105,6 +112,8 @@ export function useAutoSave<T>({
   // What the last save failed to store, until a later save starts
   const failedSaveRef = useRef<{ data: T; error: unknown } | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Why nothing may be saved right now, if that's the case
+  const heldRef = useRef<Error | null>(null);
 
   // Keep recordId ref in sync for use in async callbacks
   const recordIdRef = useRef(recordId);
@@ -157,6 +166,14 @@ export function useAutoSave<T>({
     // Never save to a plan the form wasn't opened for
     if (isSaveForAnotherPlan(openedForPlanIdRef.current, planIdRef.current)) {
       dropForAnotherPlan();
+      return;
+    }
+
+    if (heldRef.current) {
+      failedSaveRef.current = { data, error: heldRef.current };
+      setIsSaveFailed(true);
+      setErrorMessage(heldRef.current.message);
+      setStatus("error");
       return;
     }
 
@@ -343,14 +360,6 @@ export function useAutoSave<T>({
    * Reset the hook state
    */
   const reset = useCallback((newId?: string) => {
-    // A new item with unsaved text turned out to exist on the server (e.g.
-    // the answer to its create got lost): keep the text, and save it there.
-    if (newId && !recordIdRef.current && hasUnsavedChanges()) {
-      setRecordId(newId);
-      recordIdRef.current = newId;
-      return;
-    }
-
     // Clear timers
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
@@ -364,13 +373,24 @@ export function useAutoSave<T>({
     // Reset state
     pendingDataRef.current = null;
     failedSaveRef.current = null;
+    heldRef.current = null;
     setIsSaveFailed(false);
     isSavingRef.current = false;
     setStatus("idle");
     setErrorMessage(undefined);
     setRecordId(newId);
     recordIdRef.current = newId;
-  }, [hasUnsavedChanges]);
+  }, []);
+
+  const adopt = useCallback((id: string) => {
+    heldRef.current = null;
+    setRecordId(id);
+    recordIdRef.current = id;
+  }, []);
+
+  const hold = useCallback((reason: string) => {
+    heldRef.current = new Error(reason);
+  }, []);
 
   return {
     status,
@@ -382,5 +402,7 @@ export function useAutoSave<T>({
     recordId,
     dismissError,
     reset,
+    adopt,
+    hold,
   };
 }

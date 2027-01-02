@@ -9,6 +9,7 @@
  */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 
 import { useApi } from "@/api";
 import type {
@@ -26,6 +27,7 @@ import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
 import { dekForSave } from "@/lib/crypto/saveKey";
 import { keepSaveInItsPlan, PlanChangedError } from "@/lib/savePlan";
 import {
+  decryptIfEncrypted,
   encryptForCreate,
   encryptForUpdate,
 } from "@/lib/crypto/entryEncryption";
@@ -33,7 +35,9 @@ import {
   isQuotaExceededFor,
   parseEntitlementError,
 } from "@/lib/entitlementHelpers";
+import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
+import { toUpdateRequest, UnansweredCreates } from "@/lib/unansweredCreates";
 
 /**
  * Custom error for quota exceeded (client-side check)
@@ -121,7 +125,9 @@ export function useCreateMessage<T = Record<string, unknown>>(
   const { setIfNew } = useSetProgressIfNew();
   const crypto = useOptionalCrypto();
 
-  return useMutation({
+  const [unansweredCreates] = useState(() => new UnansweredCreates());
+
+  const mutation = useMutation({
     mutationFn: async (data: CreateMessageData<T>) => {
       if (isReadOnly) {
         throw new Error("This plan is read-only");
@@ -131,15 +137,6 @@ export function useCreateMessage<T = Record<string, unknown>>(
       }
       // A retry runs with the plan on screen by then; refuse it for another plan
       keepSaveInItsPlan(data, planId);
-
-      // Client-side quota check
-      if (!canCreate("legacy_messages")) {
-        const quota = getQuotaInfo("legacy_messages");
-        throw new MessageQuotaExceededError(
-          quota?.limit ?? 0,
-          quota?.current ?? 0,
-        );
-      }
 
       const baseRequest: CreateMessageRequest<T> = {
         ...(data.id ? { id: data.id } : {}),
@@ -155,20 +152,47 @@ export function useCreateMessage<T = Record<string, unknown>>(
       // Encrypt sensitive fields. Throws while the plan's key is loading,
       // so nothing is ever sent unencrypted.
       const saveDEK = dekForSave(crypto);
-      if (saveDEK) {
-        const encrypted = await encryptForCreate(
-          { title: data.title, notes: data.notes, metadata: data.metadata },
-          saveDEK,
-        );
-        return messages
-          .create({
-            ...baseRequest,
-            ...encrypted,
-          } as unknown as CreateMessageRequest)
-          .catch(rethrowMessageQuota);
-      }
+      const request = (
+        saveDEK
+          ? {
+              ...baseRequest,
+              ...(await encryptForCreate(
+                {
+                  title: data.title,
+                  notes: data.notes,
+                  metadata: data.metadata,
+                },
+                saveDEK,
+              )),
+            }
+          : baseRequest
+      ) as unknown as CreateMessageRequest;
 
-      return messages.create<T>(baseRequest).catch(rethrowMessageQuota);
+      return unansweredCreates.createOnce<Message>({
+        planId,
+        item: data,
+        list: async () =>
+          Promise.all(
+            (await messages.listByTaskKey(planId, taskKey)).map((existing) =>
+              decryptIfEncrypted(existing, saveDEK).catch((error) => {
+                logger.error("Couldn't read an item while saving", error);
+                return existing;
+              }),
+            ),
+          ),
+        create: async () => {
+          // Client-side quota check
+          if (!canCreate("legacy_messages")) {
+            const quota = getQuotaInfo("legacy_messages");
+            throw new MessageQuotaExceededError(
+              quota?.limit ?? 0,
+              quota?.current ?? 0,
+            );
+          }
+          return messages.create(request).catch(rethrowMessageQuota);
+        },
+        update: (id) => messages.update(planId, id, toUpdateRequest(request)),
+      });
     },
     onMutate: async (data) => {
       if (!planId || !taskKey) return;
@@ -315,6 +339,14 @@ export function useCreateMessage<T = Record<string, unknown>>(
       }
     },
   });
+
+  /** Whether a saved message came from a create whose answer got lost */
+  const isOwnUnanswered = useCallback(
+    (item: Message) => unansweredCreates.includes(item.planId, item),
+    [unansweredCreates],
+  );
+
+  return { ...mutation, isOwnUnanswered };
 }
 
 /**
