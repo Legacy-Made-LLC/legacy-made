@@ -75,7 +75,7 @@ const screenText = {
     lockedDescription:
       "Manage who can access your legacy information and when they can see it.",
     revokeConfirm: (fullName: string) =>
-      `Are you sure you want to revoke ${fullName}\u2019s access to your plan? They will be notified.`,
+      `Are you sure you want to revoke ${fullName}\u2019s access to your plan? They won\u2019t be told, so you may want to let them know.`,
     checkingKey: (fullName: string) =>
       `Checking whether ${fullName} is ready to receive your encryption key.`,
     readyForKey: (fullName: string) =>
@@ -87,7 +87,7 @@ const screenText = {
     lockedDescription:
       "Manage who can access this plan and when they can see it.",
     revokeConfirm: (fullName: string) =>
-      `Are you sure you want to revoke ${fullName}\u2019s access to this plan? They will be notified.`,
+      `Are you sure you want to revoke ${fullName}\u2019s access to this plan? They won\u2019t be told, so you may want to let them know.`,
     checkingKey: (fullName: string) =>
       `Checking whether ${fullName} is ready to receive this plan\u2019s encryption key.`,
     readyForKey: (fullName: string) =>
@@ -99,7 +99,7 @@ const screenText = {
     lockedDescription:
       "Manage who can access {name's} legacy information and when they can see it.",
     revokeConfirm: (fullName: string) =>
-      `Are you sure you want to revoke ${fullName}\u2019s access to {name}\u2019s plan? They will be notified.`,
+      `Are you sure you want to revoke ${fullName}\u2019s access to {name}\u2019s plan? They won\u2019t be told, so you may want to let them know.`,
     checkingKey: (fullName: string) =>
       `Checking whether ${fullName} is ready to receive the encryption key for {name}\u2019s plan.`,
     readyForKey: (fullName: string) =>

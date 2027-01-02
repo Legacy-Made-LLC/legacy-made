@@ -43,7 +43,7 @@ function SettingsHeader({ navigation, options, back }: NativeStackHeaderProps) {
         <Ionicons name="arrow-back" size={24} color={colors.textPrimary} />
       </Pressable>
       <View style={headerStyles.titleContainer}>
-        <Text style={headerStyles.title} numberOfLines={1}>
+        <Text style={headerStyles.title} numberOfLines={2}>
           {title}
         </Text>
       </View>

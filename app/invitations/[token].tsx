@@ -476,7 +476,8 @@ export default function InvitationScreen() {
       <Text style={styles.title}>You&apos;ve been invited</Text>
       <Text style={styles.subtitle}>
         <Text style={styles.ownerName}>{invitation.ownerName}</Text> has invited
-        you to access their Legacy Made plan.
+        you to access {invitation.forName ? `${invitation.forName}\u2019s` : "their"}{" "}
+        Legacy Made plan.
       </Text>
 
       {/* Access Level Card */}

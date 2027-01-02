@@ -80,7 +80,7 @@ function StackHeader({ navigation, options, back }: NativeStackHeaderProps) {
         </Pressable>
       )}
       <View style={headerStyles.titleContainer}>
-        <Text style={headerStyles.title} numberOfLines={1}>
+        <Text style={headerStyles.title} numberOfLines={2}>
           {title}
         </Text>
         {description && (
