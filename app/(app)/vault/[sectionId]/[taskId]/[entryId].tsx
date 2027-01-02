@@ -48,6 +48,8 @@ import { useFormUndo } from "@/hooks/useFormUndo";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
+import { usePauseSwipeBack } from "@/hooks/usePauseSwipeBack";
+import { useSaveThenLeave } from "@/hooks/useSaveThenLeave";
 import { useTrackSectionActivity } from "@/hooks/useReminderPrompt";
 import { toast, UNDO_TOAST_DURATION } from "@/hooks/useToast";
 import { isStorageQuotaError } from "@/lib/entitlementHelpers";
@@ -416,6 +418,10 @@ export default function EntryScreen() {
     }
   }, [autoSave, markBlocked, blockedRef]);
 
+  const { reset: resetAutoSave } = autoSave;
+  const saveThenLeave = useSaveThenLeave(autoSave);
+  usePauseSwipeBack(!isReadOnly && autoSave.isUnsaved);
+
   // Navigation protection: flush pending save on navigate (no "discard" dialog)
   useEffect(() => {
     const unsubscribe = navigation.addListener("beforeRemove", (e) => {
@@ -441,8 +447,7 @@ export default function EntryScreen() {
       }
 
       const form = formRef.current;
-      const hasPendingSave =
-        autoSave.status === "pending" || autoSave.status === "saving";
+      const hasPendingSave = autoSave.hasUnsavedChanges();
       const isDirty = form?.state.isDirty ?? false;
       const hasPendingFiles = attachmentsRef.current.some(
         (f) => !f.isRemote && f.uploadStatus !== "complete",
@@ -454,30 +459,12 @@ export default function EntryScreen() {
 
       e.preventDefault();
 
-      // Flush save, then allow navigation
-      autoSave
-        .flushSave()
-        .then(() => {
-          navigation.dispatch(e.data.action);
-        })
-        .catch(() => {
-          Alert.alert(
-            "Could Not Save",
-            "Your changes could not be saved. Discard them?",
-            [
-              { text: "Stay", style: "cancel" },
-              {
-                text: "Discard",
-                style: "destructive",
-                onPress: () => navigation.dispatch(e.data.action),
-              },
-            ],
-          );
-        });
+      // Save what's left, then allow navigation. Asks first if that fails.
+      saveThenLeave(() => navigation.dispatch(e.data.action));
     });
 
     return unsubscribe;
-  }, [navigation, isReadOnly, autoSave, blockedRef]);
+  }, [navigation, isReadOnly, autoSave, blockedRef, saveThenLeave]);
 
   // ============================================================================
   // Status Toggle
@@ -768,8 +755,10 @@ export default function EntryScreen() {
     if (!entryId || isNew) return;
 
     await deleteMutation.mutateAsync(entryId);
+    // Nothing left to save: don't ask about it on the way out
+    resetAutoSave(entryId);
     router.back();
-  }, [entryId, isNew, deleteMutation, router]);
+  }, [entryId, isNew, deleteMutation, router, resetAutoSave]);
 
   // ============================================================================
   // Render

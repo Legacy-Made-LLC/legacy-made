@@ -29,3 +29,17 @@ export function nextQuotaBlock(
   if (phase === "denied" && allowed) return { phase: "none", resave: true };
   return { phase, resave: false };
 }
+
+/**
+ * Whether a failed save is the one the pages answer with their upgrade
+ * prompt and `markBlocked`. Storage refusals open a different prompt and
+ * don't block the draft. Keep in step with the pages' autosave error effect.
+ */
+export function isNewItemRefusal(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const { message } = error;
+  return (
+    (message.includes("quota") || message.includes("limit")) &&
+    !message.toLowerCase().includes("storage")
+  );
+}

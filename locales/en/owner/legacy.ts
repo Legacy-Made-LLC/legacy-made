@@ -63,7 +63,7 @@ export const ownerLegacy: Translations["legacy"] = {
         guidanceHeading:
           "Is there a future moment you\u2019d want to be part of?",
         guidance:
-          "Some of life\u2019s biggest moments haven\u2019t happened yet. A graduation, a wedding, a milestone birthday. You can leave a message that arrives right when it matters most.",
+          "Some of life\u2019s biggest moments haven\u2019t happened yet. A graduation, a wedding, a milestone birthday. You can leave the words now, ready for someone you trust to share on the day.",
         tips: [
           "Think about upcoming milestones for children, grandchildren, or loved ones.",
           "You don\u2019t need to predict the future \u2014 just share what you\u2019d want to say if you were there.",

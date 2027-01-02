@@ -8,6 +8,7 @@
  */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 
 import { useApi } from "@/api";
 import type {
@@ -34,6 +35,7 @@ import {
 } from "@/lib/entitlementHelpers";
 import { logger } from "@/lib/logger";
 import { mutationKeys, queryKeys } from "@/lib/queryKeys";
+import { toUpdateRequest, UnansweredCreates } from "@/lib/unansweredCreates";
 
 /**
  * Custom error for quota exceeded (client-side check)
@@ -129,7 +131,9 @@ export function useCreateWish<T = Record<string, unknown>>(
   const { setIfNew } = useSetProgressIfNew();
   const crypto = useOptionalCrypto();
 
-  return useMutation({
+  const [unansweredCreates] = useState(() => new UnansweredCreates());
+
+  const mutation = useMutation({
     mutationKey: mutationKeys.planContent(planId, "wishes.create"),
     mutationFn: async (data: CreateWishData<T>) => {
       if (isReadOnly) {
@@ -140,15 +144,6 @@ export function useCreateWish<T = Record<string, unknown>>(
       }
       // A retry runs with the plan on screen by then; refuse it for another plan
       keepSaveInItsPlan(data, planId);
-
-      // Client-side quota check to provide immediate feedback
-      if (!canCreate("wishes")) {
-        const quota = getQuotaInfo("wishes");
-        throw new WishQuotaExceededError(
-          quota?.limit ?? 0,
-          quota?.current ?? 0,
-        );
-      }
 
       const baseRequest: CreateWishRequest<T> = {
         planId,
@@ -162,20 +157,47 @@ export function useCreateWish<T = Record<string, unknown>>(
       // Encrypt sensitive fields. Throws while the plan's key is loading,
       // so nothing is ever sent unencrypted.
       const saveDEK = dekForSave(crypto);
-      if (saveDEK) {
-        const encrypted = await encryptForCreate(
-          { title: data.title, notes: data.notes, metadata: data.metadata },
-          saveDEK,
-        );
-        return wishes
-          .create({
-            ...baseRequest,
-            ...encrypted,
-          } as unknown as CreateWishRequest)
-          .catch(rethrowWishQuota);
-      }
+      const request = (
+        saveDEK
+          ? {
+              ...baseRequest,
+              ...(await encryptForCreate(
+                {
+                  title: data.title,
+                  notes: data.notes,
+                  metadata: data.metadata,
+                },
+                saveDEK,
+              )),
+            }
+          : baseRequest
+      ) as unknown as CreateWishRequest;
 
-      return wishes.create<T>(baseRequest).catch(rethrowWishQuota);
+      return unansweredCreates.createOnce<Wish>({
+        planId,
+        item: data,
+        list: async () =>
+          Promise.all(
+            (await wishes.listByTaskKey(planId, taskKey)).map((existing) =>
+              decryptIfEncrypted(existing, saveDEK).catch((error) => {
+                logger.error("Couldn't read an item while saving", error);
+                return existing;
+              }),
+            ),
+          ),
+        create: async () => {
+          // Client-side quota check to provide immediate feedback
+          if (!canCreate("wishes")) {
+            const quota = getQuotaInfo("wishes");
+            throw new WishQuotaExceededError(
+              quota?.limit ?? 0,
+              quota?.current ?? 0,
+            );
+          }
+          return wishes.create(request).catch(rethrowWishQuota);
+        },
+        update: (id) => wishes.update(planId, id, toUpdateRequest(request)),
+      });
     },
     onMutate: async (data) => {
       if (!planId || !taskKey) return {};
@@ -334,6 +356,14 @@ export function useCreateWish<T = Record<string, unknown>>(
       }
     },
   });
+
+  /** Whether a saved wish came from a create whose answer got lost */
+  const isOwnUnanswered = useCallback(
+    (item: Wish) => unansweredCreates.includes(item.planId, item),
+    [unansweredCreates],
+  );
+
+  return { ...mutation, isOwnUnanswered };
 }
 
 /**

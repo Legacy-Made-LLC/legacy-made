@@ -8,6 +8,9 @@
  * idle → pending (data changed) → saving → saved (1.5s) → idle
  *                                    ↓
  *                                  error (persists until dismissed)
+ *
+ * The text of a failed save is kept until a later save works. Leaving the
+ * form (flushSave) tries it again, and reports it if that fails too.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -61,14 +64,29 @@ export interface UseAutoSaveReturn<T> {
   errorMessage?: string;
   /** Trigger a save. Debounced by default; pass { immediate: true } for discrete changes. */
   triggerSave: (data: T, isDirty: boolean, options?: TriggerSaveOptions) => void;
-  /** Immediately flush any pending save. Returns the current recordId after flush. */
+  /**
+   * Immediately save anything unsaved, including the text of a save that
+   * failed earlier. Returns the current recordId after flush. Rejects with
+   * the save's error if it failed; the text is still kept.
+   */
   flushSave: () => Promise<string | undefined>;
+  /** Whether anything typed isn't saved: waiting, on its way, or failed. */
+  hasUnsavedChanges: () => boolean;
+  /** The same, as of this render, so a screen can react to it. */
+  isUnsaved: boolean;
   /** Current record ID (undefined until first save for new records) */
   recordId: string | undefined;
   /** Dismiss error state, returning to idle */
   dismissError: () => void;
-  /** Reset the hook state (e.g., when switching records) */
+  /** Reset the hook state (e.g., when switching records). Drops unsaved text. */
   reset: (newId?: string) => void;
+  /** Save to this record from now on, keeping any unsaved text. */
+  adopt: (id: string) => void;
+  /**
+   * Save nothing until reset or adopt is called, because the person has to
+   * choose first. Anything unsaved is kept, and counts as a failed save.
+   */
+  hold: (reason: string) => void;
 }
 
 export function useAutoSave<T>({
@@ -84,12 +102,18 @@ export function useAutoSave<T>({
   const [status, setStatus] = useState<AutoSaveStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string | undefined>();
   const [recordId, setRecordId] = useState<string | undefined>(initialId);
+  // Whether failedSaveRef holds anything, for rendering
+  const [isSaveFailed, setIsSaveFailed] = useState(false);
 
   // Refs for managing debounce timer and pending data
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDataRef = useRef<T | null>(null);
   const isSavingRef = useRef(false);
+  // What the last save failed to store, until a later save starts
+  const failedSaveRef = useRef<{ data: T; error: unknown } | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Why nothing may be saved right now, if that's the case
+  const heldRef = useRef<Error | null>(null);
 
   // Keep recordId ref in sync for use in async callbacks
   const recordIdRef = useRef(recordId);
@@ -123,18 +147,33 @@ export function useAutoSave<T>({
     };
   }, []);
 
+  /** Let go of unsaved text that could only go to another plan now */
+  const dropForAnotherPlan = useCallback(() => {
+    pendingDataRef.current = null;
+    failedSaveRef.current = null;
+    setIsSaveFailed(false);
+    logger.info("Autosave dropped: another plan is on screen");
+    setErrorMessage(SAVE_FOR_ANOTHER_PLAN_MESSAGE);
+    setStatus("error");
+    // A plan switch closes the form, so the message on it may never be seen
+    toast.error({ title: "Not saved", message: SAVE_FOR_ANOTHER_PLAN_MESSAGE });
+  }, []);
+
   /**
    * Perform the actual save operation
    */
   const performSave = useCallback(async (data: T): Promise<void> => {
     // Never save to a plan the form wasn't opened for
     if (isSaveForAnotherPlan(openedForPlanIdRef.current, planIdRef.current)) {
-      pendingDataRef.current = null;
-      logger.info("Autosave dropped: another plan is on screen");
-      setErrorMessage(SAVE_FOR_ANOTHER_PLAN_MESSAGE);
+      dropForAnotherPlan();
+      return;
+    }
+
+    if (heldRef.current) {
+      failedSaveRef.current = { data, error: heldRef.current };
+      setIsSaveFailed(true);
+      setErrorMessage(heldRef.current.message);
       setStatus("error");
-      // A plan switch closes the form, so the message on it may never be seen
-      toast.error({ title: "Not saved", message: SAVE_FOR_ANOTHER_PLAN_MESSAGE });
       return;
     }
 
@@ -145,6 +184,9 @@ export function useAutoSave<T>({
     }
 
     isSavingRef.current = true;
+    // Every save carries the whole form, so this one replaces a failed one
+    failedSaveRef.current = null;
+    setIsSaveFailed(false);
     setStatus("saving");
     setErrorMessage(undefined);
     onSaveInitiatedRef.current?.();
@@ -198,14 +240,23 @@ export function useAutoSave<T>({
       }, savedDurationMs);
     } catch (error) {
       isSavingRef.current = false;
-      pendingDataRef.current = null;
+      if (isSaveForAnotherPlan(openedForPlanIdRef.current, planIdRef.current)) {
+        dropForAnotherPlan();
+        return;
+      }
+
+      // Keep the newest text. If it's still waiting for its debounce timer,
+      // leave it there too: that save goes ahead as usual.
+      failedSaveRef.current = { data: pendingDataRef.current ?? data, error };
+      setIsSaveFailed(true);
+      if (!debounceTimerRef.current) pendingDataRef.current = null;
 
       const message =
         error instanceof Error ? error.message : "Failed to save changes";
       setErrorMessage(message);
       setStatus("error");
     }
-  }, [savedDurationMs]);
+  }, [savedDurationMs, dropForAnotherPlan]);
 
   /**
    * Trigger a save with the given data.
@@ -267,8 +318,9 @@ export function useAutoSave<T>({
       debounceTimerRef.current = null;
     }
 
-    // If there's pending data, take it and save it now
-    const dataToSave = pendingDataRef.current;
+    // If there's pending data, take it and save it now. Otherwise try the
+    // text of a failed save again.
+    const dataToSave = pendingDataRef.current ?? failedSaveRef.current?.data;
     pendingDataRef.current = null;
     if (dataToSave) {
       await performSave(dataToSave);
@@ -279,9 +331,20 @@ export function useAutoSave<T>({
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
 
+    // performSave doesn't throw, so say here that the text isn't saved
+    if (failedSaveRef.current) throw failedSaveRef.current.error;
+
     // Return the current recordId from the ref (avoids stale React state)
     return recordIdRef.current;
   }, [performSave]);
+
+  const hasUnsavedChanges = useCallback(
+    () =>
+      pendingDataRef.current !== null ||
+      isSavingRef.current ||
+      failedSaveRef.current !== null,
+    [],
+  );
 
   /**
    * Dismiss error state
@@ -309,6 +372,9 @@ export function useAutoSave<T>({
 
     // Reset state
     pendingDataRef.current = null;
+    failedSaveRef.current = null;
+    heldRef.current = null;
+    setIsSaveFailed(false);
     isSavingRef.current = false;
     setStatus("idle");
     setErrorMessage(undefined);
@@ -316,13 +382,27 @@ export function useAutoSave<T>({
     recordIdRef.current = newId;
   }, []);
 
+  const adopt = useCallback((id: string) => {
+    heldRef.current = null;
+    setRecordId(id);
+    recordIdRef.current = id;
+  }, []);
+
+  const hold = useCallback((reason: string) => {
+    heldRef.current = new Error(reason);
+  }, []);
+
   return {
     status,
     errorMessage,
     triggerSave,
     flushSave,
+    hasUnsavedChanges,
+    isUnsaved: status === "pending" || status === "saving" || isSaveFailed,
     recordId,
     dismissError,
     reset,
+    adopt,
+    hold,
   };
 }

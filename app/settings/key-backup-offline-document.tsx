@@ -26,6 +26,7 @@ import { colors, spacing, typography } from "@/constants/theme";
 import type { Plan } from "@/api/types";
 import { usePlan } from "@/data/PlanProvider";
 import {
+  useConfirmRecoveryDocument,
   useDisableRecoveryDocumentMutation,
   useGenerateRecoveryDocumentMutation,
   type BackupCoverage,
@@ -52,6 +53,7 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -327,6 +329,7 @@ export default function KeyBackupPhraseScreen() {
     isPending: isDisablePending,
     error: disableMutationError,
   } = useDisableRecoveryDocumentMutation();
+  const confirmDocument = useConfirmRecoveryDocument();
 
   const isAlreadyConfigured = backupStatus.recoveryPhrase.configured;
 
@@ -346,16 +349,21 @@ export default function KeyBackupPhraseScreen() {
 
   // Close modal and show configured state
   const handleSaved = useCallback(() => {
-    try {
-      deleteRecoveryDocument();
-    } catch (err) {
-      logger.error("E2EE: Failed to delete the temporary recovery PDF", err);
+    confirmDocument(ownedPlanIds);
+    // Android hands the receiving app a link to this file, and it may still
+    // be reading it. There the copy goes when the app next opens.
+    if (Platform.OS !== "android") {
+      try {
+        deleteRecoveryDocument();
+      } catch (err) {
+        logger.error("E2EE: Failed to delete the temporary recovery PDF", err);
+      }
     }
     setStep("intro");
     setWords(null);
     setPdfError(null);
     setIsComplete(true);
-  }, []);
+  }, [ownedPlanIds, confirmDocument]);
 
   // The server already has the new document by now, so without this the app
   // would call it set up although nobody has the words.

@@ -68,7 +68,7 @@ export const caregiverPages: Translations["pages"] = {
       },
       legacyComplete: {
         title: "The messages are ready",
-        body: "{name's} words will reach the people who matter, when it matters most. Ready to organize the rest?",
+        body: "{name's} words are saved, for the people you share this plan with. Ready to organize the rest?",
         cta: "Keep going",
       },
       makingProgress: {

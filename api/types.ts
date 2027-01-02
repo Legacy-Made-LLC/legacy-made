@@ -798,6 +798,8 @@ export interface InvitationDetails {
   id: string;
   planId: string;
   ownerName: string;
+  /** First name of the person the plan is for, if it isn't the owner's own. */
+  forName?: string | null;
   accessLevel: TrustedContactAccessLevel;
   accessTiming: TrustedContactAccessTiming;
   accessStatus: TrustedContactStatus;

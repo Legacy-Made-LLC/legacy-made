@@ -68,7 +68,7 @@ export const caregiverLegacy: Translations["legacy"] = {
         guidanceHeading:
           "Is there a future moment {name} would want to be part of?",
         guidance:
-          "Some of life’s biggest moments haven’t happened yet. A graduation, a wedding, a milestone birthday. {name} can leave a message that arrives right when it matters most.",
+          "Some of life’s biggest moments haven’t happened yet. A graduation, a wedding, a milestone birthday. {name} can leave the words now, ready for someone {name} trusts to share on the day.",
         tips: [
           "Think about upcoming milestones for children, grandchildren, or loved ones.",
           "No one needs to predict the future — just record what {name} would want to say on the day.",

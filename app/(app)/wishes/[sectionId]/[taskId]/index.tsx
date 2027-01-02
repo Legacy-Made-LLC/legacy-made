@@ -44,8 +44,11 @@ import { usePlan } from "@/data/PlanProvider";
 import { useCreateWish, useUpdateWish, useWishesQuery } from "@/hooks/queries";
 import { useSetProgressIfNew } from "@/hooks/queries/useProgressMutations";
 import { useAutoSave } from "@/hooks/useAutoSave";
+import { useExistingItem } from "@/hooks/useExistingItem";
 import { usePillarGuard } from "@/hooks/usePillarGuard";
 import { useQuotaDraftGuard } from "@/hooks/useQuotaDraftGuard";
+import { usePauseSwipeBack } from "@/hooks/usePauseSwipeBack";
+import { useSaveThenLeave } from "@/hooks/useSaveThenLeave";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { isStorageQuotaError } from "@/lib/entitlementHelpers";
@@ -273,18 +276,15 @@ export default function WishesTaskScreen() {
       resave: resaveDraft,
     });
 
-  // Update autoSave when existingWish changes (e.g., after initial load)
-  useEffect(() => {
-    // Skip the optimistic placeholder a create adds while in flight: if the
-    // server refuses, the list rolls back and autosave must not keep the fake id.
-    if (
-      existingWish?.id &&
-      !existingWish.id.startsWith("temp-") &&
-      autoSave.recordId !== existingWish.id
-    ) {
-      autoSave.reset(existingWish.id);
-    }
-  }, [existingWish?.id, autoSave]);
+  // Redraws the form from the item on the server
+  const [formVersion, setFormVersion] = useState(0);
+  const redrawForm = useCallback(() => setFormVersion((v) => v + 1), []);
+  useExistingItem({
+    autoSave,
+    item: existingWish,
+    isOwnUnanswered: createMutation.isOwnUnanswered,
+    onKeepTheirs: redrawForm,
+  });
 
   // Handle form ready callback from child form
   const handleFormReady = useCallback((form: AnyFormApi) => {
@@ -379,6 +379,9 @@ export default function WishesTaskScreen() {
     });
   }, [navigation, isReadOnly, formUndo.canUndo, handleUndo]);
 
+  const saveThenLeave = useSaveThenLeave(autoSave);
+  usePauseSwipeBack(autoSave.isUnsaved);
+
   // Navigation protection - ensure pending saves complete before leaving
   useEffect(() => {
     const unsubscribe = navigation.addListener("beforeRemove", (e) => {
@@ -402,8 +405,7 @@ export default function WishesTaskScreen() {
       }
 
       const form = formRef.current;
-      const hasPendingSave =
-        autoSave.status === "pending" || autoSave.status === "saving";
+      const hasPendingSave = autoSave.hasUnsavedChanges();
       const isDirty = form?.state.isDirty ?? false;
 
       // Check for pending file attachments (added but not yet uploaded)
@@ -418,30 +420,12 @@ export default function WishesTaskScreen() {
       // Prevent default navigation
       e.preventDefault();
 
-      // Flush pending save, then allow navigation
-      autoSave
-        .flushSave()
-        .then(() => {
-          navigation.dispatch(e.data.action);
-        })
-        .catch(() => {
-          Alert.alert(
-            "Could Not Save",
-            "Your changes could not be saved. Discard them?",
-            [
-              { text: "Stay", style: "cancel" },
-              {
-                text: "Discard",
-                style: "destructive",
-                onPress: () => navigation.dispatch(e.data.action),
-              },
-            ],
-          );
-        });
+      // Save what's left, then allow navigation. Asks first if that fails.
+      saveThenLeave(() => navigation.dispatch(e.data.action));
     });
 
     return unsubscribe;
-  }, [navigation, autoSave, blockedRef]);
+  }, [navigation, autoSave, blockedRef, saveThenLeave]);
 
   // Handle auto-save errors
   useEffect(() => {
@@ -717,6 +701,7 @@ export default function WishesTaskScreen() {
   return (
     <>
       <FormComponent
+        key={formVersion}
         taskKey={task.taskKey}
         wishId={
           autoSave.recordId ?? (existingWish ? existingWish.id : undefined)
