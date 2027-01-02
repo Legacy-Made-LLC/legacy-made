@@ -426,7 +426,7 @@ export default function InvitationScreen() {
           </Text>
           <Text style={styles.expiredDescription}>
             {isAccepted
-              ? `You now have access to ${state.invitation?.ownerName ? `${state.invitation.ownerName}\u2019s` : "this"} plan.`
+              ? `You now have access to ${invitedTo ? `${invitedTo}\u2019s` : "this"} plan.`
               : "The plan owner has been notified."}
           </Text>
           <Pressable

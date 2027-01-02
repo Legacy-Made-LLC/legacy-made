@@ -40,6 +40,7 @@ import { useReminderPrompt } from "@/hooks/useReminderPrompt";
 import { useSharedPlanStatusPolling } from "@/hooks/useSharedPlanStatusPolling";
 import { useCrypto } from "@/lib/crypto/CryptoProvider";
 import { logger } from "@/lib/logger";
+import { deleteRecoveryDocument } from "@/lib/recoveryDocumentFile";
 import {
   SAVE_RETRY_DELAY_MS,
   canSavePendingContact,
@@ -177,6 +178,16 @@ const AppContent = React.memo(function AppContent() {
   // Initialize push notification listeners and auto-register token
   usePushNotifications();
   useNotificationListeners();
+
+  // The recovery PDF has the words in plain text. It can outlive its screen:
+  // on Android, or if the app closed with the words showing.
+  useEffect(() => {
+    try {
+      deleteRecoveryDocument();
+    } catch (err) {
+      logger.error("E2EE: Failed to delete a leftover recovery PDF", err);
+    }
+  }, []);
 
   // Sync device timezone with backend once per app launch (fire-and-forget)
   const { preferences: preferencesService } = useApi();
