@@ -12,9 +12,25 @@ concurrency:
   queue: max
 
 jobs:
+  check_version:
+    name: Check the tag matches the app version
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: eas/checkout
+      - name: Compare with app.config.ts
+        run: |
+          version="${TAG#update-}" # 1.4.2-1
+          version="${version%-*}"   # 1.4.2
+          if ! grep -qF "version: \"$version\"," app.config.ts; then
+            echo "Tag $TAG doesn't match the app version in app.config.ts:"
+            grep -E '^  version:' app.config.ts
+            exit 1
+          fi
   fingerprint:
     name: Fingerprint
     type: fingerprint
+    needs: [check_version]
     environment: production
   get_android_build:
     name: Find matching Android build

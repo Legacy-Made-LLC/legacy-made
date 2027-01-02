@@ -103,6 +103,8 @@ Good to know:
 
 Merging to `main` runs the checks and releases nothing. A release starts when you push a tag, for example by [publishing a release on GitHub](https://github.com/Legacy-Made-LLC/legacy-made/releases/new) with a new tag.
 
+The "Release tags" rule in the repository settings limits who can push `v*` and `update-*` tags. Each run first checks that the version in the tag matches `version` in `app.config.ts`, and stops if it doesn't.
+
 | Release | Tag | What happens |
 | --- | --- | --- |
 | Store | `v1.5.0` | Builds both apps and sends them to TestFlight and Google Play internal testing. Releasing to the public stays a manual step in each store. |
