@@ -389,6 +389,8 @@ export default function InvitationScreen() {
   // Done (accepted or declined)
   if (state.kind === "done") {
     const isAccepted = state.outcome === "accepted";
+    const invitedTo =
+      state.invitation?.forName ?? state.invitation?.ownerName;
     return (
       <View
         style={[
