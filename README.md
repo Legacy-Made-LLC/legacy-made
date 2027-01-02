@@ -118,13 +118,18 @@ Merging to `main` runs the checks and releases nothing. A release starts when yo
 ### Over-the-air update
 
 1. Leave `version` alone. Changing it means the update matches no installed app.
-2. Merge the fix, then tag the merge commit `update-<app version>-<number>`. The number goes up by one for each update to that version.
+2. Merge the fix, then tag the merge commit `update-<app version>-<number>`. The number goes up by one for each update to that version. The update ships everything in that commit, not only the fix.
 3. Watch the run in Expo. It fails without publishing if no production build matches the code on both platforms.
 
-If `main` has already moved to a newer version, create a branch such as `release/1.4.x` from the live version's latest tag, open the fix as a pull request into it, and tag the merge commit there. Merge the fix into `main` too. Version 1.4.2 was released before tags, so for 1.4.2 branch from the merge commit that added this section.
+If `main` has a newer version, native or config changes, or anything that isn't ready to ship, release the fix from a branch:
 
-- **No undo by deleting the tag.** To take an update back, run `npx eas-cli update:rollback`.
-- **Don't tag a commit whose message contains `[eas skip]`.** Expo ignores it.
+1. Create a branch such as `release/1.4.x` from the live version's latest `v` or `update-` tag. Version 1.4.2 has no `v` tag, so until its first update, branch from the merge commit that added this section.
+2. Open the fix as a pull request into that branch, and tag the merge commit there.
+3. Merge the fix into `main` too.
+
+**To take an update back**, run `npx eas-cli update:rollback <group ID>` twice: once with the iOS group ID and once with the Android one, both shown in the Expo run. Deleting the tag doesn't undo anything.
+
+**Don't tag a commit whose message contains `[eas skip]`.** Expo ignores it.
 
 ## Get a fresh project
 
