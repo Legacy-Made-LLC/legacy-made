@@ -33,6 +33,7 @@ import {
 } from "@/lib/crypto/keys";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
+import { withoutUnsavedDocuments } from "@/lib/unsavedRecoveryDocument";
 
 // ============================================================================
 // Queries
@@ -121,10 +122,11 @@ export function useBackupStatusQuery(
     queryFn: async () => {
       // Let network errors propagate so TanStack Query retries and stays
       // in loading/error state rather than returning a false "not configured".
-      const [dekRecords, recoveryEvents] = await Promise.all([
+      const [allDekRecords, recoveryEvents] = await Promise.all([
         keys.listDeks(planId ?? undefined),
         keys.listRecoveryEvents().catch(() => []),
       ]);
+      const dekRecords = withoutUnsavedDocuments(allDekRecords);
 
       const escrowRecord = dekRecords.find((d) => d.dekType === "escrow");
       const recoveryRecord = dekRecords.find((d) => d.dekType === "recovery");

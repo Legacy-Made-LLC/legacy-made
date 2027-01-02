@@ -19,6 +19,7 @@ import { keyBackupStyles as shared } from "@/components/settings/keyBackupStyles
 import { colors, spacing, typography } from "@/constants/theme";
 import { usePlan } from "@/data/PlanProvider";
 import {
+  useConfirmRecoveryDocument,
   useDisableRecoveryDocumentMutation,
   useGenerateRecoveryDocumentMutation,
 } from "@/hooks/queries/useKeyBackupMutations";
@@ -39,6 +40,7 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -204,6 +206,7 @@ export default function KeyBackupPhraseScreen() {
 
   const generateMutation = useGenerateRecoveryDocumentMutation();
   const disableMutation = useDisableRecoveryDocumentMutation();
+  const confirmDocument = useConfirmRecoveryDocument();
 
   const isAlreadyConfigured = backupStatus.recoveryPhrase.configured;
 
@@ -221,16 +224,21 @@ export default function KeyBackupPhraseScreen() {
 
   // Close modal and show configured state
   const handleSaved = useCallback(() => {
-    try {
-      deleteRecoveryDocument();
-    } catch (err) {
-      logger.error("E2EE: Failed to delete the temporary recovery PDF", err);
+    if (planId) confirmDocument(planId);
+    // Android hands the receiving app a link to this file, and it may still
+    // be reading it. There the copy goes when the app next opens.
+    if (Platform.OS !== "android") {
+      try {
+        deleteRecoveryDocument();
+      } catch (err) {
+        logger.error("E2EE: Failed to delete the temporary recovery PDF", err);
+      }
     }
     setStep("intro");
     setWords(null);
     setPdfError(null);
     setIsComplete(true);
-  }, []);
+  }, [planId, confirmDocument]);
 
   // The server already has the new document by now, so without this the app
   // would call it set up although nobody has the words.

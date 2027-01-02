@@ -6,6 +6,7 @@
  */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 
 import { useApi } from "@/api";
 import { base64ToUint8, uint8ToBase64 } from "@/lib/crypto/aes";
@@ -17,6 +18,11 @@ import {
 } from "@/lib/crypto/types";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
+import {
+  clearUnsavedDocument,
+  noteUnsavedCopies,
+  noteUnsavedDocument,
+} from "@/lib/unsavedRecoveryDocument";
 import { entropyToMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import QuickCrypto from "react-native-quick-crypto";
@@ -104,7 +110,10 @@ export function useGenerateRecoveryDocumentMutation() {
       const currentKeyVersion = await getKeyVersion(userId);
       if (!currentKeyVersion) throw new Error("No key version found");
 
-      await keys.rotateDek({
+      // Nobody has the words yet, so note that before the server can have them
+      noteUnsavedDocument([planId], await keys.listDeks(planId));
+
+      const stored = await keys.rotateDek({
         planId,
         newDeks: [
           {
@@ -115,6 +124,7 @@ export function useGenerateRecoveryDocumentMutation() {
           },
         ],
       });
+      noteUnsavedCopies(planId, stored);
 
       return { words };
     },
@@ -143,6 +153,7 @@ export function useDisableRecoveryDocumentMutation() {
   return useMutation({
     mutationFn: async ({ planId }: { planId: string }) => {
       await keys.deleteDek(planId, "recovery");
+      clearUnsavedDocument([planId]);
     },
     onSuccess: (_data, { planId }) => {
       queryClient.invalidateQueries({
@@ -156,6 +167,24 @@ export function useDisableRecoveryDocumentMutation() {
       logger.error("E2EE: Failed to disable recovery document", err);
     },
   });
+}
+
+/**
+ * Count the new recovery document as set up, once the person says they have
+ * it or its words.
+ */
+export function useConfirmRecoveryDocument() {
+  const queryClient = useQueryClient();
+
+  return useCallback(
+    (planId: string) => {
+      clearUnsavedDocument([planId]);
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.crypto.backupStatus(planId),
+      });
+    },
+    [queryClient],
+  );
 }
 
 // ============================================================================
