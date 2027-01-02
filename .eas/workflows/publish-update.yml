@@ -9,6 +9,7 @@ on:
 # One at a time, so an older update can't finish last and replace a newer one.
 concurrency:
   group: publish-update
+  queue: max
 
 jobs:
   fingerprint:
