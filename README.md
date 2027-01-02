@@ -21,8 +21,10 @@ This is an [Expo](https://expo.dev) project created with [`create-expo-app`](htt
 3. Start the app
 
    ```bash
-   npx expo start
+   npm start
    ```
+
+   Use the npm scripts, not `npx expo start`. The scripts select the development variant; without them, the app reads the production settings.
 
 In the output, you'll find options to open the app in a
 
@@ -37,12 +39,19 @@ You can start developing by editing the files inside the **app** directory. This
 
 Create a `.env` file in the project root with the following variables:
 
-### Required
+### Development
+
+`npm start`, `npm run ios` and `npm run android` read these. After a change, restart the command. You don't need a new build.
 
 | Variable | Description |
 |----------|-------------|
-| `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk publishable key for authentication. Get this from your [Clerk Dashboard](https://dashboard.clerk.com/). |
-| `EXPO_PUBLIC_API_URL` | Base URL for the Legacy Made API server. Use `http://localhost:3000` for local development. |
+| `EXPO_PUBLIC_API_URL_DEV` | Address of the API: a [development stack](#run-against-a-development-stack) or a local API. |
+| `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY_DEV` | Publishable key of the Clerk **development** instance (`pk_test_...`). It must be the instance that the API uses. |
+| `EXPO_PUBLIC_RC_TEST_STORE_API_KEY` | Optional. RevenueCat Test Store key, to try the paywall with simulated purchases. |
+
+### Production
+
+Production builds read `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` instead.
 
 ### Optional (External Links)
 
@@ -57,21 +66,38 @@ These variables configure the external website URLs used throughout the app. All
 | `EXPO_PUBLIC_TERMS_URL` | `{BASE_URL}/terms-of-service` | URL for the terms of service page. |
 | `EXPO_PUBLIC_UPGRADE_URL` | `{BASE_URL}/upgrade` | URL for the subscription upgrade page. |
 
-### Example `.env` file
+## Run against a development stack
 
-```bash
-# Required
-EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_your_key_here
-EXPO_PUBLIC_API_URL=http://localhost:3000
+A stack is a private copy of the API with sample data, so you can use the app without touching production. The `legacy-made-api` repo starts one, and its `stack/README.md` lists what each kind of stack needs.
 
-# Optional - uncomment to override defaults
-# EXPO_PUBLIC_BASE_URL=https://mylegacymade.com
-# EXPO_PUBLIC_HELP_URL=https://mylegacymade.com/help
-# EXPO_PUBLIC_SUPPORT_URL=https://mylegacymade.com/support
-# EXPO_PUBLIC_PRIVACY_POLICY_URL=https://mylegacymade.com/privacy-policy
-# EXPO_PUBLIC_TERMS_URL=https://mylegacymade.com/terms-of-service
-# EXPO_PUBLIC_UPGRADE_URL=https://mylegacymade.com/upgrade
-```
+1. In `legacy-made-api`, start a stack:
+
+   | The app runs on | Start |
+   |-----------------|-------|
+   | A simulator or emulator on the same computer | `npm run stack -- up` (free) |
+   | A phone, or another computer | `npm run stack:hosted -- up <owner>-<purpose>` |
+
+   > **A hosted stack bills by the minute until it is deleted, even if nobody uses it.** Run `down` as soon as you finish.
+
+2. In this repo's `.env`, set `EXPO_PUBLIC_API_URL_DEV` to the address it prints, and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY_DEV` to the `CLERK_PUBLIC_KEY` in its `stack/.env`. For a hosted stack, `STACK_RAILWAY_TOKEN` is enough to look up the public keys, including the one for the paywall. This prints the lines to add:
+
+   ```bash
+   RAILWAY_TOKEN=$STACK_RAILWAY_TOKEN railway environment config --json </dev/null | jq -r '.sharedVariables |
+     "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY_DEV=\(.CLERK_PUBLIC_KEY.value)",
+     "EXPO_PUBLIC_RC_TEST_STORE_API_KEY=\(.EXPO_PUBLIC_RC_TEST_STORE_API_KEY.value)"'
+   ```
+
+   Without the `jq` filter, the command also prints secret keys.
+
+   An Android emulator can't open the computer's `localhost` until you run `adb reverse tcp:<port> tcp:<port>`.
+3. Run `npm start` and open the app in a [development build](https://docs.expo.dev/develop/development-builds/introduction/). A phone must be on the computer's network, or use a [tunnel](https://docs.expo.dev/more/expo-cli/#tunneling): `npm start -- --tunnel`.
+4. Sign in as `stack-agent+clerk_test@example.com` with the code `424242`.
+5. When you finish, delete the stack: `npm run stack -- down`, or `npm run stack:hosted -- down <name>`.
+
+Good to know:
+
+- **The first device to sign in encrypts the sample data with its own key.** A second device, or the same one after its app data is cleared, is asked to recover access. To start over with fresh sample data, run `npm run stack -- reset`, or `npm run stack:hosted -- run <name> reset`.
+- **On Android, a development build uses the same package name as the store app**, so a phone can't have both. Uninstalling the store app deletes that phone's encryption keys. Set up Key Backup in the app first, or use another device.
 
 ## Get a fresh project
 
