@@ -389,6 +389,8 @@ export default function InvitationScreen() {
   // Done (accepted or declined)
   if (state.kind === "done") {
     const isAccepted = state.outcome === "accepted";
+    const invitedTo =
+      state.invitation?.forName ?? state.invitation?.ownerName;
     return (
       <View
         style={[
@@ -426,7 +428,7 @@ export default function InvitationScreen() {
           </Text>
           <Text style={styles.expiredDescription}>
             {isAccepted
-              ? `You now have access to ${state.invitation?.ownerName ? `${state.invitation.ownerName}\u2019s` : "this"} plan.`
+              ? `You now have access to ${invitedTo ? `${invitedTo}\u2019s` : "this"} plan.`
               : "The plan owner has been notified."}
           </Text>
           <Pressable
@@ -476,7 +478,8 @@ export default function InvitationScreen() {
       <Text style={styles.title}>You&apos;ve been invited</Text>
       <Text style={styles.subtitle}>
         <Text style={styles.ownerName}>{invitation.ownerName}</Text> has invited
-        you to access their Legacy Made plan.
+        you to access {invitation.forName ? `${invitation.forName}\u2019s` : "their"}{" "}
+        Legacy Made plan.
       </Text>
 
       {/* Access Level Card */}

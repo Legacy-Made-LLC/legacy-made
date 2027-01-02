@@ -9,6 +9,7 @@
  */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 
 import { useApi } from "@/api";
 import { base64ToUint8, uint8ToBase64 } from "@/lib/crypto/aes";
@@ -33,6 +34,11 @@ import {
 import { applyEscrowChange, clearPlanEscrowFailures } from "@/lib/escrowPlans";
 import { logger } from "@/lib/logger";
 import { mutationKeys, queryKeys } from "@/lib/queryKeys";
+import {
+  clearUnsavedDocument,
+  noteUnsavedCopies,
+  noteUnsavedDocument,
+} from "@/lib/unsavedRecoveryDocument";
 import { entropyToMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import QuickCrypto from "react-native-quick-crypto";
@@ -143,6 +149,9 @@ export function useGenerateRecoveryDocumentMutation() {
         });
       };
 
+      // Nobody has the words yet, so note that before the server can have them
+      noteUnsavedDocument(planIds, await keys.listDeks());
+
       // 5. Per plan: encrypt its DEK with the wrapping key and store the
       //    blob on the server (atomic create/replace)
       const coverage = await coverPlans(
@@ -151,7 +160,7 @@ export function useGenerateRecoveryDocumentMutation() {
           const dek = deks.get(planId);
           if (!dek) return false;
 
-          await keys.rotateDek({
+          const stored = await keys.rotateDek({
             planId,
             newDeks: [
               {
@@ -162,6 +171,7 @@ export function useGenerateRecoveryDocumentMutation() {
               },
             ],
           });
+          noteUnsavedCopies(planId, stored);
           return true;
         },
         "E2EE: Failed to save a plan's recovery document copy",
@@ -241,6 +251,7 @@ export function useDisableRecoveryDocumentMutation() {
       for (const planId of planIds) {
         await keys.deleteDek(planId, "recovery");
       }
+      clearUnsavedDocument(planIds);
     },
     // Some plans may have been cleared before a failure, so refresh either way.
     onSettled: () => {
@@ -255,6 +266,24 @@ export function useDisableRecoveryDocumentMutation() {
       logger.error("E2EE: Failed to disable recovery document", err);
     },
   });
+}
+
+/**
+ * Count the new recovery document as set up, once the person says they have
+ * it or its words.
+ */
+export function useConfirmRecoveryDocument() {
+  const queryClient = useQueryClient();
+
+  return useCallback(
+    (planIds: string[]) => {
+      clearUnsavedDocument(planIds);
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.crypto.backupStatusAll(),
+      });
+    },
+    [queryClient],
+  );
 }
 
 // ============================================================================

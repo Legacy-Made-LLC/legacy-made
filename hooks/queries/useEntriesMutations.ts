@@ -6,6 +6,7 @@
  */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 
 import { useApi } from "@/api";
 import type {
@@ -21,6 +22,7 @@ import { useOptionalCrypto } from "@/lib/crypto/CryptoProvider";
 import { dekForSave } from "@/lib/crypto/saveKey";
 import { keepSaveInItsPlan, PlanChangedError } from "@/lib/savePlan";
 import {
+  decryptIfEncrypted,
   encryptForCreate,
   encryptForUpdate,
 } from "@/lib/crypto/entryEncryption";
@@ -31,7 +33,9 @@ import {
   isQuotaExceededFor,
   parseEntitlementError,
 } from "@/lib/entitlementHelpers";
+import { logger } from "@/lib/logger";
 import { mutationKeys, queryKeys } from "@/lib/queryKeys";
+import { toUpdateRequest, UnansweredCreates } from "@/lib/unansweredCreates";
 
 /**
  * Custom error for quota exceeded (client-side check)
@@ -129,7 +133,9 @@ export function useCreateEntry<T = Record<string, unknown>>(
   const { setIfNew } = useSetProgressIfNew();
   const crypto = useOptionalCrypto();
 
-  return useMutation({
+  const [unansweredCreates] = useState(() => new UnansweredCreates());
+
+  const mutation = useMutation({
     mutationKey: mutationKeys.planContent(planId, "entries.create"),
     ...(options?.retry === false ? { retry: false } : {}),
     mutationFn: async (data: CreateEntryData<T>) => {
@@ -145,12 +151,6 @@ export function useCreateEntry<T = Record<string, unknown>>(
       // A retry runs with the plan on screen by then; refuse it for another plan
       keepSaveInItsPlan(data, planId);
 
-      // Client-side quota check to provide immediate feedback
-      if (!canCreate("entries")) {
-        const quota = getQuotaInfo("entries");
-        throw new QuotaExceededError(quota?.limit ?? 0, quota?.current ?? 0);
-      }
-
       const baseRequest: CreateEntryRequest<T> = {
         ...(data.id ? { id: data.id } : {}),
         planId,
@@ -165,20 +165,44 @@ export function useCreateEntry<T = Record<string, unknown>>(
       // Encrypt sensitive fields. Throws while the plan's key is loading,
       // so nothing is ever sent unencrypted.
       const saveDEK = dekForSave(crypto);
-      if (saveDEK) {
-        const encrypted = await encryptForCreate(
-          { title: data.title, notes: data.notes, metadata: data.metadata },
-          saveDEK,
-        );
-        return entries
-          .create({
-            ...baseRequest,
-            ...encrypted,
-          } as unknown as CreateEntryRequest)
-          .catch(rethrowEntryQuota);
-      }
+      const request = (
+        saveDEK
+          ? {
+              ...baseRequest,
+              ...(await encryptForCreate(
+                {
+                  title: data.title,
+                  notes: data.notes,
+                  metadata: data.metadata,
+                },
+                saveDEK,
+              )),
+            }
+          : baseRequest
+      ) as unknown as CreateEntryRequest;
 
-      return entries.create<T>(baseRequest).catch(rethrowEntryQuota);
+      return unansweredCreates.createOnce<Entry>({
+        planId,
+        item: data,
+        list: async () =>
+          Promise.all(
+            (await entries.listByTaskKey(planId, taskKey)).map((existing) =>
+              decryptIfEncrypted(existing, saveDEK).catch((error) => {
+                logger.error("Couldn't read an item while saving", error);
+                return existing;
+              }),
+            ),
+          ),
+        create: async () => {
+          // Client-side quota check to provide immediate feedback
+          if (!canCreate("entries")) {
+            const quota = getQuotaInfo("entries");
+            throw new QuotaExceededError(quota?.limit ?? 0, quota?.current ?? 0);
+          }
+          return entries.create(request).catch(rethrowEntryQuota);
+        },
+        update: (id) => entries.update(planId, id, toUpdateRequest(request)),
+      });
     },
     onMutate: async (data) => {
       if (!planId || !taskKey) return;
@@ -284,6 +308,14 @@ export function useCreateEntry<T = Record<string, unknown>>(
       }
     },
   });
+
+  /** Whether a saved entry came from a create whose answer got lost */
+  const isOwnUnanswered = useCallback(
+    (item: Entry) => unansweredCreates.includes(item.planId, item),
+    [unansweredCreates],
+  );
+
+  return { ...mutation, isOwnUnanswered };
 }
 
 /**

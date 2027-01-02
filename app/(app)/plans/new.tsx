@@ -83,6 +83,12 @@ export default function NewPlanScreen() {
     });
   };
 
+  const handleChange = (next: PlanSubjectValues) => {
+    setValues(next);
+    // The fields show what's still wrong; the line below would be out of date
+    if (submitNotice?.isError) setSubmitNotice(null);
+  };
+
   const handleSubmit = async () => {
     setHasTriedToSubmit(true);
     setSubmitNotice(null);
@@ -148,7 +154,7 @@ export default function NewPlanScreen() {
 
         <PlanSubjectForm
           values={values}
-          onChange={setValues}
+          onChange={handleChange}
           showAllErrors={hasTriedToSubmit}
           disabled={isBusy}
           ownEmail={ownEmail}

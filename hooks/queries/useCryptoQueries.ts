@@ -37,6 +37,7 @@ import type {
 import { buildEscrowStatus, getEscrowPlanStatuses } from "@/lib/escrowPlans";
 import { logger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
+import { withoutUnsavedDocuments } from "@/lib/unsavedRecoveryDocument";
 
 // ============================================================================
 // Queries
@@ -189,7 +190,7 @@ export function useBackupStatusQuery(planIds: string[], isReady: boolean) {
     queryFn: async (): Promise<KeyBackupStatus> => {
       // Let network errors propagate so TanStack Query retries and stays
       // in loading/error state rather than returning a false "not configured".
-      const [dekRecords, recoveryEvents] = await Promise.all([
+      const [allDekRecords, recoveryEvents] = await Promise.all([
         keys.listDeks(),
         // Events only add the "removed on" dates, so the status still loads
         // without them.
@@ -198,6 +199,7 @@ export function useBackupStatusQuery(planIds: string[], isReady: boolean) {
           return [];
         }),
       ]);
+      const dekRecords = withoutUnsavedDocuments(allDekRecords);
 
       /** When the newest event of a type happened, or null */
       const latestEventAt = (eventType: string): string | null =>
