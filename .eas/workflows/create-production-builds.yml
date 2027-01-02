@@ -1,8 +1,10 @@
 name: Create Production Builds
 
+# Store release: push a tag like v1.5.0. Merging to main releases nothing.
+# See "Releasing" in the README.
 on:
   push:
-    branches: ["main"]
+    tags: ["v*"]
 
 jobs:
   build_android:

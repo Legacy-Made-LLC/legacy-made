@@ -1,0 +1,48 @@
+name: Publish Over-the-Air Update
+
+# Over-the-air update: push a tag like update-1.4.2-1.
+# See "Releasing" in the README.
+on:
+  push:
+    tags: ["update-*"]
+
+jobs:
+  fingerprint:
+    name: Fingerprint
+    type: fingerprint
+    environment: production
+  get_android_build:
+    name: Find matching Android build
+    type: get-build
+    needs: [fingerprint]
+    params:
+      platform: android
+      profile: production
+      fingerprint_hash: ${{ needs.fingerprint.outputs.android_fingerprint_hash }}
+  get_ios_build:
+    name: Find matching iOS build
+    type: get-build
+    needs: [fingerprint]
+    params:
+      platform: ios
+      profile: production
+      fingerprint_hash: ${{ needs.fingerprint.outputs.ios_fingerprint_hash }}
+  # Without this, a run with no matching build would skip publishing and still
+  # show as successful.
+  no_matching_build:
+    name: Stop, this needs a store release
+    needs: [get_android_build, get_ios_build]
+    if: ${{ !needs.get_android_build.outputs.build_id || !needs.get_ios_build.outputs.build_id }}
+    steps:
+      - run: |
+          echo "No production build matches this code on both platforms, so some phones could not receive the update."
+          exit 1
+  publish:
+    name: Publish update
+    type: update
+    needs: [get_android_build, get_ios_build]
+    if: ${{ needs.get_android_build.outputs.build_id && needs.get_ios_build.outputs.build_id }}
+    environment: production
+    params:
+      channel: production
+      message: ${{ github.ref_name }}
